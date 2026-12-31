@@ -618,7 +618,7 @@ async function lull($: any, isLong: boolean): Promise<boolean> {
   return r !== undefined
 }
 /** Shows the ask on every panel and waits for your press, beside the app's own question. Whichever is answered first counts. */
-/** How long a permission waits for your press on the panel before the app asks itself. Short: a held question blocks the session. */
+/** How long the card's Allow and Deny work. The app's own question is up beside them from the start. */
 const ASK_HERE = 20_000
 /** You are on your phone or the web: the panel is not in front of you, so nothing is held for a press on it. */
 let isRemote = false
@@ -645,10 +645,9 @@ async function askHere($: any, need: Need, e: any): Promise<Record<string, unkno
   await put($, needKey(need.id), need)
   dirty = true
   let short = 0
-  // While this waits, the app does not show its own question, so the session looks as if nothing were asked.
-  // It says so in its own chat, and after two minutes without your press the app's own question takes over,
-  // there and on your phone.
-  try { $.ui.log('Lanterns: this waits for your Allow or Deny on its card in the panel. Without a press, the question appears here in 20 seconds.') } catch { /* no window */ }
+  // The desktop app shows its own question at the same moment: its hooks run beside it, and whichever answers first
+  // counts. So this wait holds back nothing there. It only keeps the card's Allow and Deny working for this long.
+  try { $.ui.log('Lanterns: you can also answer this on its card in the panel, for 20 seconds.') } catch { /* no window */ }
   const until = (await $.clock.now()) + ASK_HERE
   try {
     for (;;) {
