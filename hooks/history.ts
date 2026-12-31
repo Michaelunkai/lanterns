@@ -1,7 +1,10 @@
 // Reads the session files Claude Code already keeps on this computer and replays them
 // through the engine, so the first estimate rests on real work and its error is measured.
 import { emptyLearned, estimate, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
+import { leftOf, nextList, type Due } from './due'
+import type { Act } from './beat'
 import { applyTool, isPlanTool } from './plan'
+import { doing } from './words'
 
 const WAITS = new Set(['AskUserQuestion', 'ExitPlanMode'])
 /** A silence longer than this inside a turn is a sleeping computer, not work. */
@@ -14,7 +17,7 @@ export const groupOf = (id: string) => {
 }
 
 /** Where a session stands, read from its own file. */
-export type Standing = { steps: Step[]; first: number; ms: number; turn: number; asked: string; at: number }
+export type Standing = { steps: Step[]; first: number; ms: number; turn: number; asked: string; at: number; model?: string; acts?: { step: number; n: number; list: Act[] } }
 
 /** Takes a session file line by line, so a long one can be read in small portions. */
 export function replayer(l: Learned, id: string, isLearning = true) {
@@ -25,12 +28,16 @@ export function replayer(l: Learned, id: string, isLearning = true) {
   let first = 0
   let asked = ''
   let guesses: Guess[] = []
+  let due: Due | undefined
+  let model: string | undefined
+  let acts: Standing['acts']
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>()
   const close = () => {
     if (steps.length > 0 && first > 0 && steps.every(s => s.status === 'done' || s.status === 'skip')) {
       if (isLearning) l = learnPlan(learnSteps(l, steps, groupOf(id)), guesses, ms, first, steps.length)
       first = 0
       guesses = []
+      due = undefined
     }
   }
   const feed = (line: string) => {
@@ -55,7 +62,14 @@ export function replayer(l: Learned, id: string, isLearning = true) {
       asked = (typeof said === 'string' ? said : blocks.map(b => b?.text ?? '').join(' ')).slice(0, 400)
     }
     last = Math.max(last, t)
-    for (const b of blocks) if (b?.type === 'tool_use') calls.set(b.id, { name: String(b.name), input: b.input ?? {} })
+    if (typeof e.message?.model === 'string' && e.message.model.startsWith('claude')) model = e.message.model
+    for (const b of blocks) if (b?.type === 'tool_use') {
+      calls.set(b.id, { name: String(b.name), input: b.input ?? {} })
+      if (isLearning || isPlanTool(String(b.name))) continue
+      const step = steps.find(s => s.status === 'now')?.id ?? 0
+      if (acts?.step !== step) acts = { step, n: 0, list: [] }
+      acts = { step, n: acts.n + 1, list: [...acts.list, { what: doing(String(b.name), b.input ?? {}) }].slice(-12) }
+    }
     for (const b of results) {
       const c = calls.get(b.tool_use_id)
       if (!c || b.is_error || !isPlanTool(c.name)) continue
@@ -66,11 +80,13 @@ export function replayer(l: Learned, id: string, isLearning = true) {
       if (first === 0 || steps.every(s => s.status === 'todo')) first = steps.length
       if (!isLearning) continue
       const g = estimate(steps, ms, l)
-      if (g.total && g.raw) guesses.push({ at: ms, raw: g.raw, shown: g.total })
+      due = nextList(due, before, steps, g, ms)
+      if (before.length > 0 && steps.length > before.length) guesses = []
+      if (g.total && g.raw) guesses.push({ at: ms, raw: g.raw, shown: { ...g.total, mid: Math.max(5000, leftOf(due, ms).total) } })
       close()
     }
   }
-  return { feed, learned: () => l, standing: (): Standing => ({ steps, first: first || steps.length, ms, turn, asked, at: last }) }
+  return { feed, learned: () => l, standing: (): Standing => ({ steps, first: first || steps.length, ms, turn, asked, at: last, model, acts }) }
 }
 
 export function replayFile(l: Learned, text: string, id: string): Learned {

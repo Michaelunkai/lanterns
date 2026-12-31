@@ -1,5 +1,4 @@
 // Numbers and tool calls in plain words.
-import type { Range } from './estimate'
 const MIN = 60_000
 
 export function span(ms: number): string {
@@ -10,15 +9,19 @@ export function span(ms: number): string {
   const r = Math.round(m / 5) * 5 - h * 60
   return r === 0 ? `${h} h` : `${h} h ${r} min`
 }
-/** About how long, as shown on a card. */
-export const about = (ms: number): string => (ms / MIN < 0.75 ? 'under 1 min' : '~' + span(ms))
-export function range(r: Range): string {
-  const lo = Math.max(1, Math.round(r.lo / MIN))
-  const hi = Math.max(lo, Math.round(r.hi / MIN))
-  if (hi <= 1) return 'about a minute'
-  if (hi < 90) return lo === hi ? `${lo} min` : `${lo} to ${hi} min`
-  const h = (m: number) => (m < 60 ? `${m} min` : `${(m / 60).toFixed(m < 600 ? 1 : 0).replace(/\.0$/, '')} h`)
-  return `${h(lo)} to ${h(hi)}`
+/** Whole minutes left, as a clock counts them: ten becomes nine after exactly one minute. 1 also stands for less. */
+export const count = (ms: number): number => Math.max(1, Math.ceil(ms / MIN - 1e-6))
+/** Time left, as shown on a card. */
+export function left(ms: number): string {
+  const m = count(ms)
+  if (ms < MIN - 1) return 'under 1 min'
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
+}
+/** The same in a few letters. */
+export function brief(ms: number): string {
+  const m = count(ms)
+  if (ms < MIN - 1) return '<1m'
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? `${m % 60}m` : ''}`
 }
 /** A running count for what is happening now. */
 export function ticking(ms: number): string {

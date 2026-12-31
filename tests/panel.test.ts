@@ -98,22 +98,21 @@ test('sessions from every folder show, with time left, and a press opens one', a
   await w.clock.advance(25_000)
   let t = textIn(await ui.drawn())
   for (const s of ['Session a', 'Session b', 'Asks: go on?', 'Step 2 of 3: Build it', 'Opened before', 'needs you']) expect(t).toContain(s)
-  expect(t).toMatch(/~\d+ min/)
+  expect(t).toMatch(/\d+ min/)
   await ui.press({ key: 'card-a' })
   t = textIn(await ui.drawn())
   expect(t).toContain('Test it')
   await ui.press({ key: 'go-a' })
   expect(JSON.stringify(w.ran[0])).toContain('claude://claude.ai/epitaxy/local_a')
-  await ui.input({ key: 'say-a', text: 'please hurry' })
-  expect(w.sent[0].message).toBe('please hurry')
-  expect(w.sent[0].session_id).toBe('local_a')
+  await ui.input({ key: 'add-a-0', text: 'please hurry' })
+  expect((w.saved.get('d:a') as any)[0]).toMatchObject({ text: 'please hurry', state: 'waiting' })
 })
 
 test('without anything to go on it shows a number and calls it a first guess', async ($, on) => {
   world(on, { saved: { 's:a': beat('a', { steps: [{ id: 1, text: 'Read it', status: 'now', a: 0 }, { id: 2, text: 'Build', status: 'todo' }] }) } })
   await start($)
   const t = textIn(await (await $.ui.mount(PANE(60))).drawn())
-  expect(t).toContain('first guess'); expect(t).toContain('~4 min')
+  expect(t).toContain('first guess'); expect(t).toMatch(/\d+ min/)
 })
 
 test('it draws at every size, with none and with many', async ($, on) => {

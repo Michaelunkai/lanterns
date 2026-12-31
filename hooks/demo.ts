@@ -1,6 +1,7 @@
 // Five made-up sessions, for `/lanterns demo` and for the tests.
 import type { Beat } from './beat'
-import { emptyLearned, learnSteps, type Learned, type Step } from './estimate'
+import { nextList, startReply } from './due'
+import { emptyLearned, estimate, estimateTurn, learnSteps, type Learned, type Step } from './estimate'
 const MIN = 60_000
 
 function steps(list: [string, number][], done: number, spent: number): { steps: Step[]; ms: number } {
@@ -20,15 +21,22 @@ export function demoBeats(now: number, start: number, held: Set<string>): Beat[]
     steps: s.steps, first: s.steps.length, helpers: 0, ctx: 20 + i * 11, ...more,
   })
   const all = [
-    make(1, 'Recipe site: faster search', 'recipe-site', 'claude-opus-5-6', 'work', steps([['Read how the search works', 3], ['Find what makes it slow', 7], ['Keep recent results ready', 14], ['Run the search tests', 6], ['Build and check the new version', 9]], 3, 2.4), { doing: { what: 'Running npm test', since: start - 40_000 }, helpers: 2, limits: [{ kind: 'five_hour', pct: 42 }, { kind: 'seven_day', pct: 31 }] }),
-    make(2, 'Weather app: installer and updates', 'weather-app', 'claude-sonnet-5-6', 'ask', steps([['Read the current installer script', 4], ['Write the update check', 12], ['Sign the installer', 5], ['Test an update from the old version', 8]], 2, 1.2), { ask: 'Asks: which certificate should sign the installer?' }),
-    make(3, 'Photo album: smart covers', 'photo-album', 'claude-opus-5-6', 'work', steps([['Investigate albums with no cover', 5], ['Implement the cover picker', 16], ['Fix wrong picks for old photos', 11], ['Add a cache for covers', 8], ['Test with 200 albums', 7], ['Update the docs', 3], ['Commit and push', 1]], 1, 9), { doing: { what: 'Editing cover-picker.ts', since: start - 12_000 } }),
-    make(4, 'Backup script: restore test', 'backup', 'claude-sonnet-5-6', 'work', steps([['Read the backup manifest format', 2], ['Implement the restore order', 9], ['Test restore in a virtual machine', 12]], 2, 6.5), { doing: { what: 'Reading manifest.json', since: start - 5_000 } }),
+    make(1, 'Recipe site: faster search', 'recipe-site', 'claude-opus-5-6', 'work', steps([['Read how the search works', 3], ['Find what makes it slow', 7], ['Keep recent results ready', 14], ['Run the search tests', 6], ['Build and check the new version', 9]], 3, 2.4), { effort: 'high', doing: { what: 'Running npm test', since: start - 40_000 }, helpers: 2, limits: [{ kind: 'five_hour', pct: 42 }, { kind: 'seven_day', pct: 31 }] }),
+    make(2, 'Weather app: installer and updates', 'weather-app', 'claude-sonnet-5-6', 'ask', steps([['Read the current installer script', 4], ['Write the update check', 12], ['Sign the installer', 5], ['Test an update from the old version', 8]], 2, 1.2), { effort: 'medium', ask: 'Asks: which certificate should sign the installer?' }),
+    make(3, 'Photo album: smart covers', 'photo-album', 'claude-opus-5-6', 'work', steps([['Investigate albums with no cover', 5], ['Implement the cover picker', 16], ['Fix wrong picks for old photos', 11], ['Add a cache for covers', 8], ['Test with 200 albums', 7], ['Update the docs', 3], ['Commit and push', 1]], 1, 9), { effort: 'medium', doing: { what: 'Editing cover-picker.ts', since: start - 12_000 }, acts: { step: 2, n: 23, list: [{ what: 'Reading album.ts', ms: 400 }, { what: 'Searching for coverFor', ms: 900 }, { what: 'Running npm test covers', ms: 41_000, isNo: true }, { what: 'Editing cover-picker.ts' }] } }),
+    make(4, 'Backup script: restore test', 'backup', 'claude-sonnet-5-6', 'work', steps([['Read the backup manifest format', 2], ['Implement the restore order', 9], ['Test restore in a virtual machine', 12]], 2, 6.5), { effort: 'xhigh', doing: { what: 'Reading manifest.json', since: start - 5_000 } }),
     // One that runs without the panel in it: known from the app alone.
-    make(5, 'Blog: dark theme', 'blog', 'claude-haiku-5-5', 'work', { steps: [], ms: 2.5 * MIN }, { id: 'app:local_demo5', ver: undefined, isMid: true }),
-  ]
+    make(5, 'Blog: dark theme', 'blog', 'claude-haiku-5-5', 'work', { steps: [], ms: 2.5 * MIN }, { effort: 'low', id: 'app:local_demo5', ver: undefined, isMid: true }),
+  ].map((b): Beat => {
+    // Timed once, when the sample starts, so its minutes count down as real ones do.
+    const t = b.ms - (b.state === 'work' ? live : 0)
+    const due = b.steps.length ? nextList(undefined, [], b.steps, estimate(b.steps, t, past()), t) : startReply(estimateTurn(t, past()), t)
+    return { ...b, due: b.id === 'demo-4' ? { ...due, plus: { ms: 4 * MIN, n: 1, at: t, why: 'steps' } } : due }
+  })
   return all.map(b => (held.has(b.id) ? { ...b, state: 'hold' as const, ms: b.ms - (b.state === 'work' ? live : 0), doing: undefined, hold: { at: start, isStopped: true, isMidway: true, jobs: b.id === 'demo-3' ? [{ kind: 'command' as const, what: 'npm run dev' }] : [], held: 0 } } : b))
 }
+let known: Learned | undefined
+const past = () => (known ??= demoLearned())
 export function demoLearned(): Learned {
   let l = emptyLearned()
   const past: [string, number][] = [['Read the queue code', 3], ['Implement the queue retry', 13], ['Test the queue', 8], ['Fix the menu icon', 9], ['Commit and push', 1.2], ['Investigate the slow start', 6], ['Update the docs', 3.5], ['Add a cache for pictures', 10], ['Build the installer', 7], ['Test the installer', 9]]

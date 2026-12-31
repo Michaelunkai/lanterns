@@ -1,9 +1,13 @@
 {
   "name": "lanterns",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A side panel that shows every Claude Code session as a small light: what it is doing, what needs you, and how long each step and the whole list have left. Pause and resume one or all.",
-  "author": { "name": "Michael" },
+  "author": {
+    "name": "Michael"
+  },
   "homepage": "https://github.com/Michaelunkai/lanterns",
   "license": "MIT",
-  "engines": { "claude-code": ">=2.1.335" }
+  "engines": {
+    "claude-code": ">=2.1.335"
+  }
 }

@@ -1,14 +1,17 @@
 // Who belongs on the panel: sessions that run, wait for you, or that you paused. Plain functions.
 import type { Beat } from './beat'
 import type { Order } from './pause'
-import { STALE } from './view'
+import type { Want } from './models'
+
+/** A session not heard of for this long is closed, or stuck. */
+export const STALE = 75_000
 
 /** One line of the desktop app's own list of open sessions. */
 export type Row = { lid: string; title: string; label: string; cwd: string; state: string; isRunning: boolean; at: number }
 /** What the app says of one session that its list left out. */
 export type Verdict = 'open' | 'gone' | 'unknown'
 /** A pause of a session that runs without this mod, kept under the app's id. */
-export type AppHold = { at: number; title: string; tries: number }
+export type AppHold = { at: number; title: string; tries: number; /** A change of model or effort, kept until it is resumed. */ want?: Want }
 
 export const appId = (lid: string) => 'app:' + lid
 export const isApp = (b: { id: string }) => b.id.startsWith('app:')

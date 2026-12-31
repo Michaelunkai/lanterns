@@ -22,7 +22,7 @@ class World {
   async boot(id: string, opt: Opt = {}) {
     const w = this
     const old = w.procs.get(id)
-    const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], routes: [], isPressing: false, isOrdered: false, noSelf: opt.noSelf, last: undefined, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id }
+    const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], routes: [], isPressing: false, isOrdered: false, noSelf: opt.noSelf, last: undefined, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id, set: old?.set ?? { model: 'claude-opus-5-6', effort: 'medium' }, ranOn: [], entered: [], queue: [], notes: [], messages: old?.messages ?? [], origins: [], inForce: 'medium' }
     w.procs.set(id, p)
     const hooks: any[] = []
     const el = (type: string) => (q: any) => ({ type, props: q, children: q.children ?? [] })
@@ -40,12 +40,15 @@ class World {
         set: async (k: string, v: any, o?: any) => { const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isSet: false, version: c?.n ?? 0 }; w.store.set(k, { v: copy(v), n: (c?.n ?? 0) + 1 }); return { isSet: true, version: (c?.n ?? 0) + 1 } },
         delete: async (k: string) => void w.store.delete(k), keys: async () => [...w.store.keys()],
       },
-      session: { id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: [] }) },
+      session: { messages: async () => p.messages.map((text: string) => ({ role: 'user', text })), id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: [] }) },
       command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, fs: { exists: async (f: string) => w.files.includes(f) }, env: { get: async () => undefined }, process: { run: async () => ({}) },
-      ui: { open: async () => ({ isPlaced: true }), toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => 0, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input') }) },
+      ui: { open: async () => ({ isPlaced: true }), toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => 0, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input'), Select: el('Select') }), copy: async () => ({ isCopied: true }) },
+      config: { list: async () => [] },
       agent: { list: async () => [...p.agents.values()] },
       turn: { abort: async ({ turnId }: any) => { if (p.stubborn-- > 0) throw new Error('not now'); if (p.turn?.id !== turnId) throw new Error('not running'); p.turn.isAborted = true; p.turn.stop?.() } },
-      prompt: { submit: async ({ text, consent }: any) => {
+      prompt: { submit: async ({ text, consent, wait }: any) => {
+        // As documented: it enters the running reply at its next step, or starts one if that has ended. It never stops anything.
+        if (wait === false && p.turn) { if (w.dropNext > 0) { w.dropNext--; return { drop: 'not now' } } return new Promise(r => p.queue.push({ text, done: () => { p.messages.push(text); p.entered.push(text); r({ text }) } })) }
         const cmd = /^\/(\S+)\n/.exec(text)?.[1], isYours = consent !== undefined && p.isPressing
         while (cmd && p.turn) await new Promise<void>(r => w.after(200, r))
         if (cmd && w.noConsent) return { drop: 'not here' }
@@ -57,10 +60,12 @@ class World {
         if (a.tool === 'TaskStop') { const g = p.agents.get(a.task_id); if (g) { p.agents.delete(a.task_id); g.kill(); return { result: 'ok' } } return p.bg.delete(a.task_id) ? { result: 'ok' } : { isError: true, text: 'No task found with ID' } }
         // As the real app answers: only open sessions, never the one that asks, and words instead of an empty list.
         const say = (text: string, isError = false) => ({ result: [{ type: 'text', text }], ...(isError ? { isError: true, text } : {}) })
-        const row = (x: any) => ({ sessionId: x.lid, title: x.title ?? 'Session ' + x.id, label: `"Session ${x.id}"`, cwd: 'C:\\x\\' + x.id, isArchived: !!x.isArchived, isRunning: !!x.turn, state: x.turn ? 'working' : x.isAsking ? 'needs_input' : 'idle', live: x.alive, lastActivityAt: new Date(x.last ?? w.now).toISOString(), link: '' })
+        const row = (x: any) => ({ sessionId: x.lid, title: x.title ?? 'Session ' + x.id, label: `"Session ${x.id}"`, cwd: 'C:\\x\\' + x.id, isArchived: !!x.isArchived, isRunning: !!x.turn, state: x.turn ? 'working' : x.isAsking ? 'needs_input' : 'idle', live: x.alive, ...(x.set ?? {}), lastActivityAt: new Date(x.last ?? w.now).toISOString(), link: '' })
         if (w.isMute && a.tool.includes('ccd_session_mgmt')) return { deny: 'the app is busy' }
         if (a.tool.endsWith('get_session')) { if (a.session_id === 'self') return p.noSelf ? say('nothing yet', true) : say(JSON.stringify(row(p))); const x = [...w.procs.values()].find(x => x.lid === a.session_id && !x.isDeleted); return x ? say(JSON.stringify(row(x))) : say('Session not found: ' + a.session_id, true) }
         if (a.tool.endsWith('stop_session')) { const x = [...w.procs.values()].find(x => x.lid === a.session_id); if (w.refuse) return { deny: 'not allowed' }; if (!x?.turn) return say('Session is not running', true); w.stops.push(x.id); x.turn.isAborted = true; x.turn.stop?.(); return say('Stopped') }
+        const set = /set_session_(model|effort)$/.exec(a.tool)?.[1]
+        if (set) { const x = a.session_id === 'self' ? p : [...w.procs.values()].find(x => x.lid === a.session_id); const v = a[set]; if (w.noSet) return { deny: 'the app has no such tool' }; if (v === undefined) return say(`"${set}" is required`, true); if (set === 'model' && !w.models.includes(v)) return say('Model not available: ' + v, true); w.sets.push([x.id, set, v, a.session_id]); x.set = { ...x.set, [set]: v }; return say('ok') }
         if (a.tool.endsWith('list_sessions')) {
           const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, a.limit ?? 20)
           return say(all.length ? JSON.stringify(all.map(row), null, 2) : 'No other sessions found.')
@@ -82,25 +87,30 @@ class World {
     /** A loop as the engine runs it: requests and tools until its work is done or it is cut. */
     const loop = async (t: any, agentId?: string, most = 1e9) => {
       for (let i = 0; i < most && !t.isAborted && p.alive; i++) {
-        const gen = fire('turn.step', { turnId: t.id, index: i, model: 'claude-opus-5-6', agentId }, async function* () { p.requests++; await sleep(4000, t); yield { kind: 'stop', stopReason: 'tool_use' }; return { toolUses: [1], stopReason: 'tool_use' } })
+        const fresh = i === 0 || (!agentId && p.queue.length > 0)
+        if (!agentId) for (const q of p.queue.splice(0)) q.done()
+        const gen = fire('turn.step', { turnId: t.id, index: i, ...p.set, agentId }, async function* (x: any) { p.requests++; if (!agentId) { if (w.broken.includes(x.model)) throw new Error('no such model'); if (fresh || !/-5-[56]/.test(x.model)) p.inForce = x.effort; p.ranOn.push({ model: x.model, effort: p.inForce }) } await sleep(4000, t); yield { kind: 'stop', stopReason: 'tool_use' }; return { toolUses: [1], stopReason: 'tool_use', usage: { model: x.model } } })
         let r = await gen.next(); while (!r.done) r = await gen.next()
         if (t.isAborted || !p.alive || !r.value.toolUses.length) break
         if (p.isOrdered && !agentId) { p.isOrdered = false; await p.tool('Read', { file_path: 'C:\\Users\\x\\.claude\\skills\\handoff\\SKILL.md' }); for (const k of [...p.bg.keys()]) { p.bg.delete(k); await p.tool('TaskStop', { task_id: k }) } for (const g of p.agents.values()) g.kill(); p.agents.clear(); most = i + 3 }
-        await fire('tool.call', { tool: 'Bash', command: 'npm test', tool_use_id: 'u' + Math.random(), agentId }, async (e: any) => fire('tool.run', e, async () => { p.ran = (p.ran ?? 0) + 1; await sleep(5000, t); return { result: 'ok' } }))
+        await fire('tool.call', { tool: 'Bash', command: 'npm test', tool_use_id: 'u' + Math.random(), agentId }, async (e: any) => fire('tool.run', e, async () => { p.ran = (p.ran ?? 0) + 1; await sleep(5000, t); return { result: 'ok' } })).then((r: any) => { if (r?.context) p.notes.push(...r.context) })
       }
     }
-    p.say = async (text: string, most = 1e9, first?: () => any) => {
-      p.prompts.push(text)
+    p.say = async (text: string, most = 1e9, first?: () => any, isTyped = false) => {
+      if (isTyped) await fire('prompt.submit', { text, wait: false, origin: { kind: 'composer' } }, async (e: any) => { p.notes.push(...(e.context ?? [])); return { text: e.text } })
+      p.prompts.push(text); p.messages.push(text)
       const t: any = { id: 't' + ++n }
       p.turn = t
       await fire('turn.start', { text, turnId: t.id }, async (e: any) => ({ turnId: e.turnId }))
       await first?.()
       await loop(t, undefined, most)
       if (p.turn === t) p.turn = undefined
-      if (p.alive) await fire('turn.complete', { turnId: t.id, answer: '', reason: t.isAborted ? 'aborted' : 'answer', isAborted: !!t.isAborted }, async () => ({}))
+      const late = p.queue.splice(0)
+      if (p.alive) await fire('turn.complete', { turnId: t.id, answer: p.lastWords ?? '', reason: t.isAborted ? 'aborted' : 'answer', isAborted: !!t.isAborted }, async () => ({}))
+      for (const q of p.alive ? late : []) { q.done(); void p.say(q.text, most) }
     }
     p.typed = async (cmd: string) => { await load(cmd); await p.say('/' + cmd, 3) }
-    p.tool = (tool: string, args: any, result: any = 'ok') => fire('tool.call', { tool, tool_use_id: 'x' + ++n, ...args }, async () => ({ result }))
+    p.tool = (tool: string, args: any, result: any = 'ok') => fire('tool.call', { tool, tool_use_id: 'x' + ++n, ...args }, async () => ({ result })).then((r: any) => { p.notes.push(...(r?.context ?? [])); return r })
     p.ask = (q: string) => void fire('tool.call', { tool: 'AskUserQuestion', tool_use_id: 'q', questions: [{ question: q }] }, () => new Promise(() => 0))
     p.helper = (hid: string) => { const t: any = { id: 'h' + hid }; const g = { id: hid, description: 'Helper ' + hid, status: 'running', kill: () => { t.isAborted = true; t.stop?.() } }; p.agents.set(hid, g); void loop(t, hid) }
     p.shell = async (sid: string, command: string) => { p.bg.set(sid, command); await p.tool('Bash', { command, run_in_background: true }, { backgroundTaskId: sid }) }
@@ -110,6 +120,10 @@ class World {
     p.tree = async (cols = 60) => fire('ui.render', { component: 'Pane', requestId: 'lanterns', surface: 'desktop', props: { bodyColumns: cols, placement: 'dock' } }, async () => 0)
     p.text = async () => { const f = (x: any): string => (typeof x === 'string' ? x : (x.children ?? []).map(f).join('\n')); return f(await draw()) }
     p.press = async (key: string) => { const f = (x: any): any => (x?.props?.key === key ? x : (x?.children ?? []).map(f).find(Boolean)); const b = f(await draw()); if (!b) throw new Error('no button ' + key); p.isPressing = true; const done = b.props.onPress(); if (done?.then) void done.then(() => { p.isPressing = false }); else p.isPressing = false; for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); }
+    const find = (f: (k: string, x: any) => boolean) => async (cols = 60) => { const g = (x: any): any => (x?.props?.key !== undefined && f(String(x.props.key), x) ? x : (x?.children ?? []).map?.(g).find(Boolean)); return g(await p.tree(cols)) }
+    p.pick = async (key: string, value: string) => { const s = await find(k => k === key)(); if (!s) throw new Error('no list ' + key); if (!s.props.options.some((o: any) => o.value === value)) throw new Error(`${key} does not offer ${value}: ${s.props.options.map((o: any) => o.value)}`); s.props.onSelect(value); for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)) }
+    p.offers = async (key: string) => { const s = await find(k => k === key)(); return { value: s.props.options.find((o: any) => o.value === s.props.value)?.label, all: s.props.options.map((o: any) => o.value).filter(Boolean) } }
+    p.type = async (id: string, text: string) => { const s = await find(k => k.startsWith('add-' + id + '-'))(); if (!s) throw new Error('no field for ' + id); s.props.onSubmit(text); for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)) }
     p.has = async (key: string) => { try { const f = (x: any): any => (x?.props?.key === key ? x : (x?.children ?? []).map(f).find(Boolean)); return !!f(await draw()) } catch { return false } }
     await fire('session.start', { cwd: '/x' }, async (e: any) => e)
     await fire('session.attach', { surface: 'desktop', clientId: 'd' }, async (e: any) => e)
@@ -119,14 +133,15 @@ class World {
   /** A session the app runs in which this mod is not loaded. */
   plain(id: string) {
     const w = this
-    const p: any = { id, lid: 'local_' + id, alive: true, requests: 0, prompts: [], turn: undefined, last: w.now }
-    p.say = async (text: string) => { p.prompts.push(text); const t: any = {}; p.turn = t; while (!t.isAborted && p.alive) { p.requests++; await new Promise<void>(r => { const x = w.after(4000, r); t.stop = () => { x.dead = true; r() } }) } if (p.turn === t) p.turn = undefined }
+    const p: any = { id, lid: 'local_' + id, alive: true, requests: 0, prompts: [], turn: undefined, last: w.now, set: { model: 'claude-sonnet-5-6', effort: 'high' } }
+    p.say = async (text: string) => { p.prompts.push(text); if (p.turn) return; const t: any = {}; p.turn = t; while (!t.isAborted && p.alive) { p.requests++; await new Promise<void>(r => { const x = w.after(4000, r); t.stop = () => { x.dead = true; r() } }) } if (p.turn === t) p.turn = undefined }
     p.kill = () => { p.alive = false; p.turn = undefined }
     w.procs.set(id, p)
     return p
   }
   /** What archiving does in the app: the process ends and the session leaves the open list. */
   async archive(id: string, isHard = false) { const p = this.procs.get(id); if (!isHard && p.quit) await p.quit(); else p.kill(); p.isArchived = true; p.last = this.now }
+  sets: any[] = []; models = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2', 'haiku']; noSet = false; broken: string[] = []; dropNext = 0
   commands = ['handoff', 'handall', 'alloff']; files: string[] = []; noConsent = false; isShy = false; saved = 3; started = 0; refusals = 0
 }
 const plan = (p: any) => p.tool('TodoWrite', { todos: [{ content: 'Read it', status: 'completed' }, { content: 'Build the scanner', status: 'in_progress' }, { content: 'Test it', status: 'pending' }] })
@@ -373,7 +388,7 @@ test('one that ignores Pause is stopped by the app, and only then called paused'
   await w.advance(16_000); expect(w.stops).toEqual(['a']); expect(a.turn).toBeUndefined(); expect(await panel.text()).toContain('Paused')
 })
 // ---- a number for everything ----
-const numbers = async (p: any) => { const bad: string[] = []; const f = (x: any): void => { const k = String(x?.props?.key ?? ''); if (k.startsWith('box-')) { const s = JSON.stringify(x, (q, v) => (q === 'source' ? undefined : v)); if (!/~\d+ (min|h)|under 1 min/.test(s)) bad.push(k) } (x?.children ?? []).forEach?.(f) }; f(await p.tree()); return bad }
+const numbers = async (p: any) => { const bad: string[] = []; const f = (x: any): void => { const k = String(x?.props?.key ?? ''); if (k.startsWith('box-')) { const s = JSON.stringify(x, (q, v) => (q === 'source' ? undefined : v)); if (!/\b\d+ (min|h)\b|under 1 min/.test(s)) bad.push(k) } (x?.children ?? []).forEach?.(f) }; f(await p.tree()); return bad }
 test('every running session has minutes from its first second to its last, with or without steps or this mod', async () => {
   const waits: number[] = []
   for (let k = 0; k < 10; k++) for (const kind of ['a', 'p']) {
@@ -389,4 +404,151 @@ test('every running session has minutes from its first second to its last, with 
   for (let i = 0; i < 200; i++) { await w.advance(60_000); if (i % 20 === 0) expect(await numbers(panel)).toEqual([]) }
   await a.tool('TodoWrite', { todos: ['Read it', 'Build the new scanner', 'Test it', 'Ship it'].map(content => ({ content, status: 'completed' })) }); await w.advance(9000); expect(await numbers(panel)).toEqual([])
   a.ask('Which?'); await w.advance(9000); expect(await numbers(panel)).toEqual([])
+})
+
+// ---- the countdown, as drawn ----
+const card = async (p: any, id: string, cols = 60) => { let out: any; const f = (x: any): void => { if (x?.props?.key === 'box-' + id) out = x; (x?.children ?? []).forEach?.(f) }; f(await p.tree(cols)); return out }
+const words = (x: any): string => (typeof x === 'string' ? x : (x?.children ?? []).map(words).join('\n'))
+const mins = (t: string) => (/under 1 min/.test(t) ? 1 : /(\d+) h(?: (\d+) min)?/.test(t) ? Number(RegExp.$1) * 60 + Number(RegExp.$2 || 0) : Number(/(\d+) min/.exec(t)?.[1] ?? NaN))
+/** The big number of a card, its steps' numbers, and whether it says that work was added or runs over. */
+const shown = async (p: any, id: string) => {
+  const c = await card(p, id); if (!c) return undefined
+  const t = words(c); const head = words(c.children[0]).split('\n')
+  const steps: Record<string, number> = {}
+  const f = (x: any): void => { if (String(x?.props?.key ?? '').startsWith('s-')) { const w = words(x).split('\n'); if (/min|h/.test(w.at(-1)!)) steps[w[1]!] = mins(w.at(-1)!) } (x?.children ?? []).forEach?.(f) }; f(c)
+  return { total: mins(head.find(l => /^(~?\d+ (min|h)|under 1 min)/.test(l)) ?? ''), steps, plus: /\+\d+ min, .*/.exec(t)?.[0], isOver: /running over/.test(t), t }
+}
+test('ten reads nine a minute later, on every panel, with no event from the session; it stands still while it waits or is paused', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const other = await w.boot('other'); const a = await busy(w, 'a'); await w.advance(3000)
+  let last = (await shown(panel, 'a'))!; const t0 = w.now
+  expect(last.total).toBeGreaterThan(4)
+  for (let i = 1; i <= 3; i++) {
+    await w.advance(60_000); const now = (await shown(panel, 'a'))!
+    expect(now.total).toBe(last.total - 1); expect((await shown(other, 'a'))!.total).toBe(now.total)
+    expect(await panel.text()).toMatch(new RegExp(`in ${now.total} min`)); last = now
+  }
+  a.ask('Which?'); await w.advance(2000); const still = (await shown(panel, 'a'))!.total; await w.advance(600_000); expect((await shown(panel, 'a'))!.total).toBe(still); expect((await shown(panel, 'a'))!.t).toContain('once you answer')
+  await panel.press('hold-a'); await w.advance(3000); await w.advance(3_600_000); expect(mins(/(.*) left/.exec((await shown(panel, 'a'))!.t)![1]!)).toBe(still)
+  a.kill(); await w.advance(200_000); await w.boot('a'); await w.advance(3000); expect(mins(/(.*) left/.exec((await shown(panel, 'a'))!.t)![1]!)).toBe(still); void t0
+})
+test('over many sessions no drawn number ever rises without added work, and none stands still for more than a minute', async () => {
+  let rises = 0, stuck = 0, looks = 0, plusses = 0
+  for (let k = 0; k < 14; k++) {
+    let seed = k * 77 + 5; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+    const w = new World(); const panel = await w.boot('panel'); const isPlain = k % 7 === 6; const x = isPlain ? w.plain('a') : await w.boot('a'); void x.say('Fix the thing')
+    const id = isPlain ? 'app:local_a' : 'a'
+    let names = Array.from({ length: 3 + Math.floor(rnd() * 8) }, (_, i) => `${['Read', 'Fix', 'Test', 'Build'][i % 4]} part ${i} of ${k}`); let at = 0; let next = w.now + 8000; let grow = rnd() < 0.5 ? 2 : -1
+    const put = () => !isPlain && k % 7 !== 5 && x.tool('TodoWrite', { todos: names.map((content, i) => ({ content, status: i < at ? 'completed' : i === at ? 'in_progress' : 'pending' })) })
+    let seen: any; let since = w.now
+    for (let i = 0; i < 420 && at <= names.length; i++) {
+      if (w.now >= next) { await put(); next = w.now + Math.exp(Math.log(90_000) + 1.1 * (rnd() * 4 - 2)) ; at++; if (at === grow) { names = [...names, 'Ship ' + k, 'Tell them ' + k]; grow = -1 } }
+      await w.advance(4000); const now = await shown(panel, id); if (!now || !Number.isFinite(now.total)) continue
+      looks++
+      const isMore = now.plus !== undefined && now.plus !== seen?.plus
+      if (isMore) plusses++
+      if (seen && !isMore) { if (now.total > seen.total) { rises++; console.log('rise', k, seen.total, now.total, now.plus) } for (const [n, m] of Object.entries(now.steps)) if (seen.steps[n] !== undefined && m > seen.steps[n]) { rises++; console.log('step rise', k, n, seen.steps[n], m) } }
+      if (!seen || now.total !== seen.total || isMore) since = w.now
+      else if (!now.isOver && now.total > 1 && w.now - since > 66_000) { stuck++; console.log('stuck', k, now.total, now.t) }
+      seen = now
+    }
+  }
+  console.log(`drawn numbers looked at ${looks} times: ${rises} rises without added work, ${stuck} minutes without a drop, ${plusses} raises with their reason shown`)
+  expect([rises, stuck]).toEqual([0, 0]); expect(plusses).toBeGreaterThan(0)
+}, 240_000)
+test('work past its time holds under a minute and says so; splitting steps adds nothing, a demand does', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(3000); const before = (await shown(panel, 'a'))!.total
+  a.notes.length = 0
+  await a.tool('TodoWrite', { todos: ['Read it', 'Build the scanner core', 'Build the scanner menu', 'Test it on one page', 'Test it on ten pages'].map((content, i) => ({ content, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' })) }); await w.advance(1000)
+  const cut = (await shown(panel, 'a'))!; expect(cut.total).toBeLessThanOrEqual(before); expect(cut.t).toContain('Test it on one page')
+  await panel.type('a', 'Also add a dark theme'); await w.advance(20_000)
+  await a.tool('TodoWrite', { todos: ['Read it', 'Build the scanner core', 'Build the scanner menu', 'Test it on one page', 'Test it on ten pages', 'Add a dark theme', 'Check the dark theme'].map((content, i) => ({ content, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' })) }); await w.advance(1000)
+  const more = (await shown(panel, 'a'))!; expect(more.total).toBeGreaterThan(cut.total); expect(more.plus).toMatch(/\+\d+ min, 2 steps added/)
+  await w.advance(6 * 3_600_000); const over = (await shown(panel, 'a'))!; expect(over.total).toBe(1); expect(over.isOver).toBe(true); expect(await panel.text()).toContain('Finishing, running over')
+})
+// ---- extra demands ----
+const asked = (a: any, text: string) => [...a.entered, ...a.prompts].filter((x: string) => x.startsWith(text))
+test('a demand goes into the running reply at its next step, unchanged, once, and nothing is stopped', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); const turn = a.turn
+  await panel.type('a', 'Add a  CSV export,\nwith “quotes” & all'); expect((await shown(panel, 'a'))!.t).toContain('goes in after the present action')
+  await w.advance(15_000); expect(asked(a, 'Add a  CSV export,\nwith “quotes” & all').length).toBe(1); expect(a.entered[0]).toContain('on top of your present work'); expect(a.turn).toBe(turn); expect(a.turn.isAborted).toBeUndefined(); expect(a.prompts.length).toBe(1)
+  expect((await shown(panel, 'a'))!.t).toContain('picked up')
+  await panel.type('a', 'One'); await panel.type('a', 'Two'); await w.advance(15_000); expect(a.entered.filter((x: string) => x.includes('One')).length).toBe(1); expect(a.entered.filter((x: string) => x.includes('Two')).length).toBe(1)
+})
+test('a demand waits through a question, a pause and a handoff, and is never the answer', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); a.ask('Which?'); await w.advance(1000)
+  await panel.type('a', 'Add a map'); await w.advance(60_000); expect(asked(a, 'Add a map').length).toBe(0); expect((await shown(panel, 'a'))!.t).toContain('waits for your answer')
+  await panel.press('hold-a'); await w.advance(3000); const used = a.requests; expect((await shown(panel, 'a'))!.t).toContain('waits for Resume'); await w.advance(600_000); expect(a.requests).toBe(used)
+  await panel.press('hold-a'); await w.advance(20_000); expect(asked(a, 'Add a map').length).toBe(1)
+})
+test('a reply that ended on a question keeps the demand until you have answered', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const b = await w.boot('b'); b.lastWords = 'Which one do you want?'; void b.say('Go', 1); await w.advance(20_000); expect(w.val('s:b').state).toBe('ask')
+  await panel.type('b', 'Add sound'); await w.advance(30_000); expect(asked(b, 'Add sound').length).toBe(0); b.lastWords = ''; void b.say('The red one'); await w.advance(12_000); expect(asked(b, 'Add sound').length).toBe(1); expect(b.prompts.at(-1)).toBe('The red one')
+})
+test('over a restart no demand is lost or sent twice', async () => {
+  for (const cutAt of [0, 300, 700, 2000, 5000, 12_000]) {
+    const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); await panel.type('a', 'Add a search box'); await w.advance(cutAt); a.kill(); await w.advance(120_000)
+    const b = await w.boot('a'); await w.advance(3000); if (await panel.has('hold-a')) await panel.press('hold-a'); await w.advance(40_000)
+    expect(b.messages.filter((x: string) => x.includes('Add a search box')).length).toBe(1)
+  }
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); w.dropNext = 2; await panel.type('a', 'Try again'); await w.advance(40_000); expect(a.entered.filter((x: string) => x.startsWith('Try again')).length).toBe(1)
+})
+test('a demand for a session that hands off or is gone is shown, not lost', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(6000); await panel.press('hand-a'); await panel.type('a', 'Late idea'); await w.advance(60_000)
+  const t = await panel.text(); expect(t).toContain('A demand was not picked up'); expect(t).toContain('Late idea'); expect(asked(a, 'Late idea').length).toBe(0)
+})
+test('a session without this mod gets its demand from the app, once, and not while it waits for you', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const other = await w.boot('other'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); await panel.type('app:local_p', 'Add logs'); await w.advance(6000); expect(p.prompts.filter((x: string) => x.startsWith('Add logs')).length).toBe(1); void other
+})
+// ---- model and effort ----
+test('each card shows what its session really runs on, also after a change made elsewhere', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const p = w.plain('p'); void p.say('x'); await w.advance(16_000)
+  expect((await panel.offers('model-a')).value).toBe('Opus 5.6'); expect((await panel.offers('effort-a')).value).toBe('Medium'); expect((await panel.offers('model-app:local_p')).value).toBe('Sonnet 5.6'); expect((await panel.offers('effort-app:local_p')).value).toBe('High')
+  a.set = { model: 'claude-haiku-5-5', effort: 'low' }; await w.advance(12_000); expect((await panel.offers('model-a')).value).toBe('Haiku 5.5')
+  p.set = undefined; await w.advance(16_000); expect((await panel.offers('effort-app:local_p')).value).toBe('Unknown effort')
+  a.set = { model: 'claude-haiku-4-5' }; await w.advance(12_000); expect(await panel.offers('effort-a')).toEqual({ value: 'No effort setting', all: [] })
+})
+test('one pick changes the model from the next step, without ending the reply or touching another session', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const b = await busy(w, 'b'); await w.advance(5000); const turn = a.turn
+  await panel.pick('model-a', 'fable'); w.models.push('fable'); await w.advance(500)
+  await w.advance(12_000); expect(a.ranOn.at(-1).model).toBe('fable'); expect(a.turn).toBe(turn); expect(b.ranOn.at(-1).model).toBe('claude-opus-5-6'); expect(w.sets.every((s: any) => s[3] === 'self')).toBe(true)
+})
+test('a change shows as waiting until the session reports it, and effort reaches a running reply with a two-word message', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(4500); const n = a.ranOn.length
+  await panel.pick('effort-a', 'max'); await w.advance(600); expect(a.ranOn.length).toBe(n); expect((await shown(panel, 'a'))!.t).toContain('Max effort from its next step. Now on Medium')
+  await w.advance(14_000); expect(a.ranOn.at(-1).effort).toBe('max'); expect(a.entered).toEqual(['Keep going.']); expect((await panel.offers('effort-a')).value).toBe('Max'); expect((await shown(panel, 'a'))!.t).not.toContain('Now on')
+  a.set = { ...a.set, effort: 'low' }; await panel.type('a', 'And this'); await w.advance(14_000); expect(a.ranOn.at(-1).effort).toBe('low')
+})
+test('the two words that arrive after the reply has ended start nothing', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('Short', 1); await w.advance(4500); await panel.pick('effort-a', 'high'); await w.advance(30_000); const used = a.requests; expect(used).toBe(1); expect(a.turn).toBeUndefined()
+})
+test('a model the app refuses is not tried, and the card says why', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); await panel.pick('model-a', 'fable'); await w.advance(12_000)
+  expect(a.ranOn.at(-1).model).toBe('claude-opus-5-6'); expect((await shown(panel, 'a'))!.t).toContain('was not set: Model not available')
+  // Where the app has no such tool, one that already ran here still works.
+  w.noSet = true; w.store.set('used', { v: ['claude-opus-5-6', 'claude-sonnet-5-6'], n: 1 }); await w.advance(3000); await panel.pick('model-a', 'claude-sonnet-5-6'); await w.advance(12_000); expect(a.ranOn.at(-1).model).toBe('claude-sonnet-5-6')
+  w.broken = ['claude-haiku-5-5']; w.store.set('used', { v: ['claude-opus-5-6', 'claude-haiku-5-5'], n: 2 }); await w.advance(3000); await panel.pick('model-a', 'claude-haiku-5-5'); await w.advance(14_000); expect(a.ranOn.at(-1).model).toBe('claude-opus-5-6'); expect(a.turn).toBeDefined(); expect((await shown(panel, 'a'))!.t).toContain('The change did not work')
+})
+test('for all: every running one changes, a paused one on Resume without a token before, and it says how far it got', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const b = await busy(w, 'b'); const c = await busy(w, 'c'); c.set = { model: 'claude-haiku-4-5' }; const p = w.plain('p'); void p.say('x'); await w.advance(16_000)
+  await panel.press('hold-b'); await w.advance(3000); const used = b.requests
+  await panel.pick('all-effort', 'high'); await w.advance(16_000); expect(a.ranOn.at(-1).effort).toBe('high'); expect(p.set.effort).toBe('high'); expect(b.requests).toBe(used)
+  const t = await panel.text(); expect(t).toMatch(/High effort: 2 sessions are on it, 1 from the next step, answer or Resume, 1 not changed \(Haiku 4.5 has no effort setting\)/)
+  await panel.press('hold-b'); await w.advance(14_000); expect(b.ranOn.at(-1).effort).toBe('high'); expect(await panel.text()).toMatch(/High effort: 3 sessions/)
+})
+test('a new model never pushes the countdown up', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); const n = (await shown(panel, 'a'))!.total; await panel.pick('model-a', 'haiku'); await panel.pick('effort-a', 'max'); await w.advance(61_000); expect((await shown(panel, 'a'))!.total).toBe(n - 1)
+})
+// ---- every step in full ----
+test('opened, a card shows every step in its own words, what was done in the present one, and nothing folded away', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('Go'); await w.advance(1000)
+  const names = Array.from({ length: 40 }, (_, i) => `Step ${i + 1}: change file number ${i + 1} and prove it with its own test, then note the result in the log`)
+  await a.tool('TodoWrite', { todos: names.map((content, i) => ({ content, status: i < 3 ? 'completed' : i === 3 ? 'in_progress' : 'pending' })) }); await w.advance(40_000)
+  let t = words(await card(panel, 'a')); expect(t).toContain('and 33 more'); await panel.press('card-a')
+  for (const cols of [30, 62]) { const c = await card(panel, 'a', cols); t = words(c); for (const n of names) expect(t).toContain(n); expect(t).not.toMatch(/and \d+ more/); expect(t).toMatch(/Done in this step so far: \d+ actions/); expect(t).toContain('These are actions, not planned steps'); expect(t).toContain('Running npm test') }
+})
+test('each session is asked once for finer steps, without a turn of its own, again after a summary, and never with the switch off', async () => {
+  const w = new World(); const a = await w.boot('a'); void a.say('Go', 1e9, undefined, true); await w.advance(60_000); expect(a.notes.length).toBe(1); expect(a.notes[0]).toContain('fine-grained'); expect(a.prompts.length).toBe(1); expect(a.entered).toEqual([])
+  // One already under way hears it beside the next result.
+  const b = await busy(w, 'b'); await w.advance(60_000); expect(b.notes.length).toBe(1); expect(b.prompts.length).toBe(1)
+  const v = new World(); v.store.set('fine', { v: false, n: 1 }); const c = await v.boot('c'); void c.say('Go', 1e9, undefined, true); await v.advance(60_000); expect(c.notes.length).toBe(0)
 })

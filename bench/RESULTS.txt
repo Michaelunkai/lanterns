@@ -1,14 +1,38 @@
-steady work                ours x1.50 | median step x1.81 | average step x1.76 | history median x1.97 | range held 78% | hi/lo x4.6 | n 34664 | no number 0%
-typical work               ours x1.63 | median step x1.94 | average step x1.93 | history median x2.06 | range held 78% | hi/lo x6.0 | n 34664 | no number 0%
-  first 5 sessions         ours x1.75 | median step x1.94 | average step x1.94 | history median x2.39 | range held 74% | hi/lo x7.1 | n 3198 | no number 0%
-  after 20 sessions        ours x1.61 | median step x1.94 | average step x1.93 | history median x2.02 | range held 78% | hi/lo x5.7 | n 19550 | no number 0%
-  last third of the work   ours x1.68 | median step x1.98 | average step x2.14 | history median x2.11 | range held 84% | hi/lo x8.5 | n 13233 | no number 0%
-erratic work               ours x1.83 | median step x2.29 | average step x2.28 | history median x2.30 | range held 78% | hi/lo x9.1 | n 34664 | no number 0%
+Estimates (bun bench/backtest.ts), synthetic data
+
+steady work                ours x1.52 | median step x1.81 | average step x1.76 | history median x1.97 | range held 78% | hi/lo x4.9 | n 34664 | no number 0%
+typical work               ours x1.64 | median step x1.94 | average step x1.93 | history median x2.06 | range held 78% | hi/lo x6.3 | n 34664 | no number 0%
+  first 5 sessions         ours x1.80 | median step x1.94 | average step x1.94 | history median x2.39 | range held 73% | hi/lo x7.6 | n 3198 | no number 0%
+  after 20 sessions        ours x1.62 | median step x1.94 | average step x1.93 | history median x2.02 | range held 78% | hi/lo x6.0 | n 19550 | no number 0%
+  last third of the work   ours x1.66 | median step x1.98 | average step x2.14 | history median x2.11 | range held 83% | hi/lo x8.3 | n 13233 | no number 0%
+erratic work               ours x1.86 | median step x2.29 | average step x2.28 | history median x2.30 | range held 78% | hi/lo x9.5 | n 34664 | no number 0%
 
 lists, typical work, by moment (every moment has a number: true)
-very first session     start: off x1.81, by 26.0 min, range held 87%, n 60 | middle: off x1.54, by 9.1 min, range held 87%, n 204 | last tenth: off x2.52, by 2.6 min, range held 81%, n 104
-after 20 sessions      start: off x1.73, by 21.4 min, range held 74%, n 1500 | middle: off x1.52, by 9.2 min, range held 79%, n 5715 | last tenth: off x1.96, by 2.2 min, range held 81%, n 2625
+very first session     start: off x1.84, by 22.4 min, range held 87%, n 60 | middle: off x1.77, by 13.0 min, range held 84%, n 204 | last tenth: off x2.69, by 2.7 min, range held 83%, n 104
+after 20 sessions      start: off x1.75, by 21.6 min, range held 73%, n 1500 | middle: off x1.55, by 9.8 min, range held 79%, n 5715 | last tenth: off x1.89, by 2.0 min, range held 81%, n 2625
 
 replies with no step list
 first three replies    start: off x2.34, by 3.3 min, range held 78%, n 180 (average reply x2.55) | middle: off x2.51, by 3.0 min, range held 81%, n 180 (average reply x7.05) | last tenth: off x17.47, by 5.4 min, range held 13%, n 180 (average reply x5.48)
 after 20 replies       start: off x2.05, by 2.6 min, range held 82%, n 3600 (average reply x2.32) | middle: off x2.05, by 2.2 min, range held 87%, n 3600 (average reply x4.63) | last tenth: off x13.62, by 4.9 min, range held 18%, n 3600 (average reply x10.73)
+
+
+The countdown (bun bench/clock.ts), synthetic data
+
+the clock is set so that this share should be enough: {"list":0.7,"reply":0.7}
+typical lists                  start off x1.88 (typically shows 1.50 of the real time) | middle off x2.70 | ran over 37%, then for 26% of the job | done before the clock 63%, with 8.3 min (27%) left on it | rises 0, stuck minutes 0, n 1800
+  first session                start off x1.80 (typically shows 1.32 of the real time) | middle off x2.86 | ran over 45%, then for 41% of the job | done before the clock 55%, with 7.3 min (25%) left on it | rises 0, stuck minutes 0, n 60
+  after 10 sessions            start off x1.91 (typically shows 1.56 of the real time) | middle off x2.55 | ran over 36%, then for 24% of the job | done before the clock 64%, with 8.0 min (25%) left on it | rises 0, stuck minutes 0, n 1200
+quick first steps, then heavy  start off x2.07 (typically shows 1.73 of the real time) | middle off x2.78 | ran over 31%, then for 27% of the job | done before the clock 69%, with 9.0 min (40%) left on it | rises 0, stuck minutes 0, n 1800
+  first session                start off x2.12 (typically shows 1.78 of the real time) | middle off x2.82 | ran over 43%, then for 36% of the job | done before the clock 57%, with 6.6 min (28%) left on it | rises 0, stuck minutes 0, n 60
+  after 10 sessions            start off x2.10 (typically shows 1.81 of the real time) | middle off x2.72 | ran over 28%, then for 24% of the job | done before the clock 72%, with 9.1 min (40%) left on it | rises 0, stuck minutes 0, n 1200
+finely cut lists               start off x1.93 (typically shows 1.58 of the real time) | middle off x2.13 | ran over 43%, then for 24% of the job | done before the clock 57%, with 3.6 min (7%) left on it | rises 0, stuck minutes 0, n 1800
+  first session                start off x2.21 (typically shows 1.60 of the real time) | middle off x2.02 | ran over 50%, then for 20% of the job | done before the clock 50%, with 2.9 min (7%) left on it | rises 0, stuck minutes 0, n 60
+  after 10 sessions            start off x1.91 (typically shows 1.61 of the real time) | middle off x2.05 | ran over 43%, then for 23% of the job | done before the clock 57%, with 3.6 min (7%) left on it | rises 0, stuck minutes 0, n 1200
+
+Estimates once the first third of a list is done, 30 users, 15 sessions each
+0.3.0  quick first steps, then heavy: shows 0.44 of the real time left, off x2.39 | typical lists: 0.99, off x1.59 | its number rose about once every 4 to 5 minutes
+0.4.0  quick first steps, then heavy: shows 0.72 of the real time left, off x1.80 | typical lists: 1.16, off x1.68
+
+Drawn cards in the stand-in (bench/pause.sim.ts), 3243 looks at 14 sessions
+0.3.0  63 rises without added work, 1657 looks more than a minute after the last drop
+0.4.0  0 and 0

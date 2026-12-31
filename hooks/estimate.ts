@@ -20,9 +20,9 @@ export type Step = {
   isBatch?: boolean
 }
 /** One finished step to learn from. Words are kept as numbers, never as text. */
-export type Sample = { k: number; w: number[]; y: number; g: number }
+export type Sample = { k: number; w: number[]; y: number; g: number; /** 1 to 3: early, middle or late in its list. */ p?: number; /** How many steps its list had. */ n?: number }
 /** One scored prediction. `c`, `s`: log error and spread before correction, which the next
- * corrections are built from. `e`, `h`: log error and "range held" of what was on screen. */
+ * corrections are built from. `e`, `h`: log error and whether it was done by then, of what was on screen. */
 export type Score = { c: number; s: number; e: number; h: 0 | 1 }
 export type Learned = {
   v: 1
@@ -56,6 +56,8 @@ export type Estimate = {
   isRough: boolean
   /** The current step has run past what 9 in 10 like it take. */
   isLong: boolean
+  /** The time that is enough in a share `q` of cases, after past errors corrected it. */
+  within?: (q: number) => number
 }
 
 const MIN = 60_000
@@ -134,13 +136,35 @@ export function wordsOf(text: string): number[] {
 
 // ---- what past steps say ----
 
-type Prior = { mean: (k: number, w: number[]) => number; between: number; within: number; n: number }
+/** Where a step stands in its list. The first ones are mostly looking around, and shorter for it. */
+export const placeOf = (i: number, n: number) => (n < 4 ? 2 : i < n / 3 ? 1 : i < (2 * n) / 3 ? 2 : 3)
+/** What is assumed of early, middle and late steps before your own have shown it. */
+const PLACE0 = [0, -0.45, 0.2, 0.2]
+/** A list cut finer has shorter steps: half again as many take about a sixth less each. */
+const FINE = 0.4
+const fineness = (n: number | undefined) => -FINE * Math.log(Math.min(80, Math.max(3, n ?? 8)) / 8)
+
+type Prior = { mean: (k: number, w: number[]) => number; place: (p: number) => number; between: number; within: number; n: number }
 
 const cache = new WeakMap<Learned, Prior>()
 export function priorOf(l: Learned): Prior {
   const hit = cache.get(l)
   if (hit) return hit
-  const all = l.steps
+  // How much shorter early steps run than others of their kind, learned beside everything else.
+  const shifts = [...PLACE0]
+  const plain = l.steps.map(x => ({ ...x, y: x.y - fineness(x.n) }))
+  const known = plain.filter(x => x.p)
+  if (known.length > 0) {
+    const m = known.reduce((s, x) => s + x.y, 0) / known.length
+    const sums = new Map<number, { n: number; y: number }>()
+    for (const x of known) { const g = sums.get(x.k) ?? { n: 0, y: 0 }; g.n++; g.y += x.y; sums.set(x.k, g) }
+    const usual = (k: number) => { const g = sums.get(k)!; return (g.y + 5 * m) / (g.n + 5) }
+    for (const p of [1, 2, 3]) {
+      const mine = known.filter(x => x.p === p)
+      shifts[p] = (mine.reduce((s, x) => s + x.y - usual(x.k), 0) + 15 * PLACE0[p]!) / (mine.length + 15)
+    }
+  }
+  const all = plain.map(x => ({ ...x, y: x.y - (x.p ? shifts[x.p]! : 0) }))
   const n = all.length
   const mu = (4 * MU0 + all.reduce((s, x) => s + x.y, 0)) / (4 + n)
   const kinds = new Map<number, { n: number; sum: number }>()
@@ -189,7 +213,7 @@ export function priorOf(l: Learned): Prior {
   const within2 = (sw + 12 * 0.85 ** 2) / (dw + 12)
   const size = nb > 0 ? [...groups.values()].filter(g => g.length > 1).reduce((s, g) => s + g.length, 0) / nb : 1
   const between2 = (Math.max(0.04 * nb, sb - (nb * within2) / size) + 4 * 0.6 ** 2) / (nb + 4)
-  const p = { mean, between: Math.sqrt(between2), within: Math.sqrt(within2), n }
+  const p = { mean, place: (i: number) => shifts[i] ?? 0, between: Math.sqrt(between2), within: Math.sqrt(within2), n }
   cache.set(l, p)
   return p
 }
@@ -239,13 +263,16 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
 
   // This session's pace, from its own finished steps. Later ones count a little more,
   // and one extreme step cannot drag it far.
+  const live = steps.filter(s => s.status !== 'skip')
+  const expect = (s: Step) => p.mean(kindOf(s.text), wordsOf(s.text)) + p.place(placeOf(live.indexOf(s), live.length)) + fineness(live.length)
   const vw = p.within ** 2
   const vb = p.between ** 2
   let sum = 0
   let weight = 0
   done.forEach((s, i) => {
-    const r = Math.log(s.b! - s.a!) - p.mean(kindOf(s.text), wordsOf(s.text))
-    const w = 0.93 ** (done.length - 1 - i)
+    const r = Math.log(s.b! - s.a!) - expect(s)
+    // A quick look-around says little about heavy work, so the first steps count for less.
+    const w = 0.93 ** (done.length - 1 - i) * (placeOf(live.indexOf(s), live.length) === 1 && live.length >= 4 ? 0.35 : 1)
     const held = Math.max(-2 * p.within - 1, Math.min(2 * p.within + 1, r))
     sum += w * held
     weight += w
@@ -254,15 +281,22 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
   const pace = (sum / vw) * paceVar
   const paceSd = Math.sqrt(paceVar)
 
-  const mean = open.map(s => p.mean(kindOf(s.text), wordsOf(s.text)))
-  const typical = mean.reduce((s, v) => s + v, 0) / mean.length
-  const growth = (l.added + 1) / (l.first + 12)
+  const mean = open.map(expect)
   const rnd = stream(steps.length * 7919 + open.length * 104729 + 17)
   const each: number[][] = open.map(() => [])
   const totals: number[] = []
   let longP = 0
+  // A step that has run long already says this session is slower than its first steps looked.
+  const running = open.findIndex(s => s.status === 'now')
+  const gone = running < 0 ? 0 : Math.max(0, now - (open[running]!.a ?? now))
+  const grid = Array.from({ length: 60 }, (_, d) => pace + paceSd * probit((d + 0.5) / 60))
+  const odds = grid.map(u => (gone > 1000 ? 1 - phi((Math.log(gone) - mean[running]! - u) / p.within) + 1e-4 : 1))
+  const mass = odds.reduce((s, v) => s + v, 0)
+  let cell = 0
+  let sofar = odds[0]!
   for (let d = 0; d < DRAWS; d++) {
-    const u = pace + paceSd * probit((d + 0.5) / DRAWS)
+    while (sofar < ((d + 0.5) / DRAWS) * mass && cell < 59) sofar += odds[++cell]!
+    const u = grid[cell]!
     let t = 0
     open.forEach((s, i) => {
       const m = mean[i]! + u
@@ -278,14 +312,14 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
       each[i]!.push(left)
       t += left
     })
-    // Lists tend to grow while they are worked on.
-    for (let k = open.length * growth; k > 0; k--) if (rnd() < k) t += Math.exp(typical + u + p.within * probit(rnd()))
     totals.push(t)
   }
   const c = calibration(l)
   const out: Record<number, Range> = {}
   open.forEach((s, i) => (out[s.id] = adjust(spreadOf(each[i]!), { shift: c.shift, stretch: 1 }, 0.5)))
   const raw = spreadOf(totals)
+  const sorted = up(totals)
+  const mid = Math.log(Math.max(1000, raw.mid))
   return {
     basis: done.length > 0 ? 'session' : p.n >= 3 ? 'history' : 'guess',
     total: adjust(raw, c),
@@ -295,14 +329,15 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
     history: p.n,
     isRough: done.length + p.n / 5 < 2,
     isLong: open.some(s => s.status === 'now') && longP > 0.9,
+    within: q => Math.exp(mid + c.shift + (Math.log(Math.max(1000, at(sorted, q))) - mid) * (c.n < 8 ? 1 : c.stretch)),
   }
 }
 
 /** What is left of something whose log length is around `m`, give or take `sd`, after `spent`. It never reaches zero. */
-function rest(spent: number, m: number, sd: number): Range {
+function rest(spent: number, m: number, sd: number): Range & { within: (q: number) => number } {
   const passed = spent > 1000 ? Math.min(0.9995, phi((Math.log(spent) - m) / sd)) : 0
   const left = (q: number) => Math.max(5000, passed > 0.99 ? spent * 0.3 * q : 0, Math.exp(m + sd * probit(passed + (1 - passed) * q)) - Math.max(0, spent))
-  return { lo: left(0.1), mid: left(0.5), hi: left(0.9) }
+  return { lo: left(0.1), mid: left(0.5), hi: left(0.9), within: left }
 }
 const REPLY0 = Math.log(5 * MIN)
 const replyCache = new WeakMap<Learned, { mean: (k: number, w: number[]) => number; sd: number; n: number }>()
@@ -333,18 +368,21 @@ function replyPrior(l: Learned) {
 /** Time left in a reply with no step list, from how long replies to similar requests ran. */
 export function estimateTurn(spent: number, l: Learned, asked: { k: number; w: number[] } = { k: -1, w: [] }): Estimate {
   const p = replyPrior(l)
-  return { basis: p.n >= 3 ? 'turns' : 'guess', steps: {}, finished: 0, history: p.n, isRough: p.n < 12, isLong: false, total: rest(spent, p.mean(asked.k, asked.w), p.sd) }
+  const { within, ...total } = rest(spent, p.mean(asked.k, asked.w), p.sd)
+  return { basis: p.n >= 3 ? 'turns' : 'guess', steps: {}, finished: 0, history: p.n, isRough: p.n < 12, isLong: false, total, within }
 }
 
 /** Every step is ticked and the reply still runs: the checks and the last words. */
-export const estimateTail = (since: number, finished: number): Estimate =>
-  ({ basis: 'tail', steps: {}, finished, history: 0, isRough: true, isLong: false, total: rest(since, Math.log(1.2 * MIN), 1) })
+export function estimateTail(since: number, finished: number): Estimate {
+  const { within, ...total } = rest(since, Math.log(1.2 * MIN), 1); return { basis: 'tail', steps: {}, finished, history: 0, isRough: true, isLong: false, total, within }
+}
 
 // ---- learning ----
 
 /** Adds a session's newly finished steps. */
-export function learnSteps(l: Learned, steps: Step[], group: number): Learned {
-  const fresh = steps.filter(isMeasured).map(s => ({ k: kindOf(s.text), w: wordsOf(s.text), y: Math.log(s.b! - s.a!), g: group }))
+export function learnSteps(l: Learned, steps: Step[], group: number, all: Step[] = steps): Learned {
+  const list = all.filter(s => s.status !== 'skip')
+  const fresh = steps.filter(isMeasured).map(s => ({ k: kindOf(s.text), w: wordsOf(s.text), y: Math.log(s.b! - s.a!), g: group, p: placeOf(Math.max(0, list.findIndex(x => x.id === s.id)), list.length), n: list.length }))
   return fresh.length === 0 ? l : { ...l, steps: [...l.steps, ...fresh].slice(-KEEP) }
 }
 export function learnTurn(l: Learned, ms: number, asked = ''): Learned {
@@ -363,7 +401,7 @@ export function learnPlan(l: Learned, guesses: Guess[], end: number, first: numb
         c: Math.log(real / g.raw.mid),
         s: Math.max(0.05, Math.log(g.raw.hi / g.raw.lo) / 2 / 1.2816),
         e: Math.log(real / g.shown.mid),
-        h: real >= g.shown.lo && real <= g.shown.hi ? 1 : 0,
+        h: real <= g.shown.mid ? 1 : 0,
       }
     })
   return {
@@ -373,7 +411,7 @@ export function learnPlan(l: Learned, guesses: Guess[], end: number, first: numb
     added: l.added + Math.max(0, count - first),
   }
 }
-/** Measured on your own finished lists: typical error as a factor, and how often the range held. */
+/** Measured on your own finished lists: typical error as a factor, and how often it was done by the time shown. */
 export function record(l: Learned): { factor: number; held: number; n: number } | undefined {
   const n = l.scores.length
   if (n < 8) return undefined

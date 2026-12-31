@@ -2,7 +2,7 @@
 
 A side panel for the Code tab of the Claude desktop app on Windows. Every session you run, in any folder, is a small lantern spirit with a ring of progress. You see what it is doing, whether it needs you, and how long is left: for the step it is on, for each step to come, for the whole list, and until all your sessions are done.
 
-Watching costs nothing: it calls no model and adds nothing to what Claude reads. Only what you press can use tokens: Resume, a message you type into a session, or one of your own commands.
+It calls no model. It adds one short request to each session, about 90 tokens, for a finely cut step list (see [Detailed steps](#detailed-steps), where you can turn it off). Otherwise only what you press can use tokens: Resume, a demand you add, a change of model or effort, or one of your own commands.
 
 Only sessions that run, wait for your answer or are paused are shown. A finished, archived or deleted one leaves within a few seconds.
 
@@ -36,9 +36,28 @@ Every card has **handoff** and **Pause** (or **Resume**), in every state.
 - **handoff**, **handall** and **alloff** run your own slash commands of those names, from your `.claude` folder or a plugin; your own copy comes first. `handoff` runs in that one session. `handall` and `alloff` are for commands that look after every session themselves, so each runs once, in the session you click in, and needs a second press. All three end the present reply of the session they run in.
 - A session that hands off, whether by the button, by typing `/handoff`, or because `/alloff` reached it, shows "Handed off" and no longer counts toward the finish time.
 
+## Add a demand
+
+Type into the field on any card and press Enter. The demand is added on top of what the session is doing: nothing is stopped or replaced. A session at work takes it in after its present action. One that waits for your answer gets it after you have answered, so it never counts as the answer. A paused one gets it when you resume. Your words go in unchanged, followed by two sentences that say to add them to the step list. The card shows each demand as waiting, then picked up. None is lost or sent twice over a restart, and one whose session has gone is shown at the top so you can copy it.
+
+## Model and effort
+
+Each card shows the model that answered the session's last request and the effort in force. Pick another and it is used from the next request, inside the reply under way, which goes on without a break. The two lists at the top do the same for every session shown and say how many are on it. A paused session changes when you resume it, and none is woken for it.
+
+- The panel asks for the change in that session alone, and writes no setting of yours.
+- Newer models take an effort level with a message, so a session in the middle of a reply gets a two-word one, "Keep going."
+- Each model reads the whole chat again at its first request, which uses more of your limits. On older models a new effort level does too.
+- The lists hold the models the app names. If it names none, they hold the ones your sessions have run on and the newest of each family; one the app refuses is not used, and the card says why.
+
 A session in which the panel has not loaded has the same buttons: there the desktop app stops it, and sends it the message that sets it going or asks for the handoff. If the app refuses, the panel says so and does not call the session paused.
 
 What a pause cannot do: freeze a command halfway. A running command is ended, and Resume names it so the session can check and start it again. A scheduled run that falls inside a pause is not made up later. Resuming, `handoff`, `handall` and `alloff` use tokens; pausing does not.
+
+## Detailed steps
+
+Press a card to see every step in full: done with the time it took, running, and still to come with its minutes. Under the running step stand the actions the session has really taken in it. They come from its own tool calls and cost nothing.
+
+A session decides how finely it cuts its own list, and the panel never makes steps up. So it asks each session once, beside a result it reads anyway or your first prompt, to break every demand into small steps that can be checked. That request is 68 words, about 90 tokens. A longer list also costs the session some tokens to write. The switch at the bottom of the panel, or `/lanterns detail off`, turns it off.
 
 ## Commands
 
@@ -46,21 +65,34 @@ What a pause cannot do: freeze a command halfway. A running command is ended, an
 - `/lanterns demo`: sample sessions
 - `/lanterns check`: copy a short check of the panel, with states and counts and no names or text
 - `/lanterns auto off` / `auto on`: stop or start opening by itself
+- `/lanterns detail off` / `detail on`: stop or start asking sessions for detailed steps
 - `/lanterns forget`: erase what it learned about your pace
 
 ## How the time left works
 
-Each step's length is predicted from similar steps you finished before, corrected by how this session's own steps are going and by the time already spent on the current one. The rest of the list is simulated 300 times: the middle outcome is the number you see and 8 in 10 outcomes give the range. Time spent waiting for you does not count. After each finished list it scores its own predictions and corrects the next ones. That score is shown at the bottom of the panel.
+Each step's length is predicted from similar steps you finished before, from its place in the list, and from how this session's own steps are going. Quick first steps count for little, because looking around says little about the heavy work after it. The rest of the list is simulated 300 times, and the clock is set to a time that is enough in 7 of 10 of those runs.
+
+**It counts down like a clock.** Ten minutes read nine a minute later, for the session, for the running step and in every panel. New facts can bring the finish forward. Only added work can move it back, and the card then says so, such as "+4 min, 2 steps added". Splitting a step into parts adds nothing. When the work outlasts the clock, the card holds at "under 1 min" and says it is running over. The clock stands still while a session waits for you or is paused.
+
+That rule has a price. A number that may never rise cannot correct itself upward, so in the middle of a job it is further off than one that is guessed anew all the time.
 
 Every running session has a number, from about a second after it starts. With little behind it, it is marked **first guess**. A session with no step list gets one for the whole reply, from how long your replies to similar requests ran. On first start it reads up to 80 of the session files Claude Code keeps on this computer, a little at a time, to learn your pace.
 
-Back-test: `bun bench/backtest.ts`. Buttons, cards and first numbers: `bun test ./bench/pause.sim.ts` runs several sessions side by side in a stand-in for the app. The data is **synthetic**; `bench/RESULTS.txt` holds the result. For typical work with a step list, the middle estimate was off by 1.63 times, against 1.93 for "average finished step times steps left", and the range held the real finish 78% of the time. Without a step list it is off by about 2 times, and nothing tells it that a reply is about to end, so close to the end it says too much. Real accuracy on your work is what the panel shows you.
+All figures here are from **synthetic** sessions, in `bench/RESULTS.txt`:
+
+- At the start the clock was typically off by 1.9 times, mostly showing too much. Halfway it was off by 2.7 times.
+- 63% of the lists were done before the clock ran out, typically with 8 minutes left on it. 37% ran over.
+- After quick first steps the estimate used to be off by 2.4 times and far too low. It is now off by 1.8.
+- In 3,243 looks at drawn cards no number rose without added work. The same test on version 0.3.0 found 63 rises.
+
+`bun bench/backtest.ts` tests the estimates, `bun bench/clock.ts` the countdown, and `bun test ./bench/pause.sim.ts` the cards and buttons, with several sessions side by side in a stand-in for the app. Real accuracy on your work is what the panel shows you.
 
 ## What it reads and writes
 
 - Reads: this session's own events, the desktop app's session list, once the past session files, and the file of a running session in which the panel has not loaded. Step wordings are stored as numbers, not text, in what it learns.
 - Writes: only its own store in `~/.claude/plugins/store`. A session's record there (name, steps, state) goes after 24 hours, or once you resume it.
-- Acts only when you press a button.
+- Demands you add wait there too, until they are picked up and shown.
+- Acts only when you press, pick or type something, apart from the one request for detailed steps.
 - Sends nothing over the internet itself.
 
 Not made or endorsed by Anthropic. MIT license; see `LICENSE` and `NOTICES`.

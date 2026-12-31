@@ -1,4 +1,6 @@
 import type { Step } from './estimate'
+import type { Due } from './due'
+import type { Want } from './models'
 import type { Hold } from './pause'
 
 /** What each session writes about itself to the mod's own store on this computer. */
@@ -13,7 +15,11 @@ export type Beat = {
   folder: string
   /** The whole folder path, to find the session in the app's list before its id there is known. */
   cwd?: string
+  /** What its last request to the model really ran on. */
   model?: string
+  /** The effort in force. Unset where the model has none or it is not known. */
+  effort?: string
+  want?: Want
   state: 'work' | 'ask' | 'rest' | 'done' | 'hold'
   hold?: Hold
   /** Your own /handoff command, run in this session from the panel. */
@@ -44,6 +50,22 @@ export type Beat = {
   isRead?: boolean
   /** Commands and watches still running in the background, in a few words each. */
   jobs?: string[]
+  /** The countdown: made once, moved only by new facts or added work. */
+  due?: Due
+  /** For a session without this mod: its countdown runs on the wall clock, less the time it stood still. */
+  stood?: { ms: number; at?: number }
+  /** What it did in the present step, newest last, and how many such actions there were. */
+  acts?: { step: number; n: number; list: Act[] }
+  /** It has been asked for a finely cut step list, on this reading of the clock. */
+  told?: number
+  /** The next steps it adds are old ones cut finer, not new work. */
+  isCutting?: boolean
   ctx?: number
   limits?: { kind: string; pct: number }[]
 }
+
+export type Act = { what: string; ms?: number; isNo?: boolean }
+/** The session's working clock. */
+export const working = (b: Beat, now: number) => b.ms + (b.since === undefined ? 0 : Math.max(0, now - b.since))
+/** The clock its countdown is read from. It stands still while the session waits for you or is paused. */
+export const reading = (b: Beat, now: number) => (b.stood ? (b.stood.at ?? now) - b.stood.ms : b.due?.kind === 'jobs' ? now : working(b, now))
