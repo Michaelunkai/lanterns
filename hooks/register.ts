@@ -70,7 +70,7 @@ let isShown = false
 let isAuto = true
 let setting: Promise<void> | undefined
 /** The start has finished, which start counts, how often it was tried, and the clocks' last tick. */
-let isReady = false
+let isStarted = false
 let startGen = 0
 let startTry = 0
 let tickAt = 0
@@ -1349,7 +1349,7 @@ async function askApp($: any, tool: string, args: Record<string, unknown>): Prom
   return $.tool.call({ tool: APP + tool, ...args }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err))
 }
 /** Archives every session in which nothing runs. A running one, a paused one and one that waits for you stay, and so does one that cannot be read. */
-async function sweep($: any) {
+async function sweep($: any, isTrial = false) {
   if (sweeping) return
   if (demoSince > 0) return tell($, 'This is sample data, so nothing was archived.')
   const at = await $.clock.now()
@@ -1358,18 +1358,29 @@ async function sweep($: any) {
   const gone: Undo['list'] = []
   const refusals: string[] = []
   let isShort = false
+  const hidden: string[] = []
+  const took: number[] = []
   try {
     // The app gives its list in portions of its own size. What is archived leaves it, so the next look shows what was behind.
     for (let look = 0; look < 200; look++) {
       let got = rowsOf(await askApp($, 'list_sessions', { include_archived: false, limit: 500 }))
+      // No list from the app this once: the one the panel read a moment ago serves, so the press never ends on nothing.
+      // The app itself is asked about each session before it goes, and refuses one that still works.
+      if (!got && look === 0 && rows && at - rowsAt < 20_000) got = rows
       if (!got) {
-        await $.clock.sleep(600)
+        await $.clock.sleep(300)
         got = rowsOf(await askApp($, 'list_sessions', { include_archived: false, limit: 500 }))
       }
       if (!got) { isShort = true; break }
-      const todo = got.filter(r => !kept.has(r.lid) && !gone.some(g => g.lid === r.lid) && r.lid !== me?.lid)
+      const todo = got.filter(r => !kept.has(r.lid) && !gone.some(g => g.lid === r.lid) && r.lid !== me?.lid && (!isTrial || TRIAL.test(r.title)))
       if (todo.length === 0) break
       sweeping.of = Math.max(sweeping.of, gone.length + todo.filter(r => !isAtWork(r)).length)
+      // Their cards leave the panel at this moment, before the app has answered; one that stays after all comes back.
+      {
+        const w = { beats, orders, holds, demands: [...demands.values()].flat(), needs: new Set(needs.keys()) }
+        for (const r of todo) if (!isAtWork(r) && standOf(r.lid, r.cwd, w, at) === 'idle') for (const id of [appId(r.lid), ...allBeats.filter(b => b.lid === r.lid).map(b => b.id)]) if (!archiving.has(id)) { archiving.set(id, at); hidden.push(id) }
+        $.ui.invalidate('ui.render')
+      }
       const recs = await records($)
       const one = async (r: Row) => {
         if (isAtWork(r)) return void kept.set(r.lid, r.state === 'needs_input' && !r.isRunning ? 'asks' : 'running')
@@ -1378,7 +1389,9 @@ async function sweep($: any) {
         if (word !== 'idle') return void kept.set(r.lid, word)
         const mine = standOf(r.lid, r.cwd, recs, at)
         if (mine !== 'idle') return void kept.set(r.lid, mine)
+        const t0 = await $.clock.now()
         let no = await archiveFar($, r.lid)
+        took.push((await $.clock.now()) - t0)
         // Not running means it goes, pinned or not: the pin is taken off and it is tried once more.
         if (no !== undefined && /pinned/i.test(no)) {
           await $.tool.call({ tool: 'mcp__ccd_sidebar__set_pinned', session_id: r.lid, pinned: false }).catch((err: unknown) => log($, 'unpin: ' + String(err)))
@@ -1394,11 +1407,12 @@ async function sweep($: any) {
         }
       }
       const queue = [...todo]
-      await Promise.all(Array.from({ length: 24 }, async () => { for (let r = queue.shift(); r; r = queue.shift()) await one(r) }))
+      // All of them at the same time: the whole press takes about as long as one session does.
+      await Promise.all(Array.from({ length: 64 }, async () => { for (let r = queue.shift(); r; r = queue.shift()) await one(r) }))
       $.ui.invalidate('ui.render')
     }
     const n = (s: Stand) => [...kept.values()].filter(x => x === s).length
-    const isOwnIdle = me !== undefined && me.lid !== undefined && turnId === undefined && !isHeld && me.state !== 'ask' && !me.isCut && !isLive({ ...me, at: await $.clock.now() }, await $.clock.now()) && jobs.size === 0 && !(demands.get(me.id) ?? []).some(d => isOpenDemand(d))
+    const isOwnIdle = !isTrial && me !== undefined && me.lid !== undefined && turnId === undefined && !isHeld && me.state !== 'ask' && !me.isCut && !isLive({ ...me, at: await $.clock.now() }, await $.clock.now()) && jobs.size === 0 && !(demands.get(me.id) ?? []).some(d => isOpenDemand(d))
     const total = gone.length + (isOwnIdle && !isShort ? 1 : 0)
     const parts = [n('running') + (me && !isOwnIdle && (turnId !== undefined || jobs.size > 0 || helpers.size > 0) ? 1 : 0), n('paused') + (isHeld ? 1 : 0), n('asks') + (me?.state === 'ask' ? 1 : 0), n('unread')]
     const said = [parts[0] ? `${parts[0]} running` : '', parts[1] ? `${parts[1]} paused` : '', parts[2] ? `${parts[2]} waiting for you` : '', parts[3] ? `${parts[3]} it could not ${refusals.length ? `archive (${refusals[0]})` : 'read'}` : ''].filter(Boolean)
@@ -1414,10 +1428,14 @@ async function sweep($: any) {
     // This one goes last, since the panel in it goes with it.
     if (isOwnIdle && !isShort) await archiveFar($, me!.lid!)
   } finally {
+    for (const id of hidden) archiving.delete(id)
+    sweptIn = { ms: (await $.clock.now().catch(() => at)) - at, n: gone.length, each: took.length ? Math.round(took.reduce((a, b) => a + b, 0) / took.length) : 0 }
     sweeping = undefined
     $.ui.invalidate('ui.render')
   }
 }
+/** How long the last press on the all button took, how many went, and the app's time for one. */
+let sweptIn: { ms: number; n: number; each: number } | undefined
 /** How many sessions the button would archive, as far as is known now. */
 function idleCount(now: number): number {
   const w = { beats, orders, holds, demands: [...demands.values()].flat(), needs: new Set(needs.keys()) }
@@ -1811,6 +1829,9 @@ async function tryOut($: any, now: number) {
         else await pressQueue($, { do: how, id: list[0]!.id }, true)
       }
       else if (j.do === 'demand') for (const b of list) await pressDemand($, b, String(j.text ?? ''))
+      // The all button, on test sessions only: your own sessions are never looked at.
+      else if (j.do === 'sweep') { await sweep($, true); said = `pressed: ${JSON.stringify(sweptIn)}` }
+      else if (j.do === 'undo') await pressUndo($)
       else said = 'not a press that can be tried'
     } catch (err) {
       said = 'failed: ' + String(err).slice(0, 200)
@@ -2840,27 +2861,27 @@ function setUp($: any): Promise<void> {
   const g = ++startGen
   // A start that fails or hangs is never the end: it is begun anew, sooner at first, then every half minute, for as
   // long as the session lives. Without this one bad moment left the session with no panel until the app was restarted.
-  const again = () => {
-    if (g !== startGen || isReady) return
+  const retry = () => {
+    if (g !== startGen || isStarted) return
     setting = undefined
     $.clock.after(Math.min(30_000, 2000 * 2 ** Math.min(startTry++, 4)), () => void setUp($).catch(() => undefined))
   }
   if (!isGuardSet) { isGuardSet = true; $.clock.every(10_000, () => void guard($, true).catch(() => undefined)) }
-  $.clock.after(45_000, () => { if (g === startGen && !isReady) { log($, 'start: no end after 45 s, begun anew'); again() } })
-  return (setting = begin($, g).then(() => { if (g === startGen) { isReady = true; startTry = 0 } }).catch(async (err: unknown) => {
+  $.clock.after(45_000, () => { if (g === startGen && !isStarted) { log($, 'start: no end after 45 s, begun anew'); retry() } })
+  return (setting = begin($, g).then(() => { if (g === startGen) { isStarted = true; startTry = 0 } }).catch(async (err: unknown) => {
     if (String((err as Error)?.message ?? err) === SUPERSEDED) return
     // A fresh update that cannot start gives way to the version before.
     progress = ((await take($, 'upd').catch(() => undefined)) as Progress | undefined) ?? progress
     if (progress.state === 'trying' && progress.to === VERSION) await giveUp($, await $.clock.now(), String(err).slice(0, 100)).catch(() => undefined)
     log($, 'start: ' + String(err).slice(0, 160))
-    again()
+    retry()
     throw err
   }))
 }
 /** Starts this copy again from the beginning. Clocks of the start before stop counting. */
 function restart($: any, why: string): Promise<void> {
   log($, 'start again: ' + why)
-  isReady = false
+  isStarted = false
   setting = undefined
   isRetired = false
   // What was kept is written anew, also when nothing in it changed: it says which copy is in charge.
@@ -2878,7 +2899,7 @@ async function guard($: any, isClock = false) {
     const now = await $.clock.now()
     if (!isClock && now - pokedAt < 5000) return
     pokedAt = now
-    if (!isReady) { if (!setting) await setUp($).catch(() => undefined); return }
+    if (!isStarted) { if (!setting) await setUp($).catch(() => undefined); return }
     if (isRetired && me) {
       const held = (await take($, 'v:' + me.id).catch(() => undefined)) as Live | undefined
       const beat = (await take($, 's:' + me.id).catch(() => undefined)) as Beat | undefined
@@ -3108,14 +3129,16 @@ export const register: Register = (on0: any) => {
     if (typeof f !== 'function' || f.constructor?.name === 'AsyncGeneratorFunction' || a[0] === 'session.start' || a[0] === 'session.attach' || a[0] === 'session.end') return on0(...a)
     return on0(...a.slice(0, -1), ($: any, e: any, next: any) => { void guard($).catch(() => undefined); return f($, e, next) })
   }
+  // A start that is slow or fails never holds the event up or makes this hook fail: it goes on, and is tried again, by itself.
+  const started = ($: any) => Promise.race([setUp($).catch(() => undefined), new Promise<void>(done => $.clock.after(8000, done))])
   on('session.start', async ($: any, e: any, next: any) => {
-    await setUp($)
+    await started($)
     return next(e)
   })
   // The desktop app attaches to a session when it draws it: that is when the panel opens.
   on('session.attach', async ($: any, e: any, next: any) => {
     const r = await next(e)
-    await setUp($)
+    await started($)
     if (e.surface === 'desktop' && isAuto) void show($).catch((err: unknown) => log($, String(err)))
     return r
   })
