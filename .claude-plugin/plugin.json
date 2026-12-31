@@ -1,6 +1,6 @@
 {
   "name": "lanterns",
-  "version": "0.10.20",
+  "version": "0.10.21",
   "description": "A side panel that shows every Claude Code session as a small light: what it is doing, what needs you, and how long each step and the whole list have left. Pause and resume one or all.",
   "author": {
     "name": "Michael"

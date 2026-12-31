@@ -29,7 +29,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.20'
+const VERSION = '0.10.21'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -2601,12 +2601,18 @@ async function message($: any, b: Beat, text: string): Promise<string | undefine
   }
 }
 
+let showTries = 0
 async function show($: any) {
   isShown = true
   await keep($)
   // No window shows this session yet: the panel opens when one attaches.
   const on = (await $.session.surfaces().catch(() => undefined)) as unknown
-  if (Array.isArray(on) && on.length === 0) return
+  // Right after a reload no window is attached for a moment: it is tried again until one is, so the panel always comes back.
+  if (Array.isArray(on) && on.length === 0) {
+    if (showTries++ < 30) $.clock.after(2000, () => void show($).catch(() => undefined))
+    return
+  }
+  showTries = 0
   await $.ui.open({ id: PANE, title: 'Lanterns' })
 }
 
@@ -2713,6 +2719,8 @@ async function begin($: any) {
   const kept = (await take($, 'v:' + id)) as Live | undefined
   const live = kept && mark !== '' && mark.startsWith(id + ':') && kept.proc === mark ? kept : undefined
   proc = live ? mark : `${id}:${RUN}`
+  // After a reload the panel comes back by itself, unless you had closed it in this session.
+  if (kept?.isShown ?? true) $.clock.after(1500, () => { if (isAuto) void show($).catch(() => undefined) })
   if (!live) await $.env.set('LANTERNS_PROCESS', proc).catch((err: unknown) => log($, 'mark: ' + String(err)))
   const status = (await $.session.info().catch(() => undefined))?.state?.status
   isTakenOver = old?.v === 1 && (live !== undefined || (now - old.at < 25_000 && (status === 'busy' || status === 'waiting')))
