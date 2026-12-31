@@ -114,7 +114,7 @@ export const aimed = (b: Beat, key: string | undefined): Step | undefined => {
  * and it is your sending it that starts the session.
  */
 export const startText = (task: string) => `Start a new session for the task below, as I ask you here, and then go on with your own work. Set no model, effort, folder or permission mode unless the task names one. Give it the task in exactly these words:\n\n${task.trim()}`
-export const savedText = (name: string) => `Start one new session from my saved handoff "${name.trim()}", as I ask you here. Find it the way my /handall command finds saved handoffs, start only this one, and then go on with your own work.`
+export const savedText = (name: string) => `Start one new session from my saved handoff "${name.trim()}", as I ask you here. Read my /handall command (the file skills/handall/SKILL.md in my Claude folder) and do exactly what it says with the argument: only ${name.trim()}. So the session gets its ready brief, its model, its exact name and its pin, and stands by itself, not under this one. Then go on with your own work.`
 /** Why the message box did not take the text, in plain words. */
 export const refusedWhy = (r: string | undefined) =>
   r === 'dialog' ? 'a question is open in this session, so answer it first' : r === 'no_composer' ? 'this session has no message box on screen' : r === 'unanswered' ? 'the app did not say whether it took the text, so look in the message box' : 'the app did not take the text'
