@@ -37,7 +37,7 @@ export function topRow(k: Kit, m: Moves, list: { b: Beat; mood: Mood }[], hidden
       list.length > 1 && pill('mv-many', 'Tell several', () => act({ do: 'box', box: 'many' }), m.box === 'many', { hotkey: 't' }),
       pill('mv-start', 'New session', () => act({ do: 'box', box: 'start' }), m.box === 'start', { hotkey: 's' }),
     ], wrap),
-    m.box !== '' && T('On the keyboard, once you have clicked the panel: Tab goes from button to button and Enter presses. A all, N needs you, W working, P paused, O order, T tell several, S new session, U undo, and 1 to 9 pick an answer to the first question.', { size: 'caption', color: c.faint }),
+    m.box !== '' && T('On the keyboard, once you have clicked the panel: Tab goes from button to button and Enter presses. A all, N needs you, W working, P paused, O order, T tell several, S new session, U undo.', { size: 'caption', color: c.faint }),
     hidden > 0 && T(`${hidden} not shown: you chose "${SHOWS.find(([s]) => s === m.view.show)![1]}". One that needs you always shows.`, { size: 'caption', color: c.faint }),
     saidLine(k, m, '', act, last === ''),
     m.box === 'many' && boxed(k, [

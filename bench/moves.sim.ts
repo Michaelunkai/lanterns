@@ -50,7 +50,10 @@ test('trouble is named with its reason, and a session that gets on has none', ()
   const b = (o: any): any => ({ v: 1, ver: 3, id: 'a', title: 'A', state: 'work', at: now, moved: now, ms: 0, since: now - 60_000, turn: 0, steps: [{ id: 1, text: 'Build', status: 'now', a: 0 }], ...o })
   expect(troubleOf(b({ acts: { step: 1, n: 3, list: [act('one'), act('two', true), act('three')] } }), now)).toBeUndefined()
   expect(troubleOf(b({ acts: { step: 1, n: 4, list: [act('one'), act('two', true), act('two b', true), act('three', true)] } }), now)).toMatchObject({ fix: 'again', why: expect.stringContaining('last 3 actions did not work') })
-  expect(troubleOf(b({ acts: { step: 1, n: 5, list: Array.from({ length: 6 }, () => act('Running npm test')) } }), now)!.why).toContain('circles')
+  // Good work repeats itself too: one file changed again and again, a build watched.
+  for (const what of ['Editing scanner.ts', 'Reading scanner.ts', 'Running npm test']) expect(troubleOf(b({ acts: { step: 1, n: 12, list: Array.from({ length: 12 }, () => act(what)) } }), now)).toBeUndefined()
+  const t = (isNo: boolean) => act('Running npm test', isNo), e = act('Editing scanner.ts')
+  expect(troubleOf(b({ acts: { step: 1, n: 7, list: [t(true), e, t(true), e, t(true), e] } }), now)!.why).toBe('It goes in circles: Running npm test did not work 3 of 3 times')
   expect(troubleOf(b({ moved: now - 20 * 60_000 }), now)!.fix).toBe('unstick')
   expect(troubleOf(b({ moved: now - 20 * 60_000, acts: { step: 1, n: 1, list: [{ what: 'Running a build' }] } }), now)).toBeUndefined()
   expect(troubleOf(b({ since: now - 50 * 60_000 }), now)!.fix).toBe('ask'); expect(troubleOf(b({ state: 'ask', moved: 0 }), now)).toBeUndefined()
@@ -156,6 +159,6 @@ test('sample data: every press says that nothing was done, and nothing is', asyn
 })
 test('no key of the keyboard stands for two buttons', async () => {
   const { w, panel, a, b } = await world('a', 'b'); await panel.press('mv-many'); await panel.press('mv-show-every'); const Q = (q: string) => ({ questions: [{ question: q, options: [{ label: 'x' }, { label: 'y' }] }] }); void a.asks('AskUserQuestion', Q('One?')); void b.asks('AskUserQuestion', Q('Two?')); await w.advance(4000); const all: string[] = []; const f = (x: any): void => { if (x?.props?.hotkey) all.push(x.props.hotkey); (x?.children ?? []).forEach?.(f) }; f(await panel.tree()); void w
-  expect(all).toContain('2'); expect(all.length).toBeGreaterThan(7); expect(new Set(all).size).toBe(all.length); expect(all.every(k => /^[a-z1-9]$/.test(k))).toBe(true)
+  expect(all.length).toBeGreaterThan(5); expect(all.some(k => /[0-9]/.test(k))).toBe(false); expect(new Set(all).size).toBe(all.length); expect(all.every(k => /^[a-z1-9]$/.test(k))).toBe(true)
 })
 void skipText

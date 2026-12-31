@@ -472,7 +472,7 @@ async function paint($: any, now: number) {
         if (act) { isPressed = true; await Promise.resolve(act(...p!.args)).catch((err: unknown) => log($, String(err))) }
       }
       const { ui, on } = easel()
-      const tree = draw(ui, { ...modelNow(now), open: w.open, self: sid }, w.cols, w.place, actsFor($))
+      const tree = draw(ui, { ...modelNow(now), open: w.open, self: sid }, w.cols, w.place, actsFor($, true))
       const json = JSON.stringify(tree)
       eased.set(sid, { on, open: w.open, json, at: now })
       // Seconds tick in it, so it changes all the time: every other second is enough, and at once after a press.
@@ -1774,8 +1774,8 @@ async function stopReply($: any) {
   await stopPressed($, seatOf($))
   await $.turn.abort({ turnId }).catch((err: unknown) => log($, 'stop: ' + String(err)))
 }
-const movesDesk = ($: any): MovesDesk => ({
-  self: () => me?.id, isDemo: () => demoSince > 0, isLent: () => isPainting, cards: () => beats,
+const movesDesk = ($: any, isLent = false): MovesDesk => ({
+  self: () => me?.id, isDemo: () => demoSince > 0, isLent: () => isLent, cards: () => beats,
   keep: () => void keep($), redraw: () => $.ui.invalidate('ui.render'),
   app: async (tool, args) => {
     const r = await $.tool.call({ tool, ...args }).catch((err: unknown) => ({ deny: String(err) }))
@@ -3061,8 +3061,8 @@ async function begin($: any) {
   $.clock.after(500, () => void readHistory($).catch(err => log($, 'history: ' + String(err))))
 }
 
-/** What each press on the panel does. */
-function actsFor($: any): Acts {
+/** What each press on the panel does. `isLent`: the panel is drawn for another session. */
+function actsFor($: any, isLent = false): Acts {
   const redraw = () => $.ui.invalidate('ui.render')
   return {
     toggle: id => { open = open === id ? '' : id; void keep($); redraw() },
@@ -3092,7 +3092,7 @@ function actsFor($: any): Acts {
     archive: b => void pressArchive($, b).catch((err: unknown) => tell($, `\"${b.title}\" was not archived: ${String(err).slice(0, 120)}`, true)),
     clean: () => { const { n, back } = pressClean($); void $.clock.now().then((t: number) => noteClean(moves, movesDesk($), t, n, back)); redraw() },
     sweep: () => void sweep($).catch((err: unknown) => tell($, 'Archiving stopped: ' + String(err).slice(0, 120), true)),
-    move: p => void move($, moves, movesDesk($), p).catch((err: unknown) => tell($, 'That did not work: ' + String(err).slice(0, 120), true)),
+    move: p => void move($, moves, movesDesk($, isLent), p).catch((err: unknown) => tell($, 'That did not work: ' + String(err).slice(0, 120), true)),
     undo: () => void pressUndo($).catch((err: unknown) => tell($, 'Undo did not work: ' + String(err).slice(0, 120), true)),
     handoff: b => void pressHandoff($, b).then(redraw).catch((err: unknown) => log($, String(err))),
     // Handed back, so what it sends counts as sent from the press.

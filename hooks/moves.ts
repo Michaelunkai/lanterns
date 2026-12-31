@@ -70,11 +70,15 @@ export function troubleOf(b: Beat, now: number): Trouble | undefined {
   const list = b.acts?.list ?? []
   const over = list.filter(a => a.ms !== undefined)
   const isRunning = list.length > 0 && list[list.length - 1]!.ms === undefined
-  const bad = over.length - 1 - over.findLastIndex(a => !a.isNo)
+  let bad = 0
+  while (bad < over.length && over[over.length - 1 - bad]!.isNo) bad++
   if (bad >= 3) return { why: `Its last ${bad} actions did not work, the latest: ${over[over.length - 1]!.what}`, fix: 'again', label: 'Restart the step' }
-  const late = list.slice(-8), last = late[late.length - 1]?.what
-  const same = last === undefined ? 0 : late.filter(a => a.what === last).length
-  if (same >= 6) return { why: `It seems to go in circles: ${same} of its last ${late.length} actions were the same, ${last}`, fix: 'again', label: 'Restart the step' }
+  // The same action over and over is often good work, such as one file changed in many places. It is a circle only when it keeps failing.
+  const late = over.slice(-8)
+  for (const what of new Set(late.filter(a => a.isNo).map(a => a.what))) {
+    const same = late.filter(a => a.what === what), no = same.filter(a => a.isNo).length
+    if (no >= 3) return { why: `It goes in circles: ${what} did not work ${no} of ${same.length} times`, fix: 'again', label: 'Restart the step' }
+  }
   if (!isRunning && b.ver !== undefined && now - b.moved > SILENT) return { why: `Nothing has come from it for ${Math.floor((now - b.moved) / MIN)} minutes`, fix: 'unstick', label: 'Stop and restart the step' }
   const step = b.steps.find(s => s.status === 'now' && !s.isGuess)
   const ran = step?.a === undefined ? 0 : b.ms + (b.since === undefined ? 0 : now - b.since) - step.a

@@ -380,8 +380,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   if (isMany) seen.sort(byPlace(x => ORDER[x]))
   const placed = arrange(seen, m.moves.view, m.moves.ranks, m.moves.isPinned)
   const kit = { ui: { ...ui, Box }, T, row, col, pill, c }
-  // The digits of the keyboard answer the first question only.
-  const firstAsk = placed.cards.flatMap(s => (s.mood === 'ask' ? m.needs.get(s.b.id) ?? [] : [])).find(n => n.kind === 'question')?.id
 
   // ---- who finishes when ----
   const sky = isMany ? undefined : race(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T: N, c, look: m.look, columns, now: m.now })
@@ -585,7 +583,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     }
     // What it needs from you, in full, and your answer to it.
     const ask = (n: Need) => {
-      const wide = (key: string, label: string, note: string, isOn: boolean, press: () => void, more: Record<string, unknown> = {}) => Button({ ...more, key, label: note ? `${label}: ${note}` : label, plain: true, onPress: press, children: [
+      const wide = (key: string, label: string, note: string, isOn: boolean, press: () => void) => Button({ key, label: note ? `${label}: ${note}` : label, plain: true, onPress: press, children: [
         Box({ flexDirection: 'column', backgroundColor: isOn ? (m.look === 'dark' ? '#5A4417' : '#FFE3A8') : c.lift, borderStyle: 'round', borderColor: isOn ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [T(label, { size: 'footnote', weight: 'semibold', color: c.text }), note !== '' && T(note, { size: 'caption' })].filter(Boolean) }),
       ] })
       const rows = n.body.split('\n')
@@ -617,7 +615,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           : n.kind === 'question' ? [
             ...list.flatMap((q, i) => [
               T(q.isMany ? `${q.q} (pick any number)` : q.q, { size: 'footnote', color: c.text }),
-              ...q.options.map((o, k) => wide(`opt-${n.id}-${i}-${k}`, o.label, o.note, (has[q.q] ?? []).includes(o.label), () => (isOne ? send({ act: 'answers', answers: { [q.q]: o.label } }) : acts.pick(n, q.q, o.label, q.isMany)), n.id === firstAsk && i === 0 && k < 9 ? { hotkey: String(k + 1) } : {})),
+              ...q.options.map((o, k) => wide(`opt-${n.id}-${i}-${k}`, o.label, o.note, (has[q.q] ?? []).includes(o.label), () => (isOne ? send({ act: 'answers', answers: { [q.q]: o.label } }) : acts.pick(n, q.q, o.label, q.isMany)))),
               isOne ? typed('own', 'Or answer in your own words', 'Answer', text => send({ act: 'answers', answers: { [q.q]: text } }))
                 : typed(`own${i}`, (has[q.q] ?? []).some(x => !q.options.some(o => o.label === x)) ? `Yours: ${has[q.q]!.join(', ')}`.slice(0, 60) : 'Or in your own words', 'Use', text => acts.pick(n, q.q, text.trim(), false)),
             ]),
