@@ -123,26 +123,31 @@ async function tryTake($: any, key: string, options?: unknown): Promise<any> {
     }
   }
 }
-let names: { at: number; began: number; got: Promise<[string[], string[]]> } | undefined
+let keysHeld: { at: number; began: number; got: Promise<{ all: string[]; files: string[] }> } | undefined
 export async function keysIn($: any): Promise<string[]> {
   // One reading of all records asks for the names ten times over: the store is read once for that.
   const now = (await $.clock.now()) as number
-  if (!names || now - names.at >= 250 || now < names.at) {
-    const mark = turn
-    names = { at: now, began: mark, got: Promise.all([tryKeys($), filedKeys($)]) }
-    const asked = names
-    void asked.got.catch(() => { if (names === asked) names = undefined })
+  if (!keysHeld || now - keysHeld.at >= 250 || now < keysHeld.at) {
+    const asked = { at: now, began: turn, got: Promise.all([tryKeys($), filedKeys($)]).then(([kept, files]) => ({ all: files.length === 0 ? kept : [...new Set([...kept, ...files])], files })) }
+    keysHeld = asked
+    void asked.got.catch(() => { if (keysHeld === asked) keysHeld = undefined })
   }
-  const { began, got } = names
-  const [kept, files] = await got
-  const all = new Set([...kept, ...files])
+  const { began, got } = keysHeld
+  const { all, files } = await got
+  if (mine.size === 0) return all
+  let out: Set<string> | undefined
   for (const key of [...mine.keys()]) {
     const e = isMine(key, began)
-    if (e) e.isGone ? files.includes(key) || all.delete(key) : all.add(key)
-    // Over, and every read that began before it has long come back.
-    else if (turn - mine.get(key)!.ended > 200) mine.delete(key)
+    if (e) {
+      out ??= new Set(all)
+      if (!e.isGone) out.add(key)
+      else if (!files.includes(key)) out.delete(key)
+    } else if (turn - mine.get(key)!.ended > 200) {
+      // Over, and every read that began before it has long come back.
+      mine.delete(key)
+    }
   }
-  return [...all]
+  return out ? [...out] : all
 }
 async function tryKeys($: any): Promise<string[]> {
   for (let i = 0; ; i++) {

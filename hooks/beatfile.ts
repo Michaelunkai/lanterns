@@ -18,9 +18,10 @@ const NEW = 30_000
 const LOOK = 300
 
 type Held = { at: number; value: any }
-type Folder = { at: number; files: Map<string, string> }
+type Folder = { at: number; files: Map<string, string>; keys: string[] }
 
-let rootOf: (($: any) => Promise<string>) | undefined
+/** Claude Code's folder, once it is known. Until then everything goes to the store, as before. */
+let root = ''
 let folderSeen: Folder | undefined
 let looking: Promise<Folder> | undefined
 let startedAt = 0
@@ -35,31 +36,19 @@ const copying = new Map<string, Promise<void>>()
 const writing = new Map<string, { now: Promise<boolean>; next?: { text: string; done: Promise<boolean> } }>()
 const MARK = Math.random().toString(36).slice(2, 8)
 
-/** As a copy of the mod loads. Until then everything goes to the store, as before. */
-export function filesUnder(root: ($: any) => Promise<string>) {
-  rootOf = root
-  folderSeen = undefined
-  looking = undefined
-  startedAt = oldSeenAt = 0
-  pokedAt = undefined
-  for (const m of [read, stored, sent, copying, writing]) m.clear()
-}
-export const isFiled = (key: string) => rootOf !== undefined && OWN.test(key)
+export const filesUnder = (folder: string) => { root = folder }
+export const isFiled = (key: string) => root !== '' && OWN.test(key)
 
 const nameOf = (key: string) => key.replace(':', '-').replace(/[^\w-]/g, c => '%' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '.json'
 const keyOf = (name: string) => name.slice(0, -5).replace('-', ':').replace(/%([0-9a-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
-async function dirOf($: any): Promise<string> {
-  const root = rootOf ? await rootOf($) : ''
-  if (root === '') throw new Error('the folder of Claude Code was not found')
-  return root + '/lanterns/beats'
-}
+const dirOf = () => root + '/lanterns/beats'
 
 // ---- writing ----
 
 /** The new text beside the old one, then both swapped in one step: a reader finds the one or the other, never a half. */
 async function swapIn($: any, name: string, text: string): Promise<boolean> {
   try {
-    const path = `${await dirOf($)}/${name}`
+    const path = `${dirOf()}/${name}`
     const beside = `${path}.${MARK}.tmp`
     await $.fs.write(beside, text)
     for (let i = 0; i < 5; i++) {
@@ -109,8 +98,7 @@ export async function removeFiled($: any, key: string) {
   sent.delete(key)
   read.delete(nameOf(key))
   for (let w = writing.get(nameOf(key)); w; w = writing.get(nameOf(key))) { await (w.next?.done ?? w.now); if (writing.get(nameOf(key)) === w) writing.delete(nameOf(key)) }
-  const dir = await dirOf($).catch(() => undefined)
-  if (dir === undefined) return
+  const dir = dirOf()
   for (const name of key.startsWith('s:') ? [nameOf(key), pokeName(key.slice(2))] : [nameOf(key)]) {
     for (let i = 0; i < 4; i++) {
       const no = await $.fs.remove(`${dir}/${name}`).then(() => undefined, (err: unknown) => String(err))
@@ -125,15 +113,16 @@ export async function removeFiled($: any, key: string) {
 
 async function look($: any): Promise<Folder> {
   const now = (await $.clock.now()) as number
+  if (root === '') return { at: now, files: new Map(), keys: [] }
   if (startedAt === 0) startedAt = now
   if (folderSeen && now - folderSeen.at < LOOK && now >= folderSeen.at) return folderSeen
   return (looking ??= (async () => {
     try {
-      const dir = await dirOf($)
+      const dir = dirOf()
       const all = (await $.fs.list(dir).catch(() => [])) as { name: string; mtimeMs: number; size: number }[]
-      const got: Folder = { at: now, files: new Map() }
+      const got: Folder = { at: now, files: new Map(), keys: [] }
       for (const f of all) {
-        if (f.name.endsWith('.json')) got.files.set(f.name, `${f.mtimeMs}/${f.size}`)
+        if (f.name.endsWith('.json')) { got.files.set(f.name, `${f.mtimeMs}/${f.size}`); got.keys.push(keyOf(f.name)) }
         // Left by a session that was closed in the middle of a write.
         else if (f.name.endsWith('.tmp') && f.mtimeMs > 0 && now - f.mtimeMs > 600_000) void $.fs.remove(`${dir}/${f.name}`).catch(() => undefined)
       }
@@ -151,7 +140,7 @@ async function filed($: any, key: string): Promise<Held | undefined> {
     const had = read.get(name)
     if (had?.sign === sign) return had.got
     try {
-      const got = JSON.parse(String(await $.fs.read(`${await dirOf($)}/${name}`))) as Held
+      const got = JSON.parse(String(await $.fs.read(`${dirOf()}/${name}`))) as Held
       if (typeof got?.at !== 'number') throw new Error('not a record')
       read.set(name, { sign, got })
       return got
@@ -166,7 +155,7 @@ async function filed($: any, key: string): Promise<Held | undefined> {
 const copyOf = (v: any) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
 /** Files of sessions, as the store would name them. */
 export async function filedKeys($: any): Promise<string[]> {
-  return look($).then(f => [...f.files.keys()].map(keyOf), () => [])
+  return look($).then(f => f.keys, () => [])
 }
 /** Every session's record as far as files tell, without a look at the store. */
 export async function filedBeats($: any): Promise<any[]> {
@@ -222,12 +211,13 @@ export const copied = async () => void (await Promise.all(copying.values()))
 const pokeName = (id: string) => nameOf('s:' + id).replace(/^s-(.*)\.json$/, 'p-$1.poke')
 /** Tells a session that something new waits for it in the store, so it looks now and not at its next turn. */
 export async function poke($: any, id: string) {
-  await $.fs.write(`${await dirOf($)}/${pokeName(id)}`, String(await $.clock.now())).catch(() => undefined)
+  if (root === '') return
+  await $.fs.write(`${dirOf()}/${pokeName(id)}`, String(await $.clock.now())).catch(() => undefined)
 }
 /** Whether this session was told so since the last look. */
 export async function isPoked($: any, id: string): Promise<boolean> {
   // One look at one file: this runs twice a second in every session.
-  const at = await dirOf($).then(d => $.fs.stat(`${d}/${pokeName(id)}`)).then((x: any) => Number(x?.mtimeMs ?? 0), () => 0)
+  const at = await $.fs.stat(`${dirOf()}/${pokeName(id)}`).then((x: any) => Number(x?.mtimeMs ?? 0), () => 0)
   const was = pokedAt
   pokedAt = at
   return was !== undefined && at !== was && at > 0

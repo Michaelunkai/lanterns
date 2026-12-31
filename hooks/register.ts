@@ -2937,6 +2937,7 @@ async function begin($: any) {
   }
   const now = await $.clock.now()
   loadedAt = now
+  filesUnder(await rootOfConfig($).catch(() => ''))
   const id = String(await $.session.id())
   const cwd = String(await $.session.cwd())
   const folder = cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''
@@ -3134,7 +3135,6 @@ function actsFor($: any): Acts {
 }
 
 export const register: Register = (on: any) => {
-  filesUnder(rootOfConfig)
   on('session.start', async ($: any, e: any, next: any) => {
     await setUp($)
     return next(e)

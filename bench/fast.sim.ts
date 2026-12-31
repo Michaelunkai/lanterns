@@ -84,6 +84,8 @@ const ELSEWHERE: Record<string, string> = {
   go: 'tested below, on a session that has stopped',
 }
 
+/** Somebody looks at the panel. */
+const seen = (w: World) => w.procs.get('panel').tree()
 const stage = async (set?: Case['set']): Promise<Stage> => {
   const w = new World(); const panel = await w.boot('panel'); const s = new Screen(panel); const a = await busy(w, 'a'); await busy(w, 'b'); await w.advance(6000)
   const x = { w, panel, s, a }
@@ -111,6 +113,11 @@ for (const c of CASES) test(`${c.name}: drawn within a second while every call t
   expect(took ?? Infinity).toBeLessThanOrEqual(1000)
 })
 
+test('Restart on a session that closed too often: its card says so within a second', async () => {
+  const x = await stage(async ({ w, a }) => { a.kill(); w.store.set('g:a', { v: { n: 4, at: w.now, no: 'It was opened again several times and closed each time' }, n: 1 }); for (let i = 0; i < 100; i++) { await w.advance(1000); await seen(w) } })
+  const took = await time(x, { act: 'go', name: 'Restart', key: 'more-a', is: s => /Going on, as you asked/.test(s.text) && !s.has('more-a') })
+  expect(took ?? Infinity).toBeLessThanOrEqual(1000)
+})
 test('no press of the panel is left out of the list above', () => {
   const src = readFileSync(new URL('../hooks/view.ts', import.meta.url), 'utf8')
   const acts = [.../export type Acts = \{([\s\S]*?)\n\}/.exec(src)![1]!.matchAll(/^  (\w+): \(/gm)].map(m => m[1]!)

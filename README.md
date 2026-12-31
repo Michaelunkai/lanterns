@@ -154,7 +154,7 @@ All figures here are from **synthetic** sessions, in `bench/RESULTS.txt`:
 ## What it reads and writes
 
 - Reads: this session's own events, the desktop app's session list, once the past session files, and the file of a running session in which the panel has not loaded. Step wordings are stored as numbers, not text, in what it learns.
-- Writes: only its own store in `~/.claude/plugins/store`. A session's record there (name, steps, state) goes after 24 hours, or once you resume it.
+- Writes: only its own store in `~/.claude/plugins/store` and small files in `~/.claude/lanterns`, one for each session that runs. A session's record there (name, steps, state) goes after 24 hours, or once you resume it.
 - Demands you add wait there too, and go a few minutes after the session has them.
 - Acts only when you press, pick or type something, apart from the one request for detailed steps and handing over what you added.
 - The plan for a demand goes through Claude Code to the model, like any other request of yours. It sends nothing else over the internet.
