@@ -1,4 +1,0 @@
-*.zip binary
-*.png binary
-* text=auto eol=lf
-install.ps1.txt text eol=lf

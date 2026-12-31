@@ -61,6 +61,8 @@ export type World = {
   verdicts: Map<string, Verdict>
   orders: Map<string, Order>
   holds: Map<string, AppHold>
+  /** Sessions with a demand still on its way to them. */
+  wants?: Set<string>
 }
 
 const KEEP = 24 * 3_600_000
@@ -98,7 +100,8 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     // It did not answer the pause itself, but the app has stopped it.
     else if (order?.want === 'pause' && !b.hold && row && !app && w.now - order.at > 8000 && w.now - (w.idle.get(row.lid) ?? w.now) > 1000) b = { ...b, state: 'hold', helpers: 0, doing: undefined, since: undefined, hold: { at: order.at, isStopped: true, isMidway: true, jobs: [], held: 0 } }
     const isCut = b.isCut === true || (isGone && b.isMid === true)
-    const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b)) || (!isGone && isNews(b, w.now)) || app
+    const isAwaited = w.wants?.has(b.id) === true
+    const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b)) || (!isGone && isNews(b, w.now)) || app || (!isGone && isAwaited)
     if (!isWanted) continue
     if (b.lid && word !== 'open' && !isSelf && w.rows) ask.push(b.lid)
     if (word === 'gone' || word === 'asking') continue
@@ -109,15 +112,17 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     } else if (!isGone && isBusy(b)) {
       // The app has called it idle for a while and nothing in it moves: it has finished.
       const isOver = row && !app && b.state === 'work' && b.helpers === 0 && !b.jobs?.length && w.now - b.moved > 45_000 && w.now - (w.idle.get(row.lid) ?? w.now) > 10_000
-      if (!isOver) show.push(b)
+      if (!isOver || isAwaited) show.push(b)
     } else if (!isGone && isNews(b, w.now)) show.push(b)
     else if (app && (isGone || w.now - b.moved > 8000)) show.push({ ...b, at: w.now, moved: Math.max(b.moved, row!.at), state: row!.state === 'needs_input' ? 'ask' : 'work', ask: row!.state === 'needs_input' ? 'It asked you something. Open it to answer.' : undefined, handoff: undefined, isCut: undefined, ...(isGone ? { ver: undefined } : {}) })
+    // Its reply ended just as you added something: that starts the next one.
+    else if (isAwaited && !isGone) show.push({ ...b, state: 'work', moved: w.now, doing: { what: 'Starting on what you added', since: w.now } })
   }
   // Sessions the app runs that have written nothing here: the mod is not loaded in them.
   for (const r of rows.values()) {
     if (taken.has(r.lid)) continue
     const held = w.holds.get(r.lid)
-    if (!held && !isAtWork(r)) continue
+    if (!held && !isAtWork(r) && !w.wants?.has(appId(r.lid))) continue
     show.push(plainBeat(r, held, w.now, w.busy.get(r.lid)))
   }
   for (const [lid, held] of w.holds) {

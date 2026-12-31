@@ -2,7 +2,7 @@
 
 A side panel for the Code tab of the Claude desktop app on Windows. Every session you run, in any folder, is a small lantern spirit with a ring of progress. You see what it is doing, whether it needs you, and how long is left: for the step it is on, for each step to come, for the whole list, and until all your sessions are done.
 
-It calls no model. It adds one short request to each session, about 90 tokens, for a finely cut step list (see [Detailed steps](#detailed-steps), where you can turn it off). Otherwise only what you press can use tokens: Resume, a demand you add, a change of model or effort, or one of your own commands.
+It adds one short request to each session, about 90 tokens, for a finely cut step list, and it has a small model plan the steps of each demand you add. [Detailed steps](#detailed-steps) says how to turn both off. Otherwise only what you press can use tokens: Resume, a demand you add, a change of model or effort, or one of your own commands.
 
 Only sessions that run, wait for your answer or are paused are shown. A finished, archived or deleted one leaves within a few seconds.
 
@@ -38,7 +38,15 @@ Every card has **handoff** and **Pause** (or **Resume**), in every state.
 
 ## Add a demand
 
-Type into the field on any card and press Enter. The demand is added on top of what the session is doing: nothing is stopped or replaced. A session at work takes it in after its present action. One that waits for your answer gets it after you have answered, so it never counts as the answer. A paused one gets it when you resume. Your words go in unchanged, followed by two sentences that say to add them to the step list. The card shows each demand as waiting, then picked up. None is lost or sent twice over a restart, and one whose session has gone is shown at the top so you can copy it.
+Type into the field on any card and press Enter. The demand is added on top of what the session is doing: nothing is stopped or replaced.
+
+1. **Saved first.** Your words are on the disk before anything else happens, and stay there until the session has them. If they cannot be saved, the card says so and keeps the text.
+2. **In the list at once.** The demand stands among the steps from the moment you press Enter, marked with a plus, and its minutes are in the total and the finish time. The card says how much was added.
+3. **Planned on the side.** One short call to a small model, outside the session, cuts it into steps, usually within seconds. The session does not notice, even in the middle of a long command. The time is corrected once when the plan is there. Without a plan the demand stays one step, and the session cuts it itself.
+4. **Handed over at a safe point.** A session at work takes it in after its present action, with the plan. One that waits for your answer gets it after you have answered, so it never counts as the answer. A paused one gets it when you resume. Your words go in unchanged.
+5. **Confirmed.** Each message carries a mark of its own. The card says "picked up" only once that mark has been read back from the session's own conversation, and "in its step list" once its steps stand there. From then on they count as the session's steps, not twice.
+
+A demand that was turned away is tried again by itself. One that shows nowhere is sent again only where it is certain that it did not arrive. Where that cannot be told, the card says so and offers **Send again**. After a crash or a reboot it goes in once the session is open again.
 
 ## Model and effort
 
@@ -57,7 +65,11 @@ What a pause cannot do: freeze a command halfway. A running command is ended, an
 
 Press a card to see every step in full: done with the time it took, running, and still to come with its minutes. Under the running step stand the actions the session has really taken in it. They come from its own tool calls and cost nothing.
 
-A session decides how finely it cuts its own list, and the panel never makes steps up. So it asks each session once, beside a result it reads anyway or your first prompt, to break every demand into small steps that can be checked. That request is 68 words, about 90 tokens. A longer list also costs the session some tokens to write. The switch at the bottom of the panel, or `/lanterns detail off`, turns it off.
+A session decides how finely it cuts its own list, and the panel never makes steps up. So it asks each session once, beside a result it reads anyway or your first prompt, to break every demand into small steps that can be checked. That request is 68 words, about 90 tokens. A longer list also costs the session some tokens to write.
+
+The steps of a demand you add are planned by the smallest current model, given only the demand and the open steps. That is estimated at 250 to 850 tokens in and 50 to 200 out for each demand, and the bottom of the panel shows the average that the model really reported. Handing the demand over adds your words and about 150 tokens to the session.
+
+The switch at the bottom of the panel, or `/lanterns detail off`, turns both off.
 
 ## Commands
 
@@ -84,15 +96,17 @@ All figures here are from **synthetic** sessions, in `bench/RESULTS.txt`:
 - 63% of the lists were done before the clock ran out, typically with 8 minutes left on it. 37% ran over.
 - After quick first steps the estimate used to be off by 2.4 times and far too low. It is now off by 1.8.
 - In 3,243 looks at drawn cards no number rose without added work. The same test on version 0.3.0 found 63 rises.
+- An added demand is typically off by 2.4 times at the key press, when only its words are known, and by 1.7 once its steps are planned, if the plan names the right steps.
+- 8,583 demands were added in 2,000 random rounds with 3,808 crashes and restarts. Every one arrived once, word for word. The same test found version 0.4.0 losing 4 of 1,049.
 
-`bun bench/backtest.ts` tests the estimates, `bun bench/clock.ts` the countdown, and `bun test ./bench/pause.sim.ts` the cards and buttons, with several sessions side by side in a stand-in for the app. Real accuracy on your work is what the panel shows you.
+`bun bench/backtest.ts` tests the estimates, `bun bench/clock.ts` the countdown, `bun bench/added.ts` the time of added demands, `bun bench/adds.ts` their delivery through crashes and restarts, and `bun test ./bench/pause.sim.ts` the cards and buttons, with several sessions side by side in a stand-in for the app. Real accuracy on your work is what the panel shows you.
 
 ## What it reads and writes
 
 - Reads: this session's own events, the desktop app's session list, once the past session files, and the file of a running session in which the panel has not loaded. Step wordings are stored as numbers, not text, in what it learns.
 - Writes: only its own store in `~/.claude/plugins/store`. A session's record there (name, steps, state) goes after 24 hours, or once you resume it.
-- Demands you add wait there too, until they are picked up and shown.
-- Acts only when you press, pick or type something, apart from the one request for detailed steps.
-- Sends nothing over the internet itself.
+- Demands you add wait there too, and go a few minutes after the session has them.
+- Acts only when you press, pick or type something, apart from the one request for detailed steps and handing over what you added.
+- The plan for a demand goes through Claude Code to the model, like any other request of yours. It sends nothing else over the internet.
 
 Not made or endorsed by Anthropic. MIT license; see `LICENSE` and `NOTICES`.

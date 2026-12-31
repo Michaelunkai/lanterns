@@ -1,10 +1,13 @@
 // The clock on a card. An estimate is made once and turned into a finish time; what is shown
 // is the time left to it, so ten minutes read nine a minute later. New facts may bring it
 // forward. Only added work may push it back, and then the card says how much and why.
+import type { Demand } from './demand'
 import { wordsOf, type Basis, type Estimate, type Step } from './estimate'
 const MIN = 60_000
 
-export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' }
+export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' | 'demand' }
+/** A demand you added, timed apart until the session has its steps in its own list. `first`: the figure it came with. */
+export type Add = { id: string; ms: number; first: number; steps?: number[] }
 export type Due = {
   /** What is timed: a step list, a reply without one, or background work. */
   kind: 'list' | 'reply' | 'jobs'
@@ -20,12 +23,17 @@ export type Due = {
   lo: number
   hi: number
   plus?: Plus
+  adds?: Add[]
+  /** Demands whose steps the list has taken over: they are not counted again. */
+  took?: string[]
+  /** The steps the list has for them so far. More that come one by one share the same time. */
+  pool?: { ids: number[]; at: number }
   basis: Basis
   isRough: boolean
   finished: number
   history: number
 }
-export type Left = { total: number; isOver: boolean; isStepOver: boolean; steps: Record<number, number>; close: number }
+export type Left = { total: number; isOver: boolean; isStepOver: boolean; steps: Record<number, number>; close: number; adds: Record<string, { ms: number; steps: number[] }> }
 
 /** Enough time in this share of cases. Higher means fewer sessions run over, and more finish early. */
 export const ENOUGH = { list: 0.7, reply: 0.7 }
@@ -33,6 +41,7 @@ export const ENOUGH = { list: 0.7, reply: 0.7 }
 export const SOONER = 0.9
 export const CLOSING = 45_000
 const sum = (o: Record<number, number>) => Object.values(o).reduce((s, v) => s + v, 0)
+const addsOf = (d: { adds?: Add[] }) => (d.adds ?? []).reduce((s, a) => s + a.ms, 0)
 const whole = (ms: number) => (ms < 0.75 * MIN ? ms : Math.max(1, Math.round(ms / MIN)) * MIN)
 
 /** What a card shows at a reading of the clock. Every number falls with it, and they add up. */
@@ -40,22 +49,35 @@ export function leftOf(d: Due, t: number): Left {
   const total = Math.max(0, d.end - t)
   const step = d.now ? d.now.end - t : 0
   const rest = Math.max(0, total - Math.max(0, step))
-  const todo = sum(d.todo)
+  const todo = sum(d.todo) + addsOf(d)
   // A step past its time takes it from what was saved, then from what comes after, so the finish stays where it was.
   const share = todo > 0 ? Math.min(1, rest / todo) : 0
   const steps: Record<number, number> = {}
   for (const [id, ms] of Object.entries(d.todo)) steps[Number(id)] = ms * share
   if (d.now) steps[d.now.id] = Math.max(0, Math.min(step, total))
-  return { total, isOver: total <= 0, isStepOver: d.now !== undefined && step <= 0, steps, close: Math.max(0, rest - todo) }
+  const adds: Left['adds'] = {}
+  for (const a of d.adds ?? []) adds[a.id] = { ms: a.ms * share, steps: (a.steps ?? []).map(ms => ms * share) }
+  return { total, isOver: total <= 0, isStepOver: d.now !== undefined && step <= 0, steps, close: Math.max(0, rest - todo), adds }
 }
 
 const base = (e: Estimate, kind: Due['kind']) => ({ kind, basis: e.basis, isRough: e.isRough, finished: e.finished, history: e.history })
 const edges = (e: Estimate, t: number, end: number) => ({ lo: Math.min(end, t + (e.total?.lo ?? 0)), hi: Math.max(end, t + (e.total?.hi ?? 0)) })
 
 /** A clock for something without steps. */
-export function startReply(e: Estimate, t: number, kind: 'reply' | 'jobs' = 'reply', plus?: Plus): Due {
-  const left = Math.max(MIN, whole(e.within!(ENOUGH.reply)))
-  return { ...base(e, kind), end: t + left, todo: {}, close: left, ...edges(e, t, t + left), plus }
+export function startReply(e: Estimate, t: number, kind: 'reply' | 'jobs' = 'reply', old?: Due, isOnlyAdds = false): Due {
+  const kept = carried(old, t)
+  // A reply that a demand has started is that demand: its time is there already.
+  const left = isOnlyAdds && kept.adds.length > 0 ? 0 : Math.max(MIN, whole(e.within!(ENOUGH.reply)))
+  const end = t + left + addsOf(kept)
+  return { ...base(e, kind), end, todo: {}, close: left, ...edges(e, t, end), adds: kept.adds, took: kept.took, plus: kept.adds.length > 0 ? old?.plus : undefined }
+}
+/** Added demands as they stand at a reading, less the ones the session has just taken over. */
+function carried(d: Due | undefined, t: number, take: string[] = []): { adds: Add[]; took: string[] | undefined; freed: number } {
+  if (!d?.adds?.length) return { adds: [], took: d?.took, freed: 0 }
+  const left = leftOf(d, t).adds
+  const at = d.adds.map((a): Add => ({ ...a, ms: left[a.id]!.ms, steps: a.steps && left[a.id]!.steps }))
+  const gone = at.filter(a => take.includes(a.id))
+  return { adds: at.filter(a => !take.includes(a.id)), took: gone.length ? [...(d.took ?? []), ...gone.map(a => a.id)].slice(-60) : d.took, freed: gone.reduce((s, a) => s + a.ms, 0) }
 }
 
 /** Time for each open step, from what each should take, made to fill `total`. */
@@ -71,9 +93,9 @@ function shares(steps: Step[], e: Estimate, total: number): { now?: { id: number
   }
   return { now, todo }
 }
-const build = (e: Estimate, t: number, now: { id: number; ms: number } | undefined, todo: Record<number, number>, close: number, plus?: Plus): Due => {
-  const end = t + (now?.ms ?? 0) + Object.values(todo).reduce((s, v) => s + v, 0) + close
-  return { ...base(e, 'list'), end, now: now && { id: now.id, end: t + now.ms }, todo, close, ...edges(e, t, end), plus }
+const build = (e: Estimate, t: number, now: { id: number; ms: number } | undefined, todo: Record<number, number>, close: number, kept: { adds: Add[]; took?: string[] }, plus?: Plus): Due => {
+  const end = t + (now?.ms ?? 0) + sum(todo) + close + addsOf(kept)
+  return { ...base(e, 'list'), end, now: now && { id: now.id, end: t + now.ms }, todo, close, ...edges(e, t, end), adds: kept.adds, took: kept.took, plus }
 }
 
 /** Of new steps beside vanished ones, those that are old ones in other words: the closest match for each. */
@@ -90,45 +112,63 @@ function reworded(added: Step[], gone: Step[]): Set<number> {
 /**
  * The clock after the list changed. `cut`: old steps were split into finer ones, so the time set
  * aside stays what it was. `more`: you asked for something on top. Without either, new steps
- * beside vanished ones are taken as a rewording, and new steps alone as added work.
+ * beside vanished ones are taken as a rewording, and new steps alone as added work. `take`: added
+ * demands the session now has; the steps it lists for them use the time they brought, and no more.
  */
-export function nextList(d: Due | undefined, before: Step[], steps: Step[], e: Estimate, t: number, mode?: 'cut' | 'more'): Due {
+export function nextList(d: Due | undefined, before: Step[], steps: Step[], e: Estimate, t: number, mode?: 'cut' | 'more', take: string[] = []): Due {
   const isSplit = mode === 'cut'
   const open = steps.filter(s => s.status === 'now' || s.status === 'todo')
+  const isGrown = open.some(s => !before.some(x => x.id === s.id))
+  const pool = mode !== 'more' && d?.pool && t - d.pool.at < 2 * MIN ? d.pool.ids : []
+  const kept = carried(d, t, isGrown ? take : [])
   const fresh = () => shares(steps, e, e.within!(ENOUGH.list))
   // One by one, before any of it has begun: still the same plan being written down.
   const isPlanning = before.length > 0 && before.every(s => s.status === 'todo') && steps.length > before.length && !isSplit
-  if (!d || d.kind !== 'list' || isPlanning) {
+  const isShared = kept.freed > 0 || (isGrown && pool.length > 0)
+  const mark = (x: Due, ids: number[]): Due => (isShared ? { ...x, pool: { ids, at: t } } : d?.pool && t - d.pool.at < 2 * MIN ? { ...x, pool: d.pool } : x)
+  if (d && d.kind !== 'list' && kept.freed > 0 && d.close === 0) {
+    // The whole reply is that demand: its list shares out the time it came with.
+    const s = shares(steps, e, leftOf(d, t).total - addsOf(kept))
+    return mark({ ...build(e, t, s.now, s.todo, 0, kept, d.plus) }, open.map(s => s.id))
+  }
+  if (!d || d.kind !== 'list' || (isPlanning && !isShared)) {
     // The work is known now, where before there was only a guess for the whole reply.
     const s = fresh()
-    const next = build(e, t, s.now, s.todo, CLOSING)
+    const next = build(e, t, s.now, s.todo, CLOSING, kept)
     const more = d ? next.end - Math.max(t, d.end) : 0
     const had = d?.plus?.why === 'plan' ? d.plus.ms : 0
-    return { ...next, plus: d && more + had > 0.5 * MIN ? { ms: more + had, n: open.length, at: t, why: 'plan' } : undefined }
+    return mark({ ...next, plus: d && more + had > 0.5 * MIN ? { ms: more + had, n: open.length, at: t, why: 'plan' } : kept.adds.length > 0 || kept.freed > 0 ? d?.plus : undefined }, open.filter(s => !before.some(x => x.id === s.id)).map(s => s.id))
   }
   const left = leftOf(d, t)
   const old = new Map(Object.entries(left.steps).map(([id, ms]) => [Number(id), ms]))
   const known = open.filter(s => old.has(s.id))
   const extra = open.filter(s => !old.has(s.id))
   const gone = [...old.keys()].filter(id => !steps.some(s => s.id === id))
-  const freed = gone.reduce((s, id) => s + old.get(id)!, 0)
+  const freed = gone.reduce((s, id) => s + old.get(id)!, 0) + kept.freed
   const time = new Map(known.map(s => [s.id, old.get(s.id)!]))
-  const same = mode === 'more' && gone.length > 0 ? reworded(extra, before.filter(s => gone.includes(s.id))) : undefined
+  const isTaken = isShared
+  const same = mode === 'more' && !isTaken && gone.length > 0 ? reworded(extra, before.filter(s => gone.includes(s.id))) : undefined
   // Where you asked for more, only the reworded ones take over old time. The rest is new.
   if (same) for (const s of extra) if (same.has(s.id)) time.set(s.id, freed / same.size)
   const added = same ? extra.filter(s => !same.has(s.id)) : extra
-  const isCut = isSplit || (gone.length > 0 && !same)
+  const isCut = isSplit || isTaken || (gone.length > 0 && !same)
   let plus = d.plus
   if (added.length > 0) {
     const mids = added.reduce((s, x) => s + e.steps[x.id]!.mid, 0)
     // Cut finer: the parts share what the whole had. Steps beyond that are new work.
     let pot = freed
-    if (isSplit && gone.length === 0) {
+    const mates = isTaken ? known.filter(s => pool.includes(s.id)) : []
+    if (isSplit && !isTaken && gone.length === 0) {
       // Old steps were kept beside their parts: they all share the time there was.
       const all = [...time.values()].reduce((s, v) => s + v, 0)
       const k = all / (known.reduce((s, x) => s + e.steps[x.id]!.mid, 0) + mids)
       for (const s of open) time.set(s.id, Math.min(old.get(s.id) ?? Infinity, e.steps[s.id]!.mid * k))
       pot = 0
+    } else if (mates.length > 0) {
+      const group = [...mates, ...added]
+      const all = pot + mates.reduce((s, x) => s + time.get(x.id)!, 0)
+      const w = group.reduce((s, x) => s + e.steps[x.id]!.mid, 0)
+      for (const s of group) time.set(s.id, (e.steps[s.id]!.mid / w) * all)
     } else if (isCut) for (const s of added) time.set(s.id, (e.steps[s.id]!.mid / mids) * pot)
     else {
       // Paced as the rest of this list was timed, and never less than the engine expects.
@@ -144,15 +184,15 @@ export function nextList(d: Due | undefined, before: Step[], steps: Step[], e: E
     }
   }
   if (open.length === 0) {
-    const close = Math.min(left.total, Math.max(left.close, 0))
-    return { ...build(e, t, undefined, {}, close, plus), basis: 'tail' }
+    const close = Math.max(0, Math.min(left.total - addsOf(kept), left.close))
+    return mark({ ...build(e, t, undefined, {}, close, kept, plus), basis: 'tail' }, [])
   }
   const now = open.find(s => s.status === 'now')
   const todo: Record<number, number> = {}
   for (const s of open) if (s !== now) todo[s.id] = time.get(s.id)!
   let mine = now && { id: now.id, ms: time.get(now.id)! }
   // What a step left unused is kept for the ones that run long.
-  let close = Math.max(0, left.total + addedTime(added, time, isCut) - (mine?.ms ?? 0) - sum(todo))
+  let close = Math.max(0, left.total + addedTime(added, time, isCut) - (mine?.ms ?? 0) - sum(todo) - addsOf(kept))
   // Finished steps may show that the rest goes faster too.
   const isDone = steps.some(s => s.status === 'done' && before.find(x => x.id === s.id)?.status !== 'done')
   const soon = isDone ? e.within!(SOONER) + CLOSING : Infinity
@@ -163,7 +203,7 @@ export function nextList(d: Due | undefined, before: Step[], steps: Step[], e: E
     for (const id of Object.keys(todo)) todo[Number(id)]! *= k
     close *= k
   }
-  return build(e, t, mine, todo, close, plus)
+  return mark(build(e, t, mine, todo, close, kept, plus), [...pool, ...added.map(s => s.id)])
 }
 
 /** New work's own time, on top of what the clock held. Parts of an old step bring none. */
@@ -171,3 +211,46 @@ const addedTime = (added: Step[], time: Map<number, number>, isCut: boolean) => 
 
 /** The same clock read from another zero, as when a session's file corrects how long it has run. */
 export const shifted = (d: Due, by: number): Due => ({ ...d, end: d.end + by, lo: d.lo + by, hi: d.hi + by, now: d.now && { ...d.now, end: d.now.end + by }, plus: d.plus && { ...d.plus, at: d.plus.at + by } })
+
+/**
+ * Brings the clock in line with the demands that wait for this session: a new one adds its time at
+ * once, its plan corrects that once, a removed one takes it off. The same clock comes back when
+ * nothing changed, so the session and every panel can do this and get the same numbers.
+ */
+export function withDemands(d: Due | undefined, list: Demand[], t: number): Due | undefined {
+  const live = list.filter(x => (x.state === 'waiting' || x.state === 'sending' || x.state === 'sent' || x.state === 'taken') && !d?.took?.includes(x.id)).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
+  const had = d?.adds ?? []
+  const isSettled = live.length === had.length && live.every(x => { const a = had.find(y => y.id === x.id); return a && (a.steps !== undefined) === (x.steps !== undefined) })
+  if (isSettled) return d
+  const left = d ? leftOf(d, t) : undefined
+  let change = 0
+  let n = 0
+  const adds = live.map((x): Add => {
+    const old = had.find(a => a.id === x.id)
+    const planned = x.steps?.map(s => s.ms)
+    if (old && (old.steps !== undefined || !planned)) return { ...old, ms: left!.adds[x.id]!.ms, steps: old.steps && left!.adds[x.id]!.steps }
+    if (!planned) {
+      // Until its plan is there, the demand itself is the added step.
+      change += x.ms
+      n++
+      return { id: x.id, ms: x.ms, first: x.ms }
+    }
+    // The plan corrects the first figure, as far as that is still to come.
+    const all = planned.reduce((s, v) => s + v, 0)
+    const was = old ? left!.adds[x.id]!.ms : 0
+    const ms = old ? Math.max(0.5 * MIN, was + all - old.first) : all
+    change += ms - was
+    n += planned.length - (old ? 1 : 0)
+    return { id: x.id, ms, first: old?.first ?? x.ms, steps: planned.map(v => (v / all) * ms) }
+  })
+  const rest = left ? left.total - Object.values(left.adds).reduce((s, a) => s + a.ms, 0) : 0
+  const end = t + rest + adds.reduce((s, a) => s + a.ms, 0)
+  const isSame = d?.plus?.why === 'demand' && t >= d.plus.at && t - d.plus.at < 5 * MIN
+  const isMore = adds.length >= had.length && change !== 0
+  const plus: Plus | undefined = isMore ? { ms: Math.max(0, change + (isSame ? d!.plus!.ms : 0)), n: n + (isSame ? d!.plus!.n : 0), at: t, why: 'demand' } : adds.length === 0 && d?.plus?.why === 'demand' ? undefined : d?.plus
+  const by = d ? end - d.end : 0
+  if (!d) return { kind: 'reply', basis: 'none', isRough: true, finished: 0, history: 0, end, todo: {}, close: 0, lo: end, hi: end, adds, plus }
+  const todo: Record<number, number> = {}
+  for (const id of Object.keys(d.todo)) todo[Number(id)] = left!.steps[Number(id)]!
+  return { ...d, end, todo, close: left!.close, now: d.now, lo: d.lo + by, hi: Math.max(end, d.hi + by), adds, plus }
+}

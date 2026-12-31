@@ -6,7 +6,7 @@ import type { Hold } from './pause'
 /** What each session writes about itself to the mod's own store on this computer. */
 export type Beat = {
   v: 1
-  /** 2: this session obeys Pause and Resume. */
+  /** 2: this session obeys Pause and Resume. 3: it takes its added demands itself, each by its own record. */
   ver?: number
   id: string
   /** The desktop app's id for the session, once known. */

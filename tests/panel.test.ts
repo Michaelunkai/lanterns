@@ -105,7 +105,7 @@ test('sessions from every folder show, with time left, and a press opens one', a
   await ui.press({ key: 'go-a' })
   expect(JSON.stringify(w.ran[0])).toContain('claude://claude.ai/epitaxy/local_a')
   await ui.input({ key: 'add-a-0', text: 'please hurry' })
-  expect((w.saved.get('d:a') as any)[0]).toMatchObject({ text: 'please hurry', state: 'waiting' })
+  expect([...w.saved].find(([k]: any) => k.startsWith('a:'))?.[1] as any).toMatchObject({ text: 'please hurry', sid: 'a', state: 'waiting' })
 })
 
 test('without anything to go on it shows a number and calls it a first guess', async ($, on) => {

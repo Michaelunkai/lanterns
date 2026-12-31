@@ -36,6 +36,8 @@ export type Learned = {
   /** Steps lists had at first, and steps added to them later. */
   first: number
   added: number
+  /** Log ms that your added demands came to once planned, for the first figure of the next one. */
+  asks?: number[]
 }
 export const emptyLearned = (): Learned => ({ v: 1, steps: [], turns: [], scores: [], first: 0, added: 0 })
 

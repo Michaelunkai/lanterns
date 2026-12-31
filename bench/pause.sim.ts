@@ -1,149 +1,7 @@
-// Several sessions side by side, each its own copy of the mod, over one store, one clock and
-// one stand-in app. `requests` counts what reaches the model: a pause must keep it still.
 import { expect, test } from 'bun:test'
-let n = 0
-type Opt = { stubborn?: number; lid?: string; noSelf?: boolean; isDeaf?: boolean }
-class World {
-  now = Date.parse('2026-12-31T12:00:00Z'); timers: any[] = []; store = new Map<string, { v: any; n: number }>(); procs = new Map<string, any>(); toasts: string[] = []; refuse = false
-  async advance(ms: number) {
-    const end = this.now + ms
-    for (;;) {
-      const t = this.timers.filter(x => x.at <= end && !x.dead).sort((a, b) => a.at - b.at)[0]
-      if (!t) break
-      this.now = Math.max(this.now, t.at)
-      if (t.every) t.at += t.every; else t.dead = true
-      void t.fn()
-      for (let i = 0; i < 3; i++) await new Promise(r => setImmediate(r))
-    }
-    this.now = end
-  }
-  after(ms: number, fn: any, every?: number) { const t = { at: this.now + ms, fn, every, dead: false }; this.timers.push(t); return t }
-  val(k: string) { return this.store.get(k)?.v }
-  async boot(id: string, opt: Opt = {}) {
-    const w = this
-    const old = w.procs.get(id)
-    const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], routes: [], isPressing: false, isOrdered: false, noSelf: opt.noSelf, last: undefined, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id, set: old?.set ?? { model: 'claude-opus-5-6', effort: 'medium' }, ranOn: [], entered: [], queue: [], notes: [], messages: old?.messages ?? [], origins: [], inForce: 'medium' }
-    w.procs.set(id, p)
-    const hooks: any[] = []
-    const el = (type: string) => (q: any) => ({ type, props: q, children: q.children ?? [] })
-    const fire = (ev: string, e: any, bottom: any) => {
-      const chain = hooks.filter(h => h.ev === ev && Object.entries(h.m ?? {}).every(([k, v]) => e[k] === v))
-      const run = (i: number, x: any): any => (i < chain.length ? chain[i].fn($, x, (y: any) => run(i + 1, y)) : bottom(x))
-      return run(0, e)
-    }
-    const copy = (v: any) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
-    const timer = (ms: number, fn: any, every?: number) => { const t = w.after(ms, () => p.alive && fn(), every); p.mine.push(t); return { cancel: () => { t.dead = true } } }
-    const $: any = {
-      clock: { now: async () => w.now, every: (ms: number, fn: any) => timer(ms, fn, ms), after: (ms: number, fn: any) => timer(ms, fn) },
-      store: {
-        get: async (k: string, o?: any) => { if (opt.isDeaf && k === 'p:' + id) return undefined; const c = w.store.get(k); return o?.isVersioned ? { value: copy(c?.v), version: c?.n ?? 0 } : copy(c?.v) },
-        set: async (k: string, v: any, o?: any) => { const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isSet: false, version: c?.n ?? 0 }; w.store.set(k, { v: copy(v), n: (c?.n ?? 0) + 1 }); return { isSet: true, version: (c?.n ?? 0) + 1 } },
-        delete: async (k: string) => void w.store.delete(k), keys: async () => [...w.store.keys()],
-      },
-      session: { messages: async () => p.messages.map((text: string) => ({ role: 'user', text })), id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: [] }) },
-      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, fs: { exists: async (f: string) => w.files.includes(f) }, env: { get: async () => undefined }, process: { run: async () => ({}) },
-      ui: { open: async () => ({ isPlaced: true }), toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => 0, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input'), Select: el('Select') }), copy: async () => ({ isCopied: true }) },
-      config: { list: async () => [] },
-      agent: { list: async () => [...p.agents.values()] },
-      turn: { abort: async ({ turnId }: any) => { if (p.stubborn-- > 0) throw new Error('not now'); if (p.turn?.id !== turnId) throw new Error('not running'); p.turn.isAborted = true; p.turn.stop?.() } },
-      prompt: { submit: async ({ text, consent, wait }: any) => {
-        // As documented: it enters the running reply at its next step, or starts one if that has ended. It never stops anything.
-        if (wait === false && p.turn) { if (w.dropNext > 0) { w.dropNext--; return { drop: 'not now' } } return new Promise(r => p.queue.push({ text, done: () => { p.messages.push(text); p.entered.push(text); r({ text }) } })) }
-        const cmd = /^\/(\S+)\n/.exec(text)?.[1], isYours = consent !== undefined && p.isPressing
-        while (cmd && p.turn) await new Promise<void>(r => w.after(200, r))
-        if (cmd && w.noConsent) return { drop: 'not here' }
-        // Claude reads "/name" and loads it with the Skill tool, unless the skill keeps that to you.
-        void (cmd ? p.say(text, 3, async () => { p.routes.push('press'); if (w.isShy) return; await p.tool('Skill', { skill: cmd }); await load(cmd); await effect(cmd, isYours) }) : p.say(text))
-        return { text }
-      } },
-      tool: { call: async (a: any) => {
-        if (a.tool === 'TaskStop') { const g = p.agents.get(a.task_id); if (g) { p.agents.delete(a.task_id); g.kill(); return { result: 'ok' } } return p.bg.delete(a.task_id) ? { result: 'ok' } : { isError: true, text: 'No task found with ID' } }
-        // As the real app answers: only open sessions, never the one that asks, and words instead of an empty list.
-        const say = (text: string, isError = false) => ({ result: [{ type: 'text', text }], ...(isError ? { isError: true, text } : {}) })
-        const row = (x: any) => ({ sessionId: x.lid, title: x.title ?? 'Session ' + x.id, label: `"Session ${x.id}"`, cwd: 'C:\\x\\' + x.id, isArchived: !!x.isArchived, isRunning: !!x.turn, state: x.turn ? 'working' : x.isAsking ? 'needs_input' : 'idle', live: x.alive, ...(x.set ?? {}), lastActivityAt: new Date(x.last ?? w.now).toISOString(), link: '' })
-        if (w.isMute && a.tool.includes('ccd_session_mgmt')) return { deny: 'the app is busy' }
-        if (a.tool.endsWith('get_session')) { if (a.session_id === 'self') return p.noSelf ? say('nothing yet', true) : say(JSON.stringify(row(p))); const x = [...w.procs.values()].find(x => x.lid === a.session_id && !x.isDeleted); return x ? say(JSON.stringify(row(x))) : say('Session not found: ' + a.session_id, true) }
-        if (a.tool.endsWith('stop_session')) { const x = [...w.procs.values()].find(x => x.lid === a.session_id); if (w.refuse) return { deny: 'not allowed' }; if (!x?.turn) return say('Session is not running', true); w.stops.push(x.id); x.turn.isAborted = true; x.turn.stop?.(); return say('Stopped') }
-        const set = /set_session_(model|effort)$/.exec(a.tool)?.[1]
-        if (set) { const x = a.session_id === 'self' ? p : [...w.procs.values()].find(x => x.lid === a.session_id); const v = a[set]; if (w.noSet) return { deny: 'the app has no such tool' }; if (v === undefined) return say(`"${set}" is required`, true); if (set === 'model' && !w.models.includes(v)) return say('Model not available: ' + v, true); w.sets.push([x.id, set, v, a.session_id]); x.set = { ...x.set, [set]: v }; return say('ok') }
-        if (a.tool.endsWith('list_sessions')) {
-          const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, a.limit ?? 20)
-          return say(all.length ? JSON.stringify(all.map(row), null, 2) : 'No other sessions found.')
-        }
-        if (a.tool.endsWith('send_message')) { if (w.refuse) return { deny: 'not allowed' }; const t = [...w.procs.values()].find(x => x.lid === a.session_id); w.revived.push(t.id); const q = t.alive ? t : await w.boot(t.id); q.heard = a.message; void q.say(a.message); return { result: { text: 'sent' } } }
-        return { result: 'ok' }
-      } },
-    }
-    const load = async (cmd: string) => { p.ranCommands.push(cmd); await fire('skill.prompt', { skill: cmd, text: '', frontmatter: {}, source: 'userSettings' }, async (e: any) => ({ text: e.text })) }
-    /** The scope the real commands have: alloff reaches every running session, handall starts one per saved handoff. */
-    const effect = async (cmd: string, isYours: boolean) => {
-      const name = cmd.split(':').pop()
-      if (name === 'handall') { if (isYours) w.started += w.saved; else w.refusals++ }
-      if (name === 'alloff') for (const q of w.procs.values()) if (q !== p && q.alive && (q.turn || q.bg.size || q.agents.size)) { q.isOrdered = true; if (!q.turn) void q.say('ordered', 3) }
-    }
-    const mod = await import('../hooks/register.ts?p' + ++n)
-    mod.register((ev: string, m: any, f?: any) => void hooks.push({ ev, m: f ? m : undefined, fn: f ?? m }), {})
-    const sleep = (ms: number, t: any) => new Promise<void>(r => { const x = w.after(ms, r); t.stop = () => { x.dead = true; r() } })
-    /** A loop as the engine runs it: requests and tools until its work is done or it is cut. */
-    const loop = async (t: any, agentId?: string, most = 1e9) => {
-      for (let i = 0; i < most && !t.isAborted && p.alive; i++) {
-        const fresh = i === 0 || (!agentId && p.queue.length > 0)
-        if (!agentId) for (const q of p.queue.splice(0)) q.done()
-        const gen = fire('turn.step', { turnId: t.id, index: i, ...p.set, agentId }, async function* (x: any) { p.requests++; if (!agentId) { if (w.broken.includes(x.model)) throw new Error('no such model'); if (fresh || !/-5-[56]/.test(x.model)) p.inForce = x.effort; p.ranOn.push({ model: x.model, effort: p.inForce }) } await sleep(4000, t); yield { kind: 'stop', stopReason: 'tool_use' }; return { toolUses: [1], stopReason: 'tool_use', usage: { model: x.model } } })
-        let r = await gen.next(); while (!r.done) r = await gen.next()
-        if (t.isAborted || !p.alive || !r.value.toolUses.length) break
-        if (p.isOrdered && !agentId) { p.isOrdered = false; await p.tool('Read', { file_path: 'C:\\Users\\x\\.claude\\skills\\handoff\\SKILL.md' }); for (const k of [...p.bg.keys()]) { p.bg.delete(k); await p.tool('TaskStop', { task_id: k }) } for (const g of p.agents.values()) g.kill(); p.agents.clear(); most = i + 3 }
-        await fire('tool.call', { tool: 'Bash', command: 'npm test', tool_use_id: 'u' + Math.random(), agentId }, async (e: any) => fire('tool.run', e, async () => { p.ran = (p.ran ?? 0) + 1; await sleep(5000, t); return { result: 'ok' } })).then((r: any) => { if (r?.context) p.notes.push(...r.context) })
-      }
-    }
-    p.say = async (text: string, most = 1e9, first?: () => any, isTyped = false) => {
-      if (isTyped) await fire('prompt.submit', { text, wait: false, origin: { kind: 'composer' } }, async (e: any) => { p.notes.push(...(e.context ?? [])); return { text: e.text } })
-      p.prompts.push(text); p.messages.push(text)
-      const t: any = { id: 't' + ++n }
-      p.turn = t
-      await fire('turn.start', { text, turnId: t.id }, async (e: any) => ({ turnId: e.turnId }))
-      await first?.()
-      await loop(t, undefined, most)
-      if (p.turn === t) p.turn = undefined
-      const late = p.queue.splice(0)
-      if (p.alive) await fire('turn.complete', { turnId: t.id, answer: p.lastWords ?? '', reason: t.isAborted ? 'aborted' : 'answer', isAborted: !!t.isAborted }, async () => ({}))
-      for (const q of p.alive ? late : []) { q.done(); void p.say(q.text, most) }
-    }
-    p.typed = async (cmd: string) => { await load(cmd); await p.say('/' + cmd, 3) }
-    p.tool = (tool: string, args: any, result: any = 'ok') => fire('tool.call', { tool, tool_use_id: 'x' + ++n, ...args }, async () => ({ result })).then((r: any) => { p.notes.push(...(r?.context ?? [])); return r })
-    p.ask = (q: string) => void fire('tool.call', { tool: 'AskUserQuestion', tool_use_id: 'q', questions: [{ question: q }] }, () => new Promise(() => 0))
-    p.helper = (hid: string) => { const t: any = { id: 'h' + hid }; const g = { id: hid, description: 'Helper ' + hid, status: 'running', kill: () => { t.isAborted = true; t.stop?.() } }; p.agents.set(hid, g); void loop(t, hid) }
-    p.shell = async (sid: string, command: string) => { p.bg.set(sid, command); await p.tool('Bash', { command, run_in_background: true }, { backgroundTaskId: sid }) }
-    p.kill = () => { p.alive = false; p.turn?.stop?.(); p.turn = undefined; p.mine.forEach((t: any) => (t.dead = true)); p.agents.clear(); p.bg.clear() }
-    p.quit = async () => { await fire('session.end', {}, async () => ({})); p.kill() }
-    const draw = () => fire('ui.render', { component: 'Pane', requestId: 'lanterns', surface: 'desktop', props: { bodyColumns: 60, placement: 'dock' } }, async () => 0)
-    p.tree = async (cols = 60) => fire('ui.render', { component: 'Pane', requestId: 'lanterns', surface: 'desktop', props: { bodyColumns: cols, placement: 'dock' } }, async () => 0)
-    p.text = async () => { const f = (x: any): string => (typeof x === 'string' ? x : (x.children ?? []).map(f).join('\n')); return f(await draw()) }
-    p.press = async (key: string) => { const f = (x: any): any => (x?.props?.key === key ? x : (x?.children ?? []).map(f).find(Boolean)); const b = f(await draw()); if (!b) throw new Error('no button ' + key); p.isPressing = true; const done = b.props.onPress(); if (done?.then) void done.then(() => { p.isPressing = false }); else p.isPressing = false; for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); }
-    const find = (f: (k: string, x: any) => boolean) => async (cols = 60) => { const g = (x: any): any => (x?.props?.key !== undefined && f(String(x.props.key), x) ? x : (x?.children ?? []).map?.(g).find(Boolean)); return g(await p.tree(cols)) }
-    p.pick = async (key: string, value: string) => { const s = await find(k => k === key)(); if (!s) throw new Error('no list ' + key); if (!s.props.options.some((o: any) => o.value === value)) throw new Error(`${key} does not offer ${value}: ${s.props.options.map((o: any) => o.value)}`); s.props.onSelect(value); for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)) }
-    p.offers = async (key: string) => { const s = await find(k => k === key)(); return { value: s.props.options.find((o: any) => o.value === s.props.value)?.label, all: s.props.options.map((o: any) => o.value).filter(Boolean) } }
-    p.type = async (id: string, text: string) => { const s = await find(k => k.startsWith('add-' + id + '-'))(); if (!s) throw new Error('no field for ' + id); s.props.onSubmit(text); for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)) }
-    p.has = async (key: string) => { try { const f = (x: any): any => (x?.props?.key === key ? x : (x?.children ?? []).map(f).find(Boolean)); return !!f(await draw()) } catch { return false } }
-    await fire('session.start', { cwd: '/x' }, async (e: any) => e)
-    await fire('session.attach', { surface: 'desktop', clientId: 'd' }, async (e: any) => e)
-    return p
-  }
-  revived: string[] = []; stops: string[] = []; oldOnes: any[] = []; isMute = false
-  /** A session the app runs in which this mod is not loaded. */
-  plain(id: string) {
-    const w = this
-    const p: any = { id, lid: 'local_' + id, alive: true, requests: 0, prompts: [], turn: undefined, last: w.now, set: { model: 'claude-sonnet-5-6', effort: 'high' } }
-    p.say = async (text: string) => { p.prompts.push(text); if (p.turn) return; const t: any = {}; p.turn = t; while (!t.isAborted && p.alive) { p.requests++; await new Promise<void>(r => { const x = w.after(4000, r); t.stop = () => { x.dead = true; r() } }) } if (p.turn === t) p.turn = undefined }
-    p.kill = () => { p.alive = false; p.turn = undefined }
-    w.procs.set(id, p)
-    return p
-  }
-  /** What archiving does in the app: the process ends and the session leaves the open list. */
-  async archive(id: string, isHard = false) { const p = this.procs.get(id); if (!isHard && p.quit) await p.quit(); else p.kill(); p.isArchived = true; p.last = this.now }
-  sets: any[] = []; models = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2', 'haiku']; noSet = false; broken: string[] = []; dropNext = 0
-  commands = ['handoff', 'handall', 'alloff']; files: string[] = []; noConsent = false; isShy = false; saved = 3; started = 0; refusals = 0
-}
+import { World, type Opt } from './world'
+import { setDefaultTimeout } from 'bun:test'
+setDefaultTimeout(60_000)
 const plan = (p: any) => p.tool('TodoWrite', { todos: [{ content: 'Read it', status: 'completed' }, { content: 'Build the scanner', status: 'in_progress' }, { content: 'Test it', status: 'pending' }] })
 const busy = async (w: World, id: string, o?: Opt) => { const p = await w.boot(id, o); void p.say('Do ' + id); await w.advance(2000); await plan(p); return p }
 
@@ -462,11 +320,11 @@ test('work past its time holds under a minute and says so; splitting steps adds 
   const cut = (await shown(panel, 'a'))!; expect(cut.total).toBeLessThanOrEqual(before); expect(cut.t).toContain('Test it on one page')
   await panel.type('a', 'Also add a dark theme'); await w.advance(20_000)
   await a.tool('TodoWrite', { todos: ['Read it', 'Build the scanner core', 'Build the scanner menu', 'Test it on one page', 'Test it on ten pages', 'Add a dark theme', 'Check the dark theme'].map((content, i) => ({ content, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' })) }); await w.advance(1000)
-  const more = (await shown(panel, 'a'))!; expect(more.total).toBeGreaterThan(cut.total); expect(more.plus).toMatch(/\+\d+ min, 2 steps added/)
+  const more = (await shown(panel, 'a'))!; expect(more.total).toBeGreaterThan(cut.total); expect(more.plus).toMatch(/\+\d+ min, 3 steps added/)
   await w.advance(6 * 3_600_000); const over = (await shown(panel, 'a'))!; expect(over.total).toBe(1); expect(over.isOver).toBe(true); expect(await panel.text()).toContain('Finishing, running over')
 })
 // ---- extra demands ----
-const asked = (a: any, text: string) => [...a.entered, ...a.prompts].filter((x: string) => x.startsWith(text))
+const asked = (a: any, text: string) => [...a.entered, ...a.prompts].filter((x: string) => x.includes(text))
 test('a demand goes into the running reply at its next step, unchanged, once, and nothing is stopped', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); const turn = a.turn
   await panel.type('a', 'Add a  CSV export,\nwith “quotes” & all'); expect((await shown(panel, 'a'))!.t).toContain('goes in after the present action')
@@ -490,14 +348,120 @@ test('over a restart no demand is lost or sent twice', async () => {
     const b = await w.boot('a'); await w.advance(3000); if (await panel.has('hold-a')) await panel.press('hold-a'); await w.advance(40_000)
     expect(b.messages.filter((x: string) => x.includes('Add a search box')).length).toBe(1)
   }
-  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); w.dropNext = 2; await panel.type('a', 'Try again'); await w.advance(40_000); expect(a.entered.filter((x: string) => x.startsWith('Try again')).length).toBe(1)
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); w.dropNext = 2; await panel.type('a', 'Try again'); await w.advance(40_000); expect(a.entered.filter((x: string) => x.includes('Try again')).length).toBe(1)
 })
 test('a demand for a session that hands off or is gone is shown, not lost', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(6000); await panel.press('hand-a'); await panel.type('a', 'Late idea'); await w.advance(60_000)
   const t = await panel.text(); expect(t).toContain('A demand was not picked up'); expect(t).toContain('Late idea'); expect(asked(a, 'Late idea').length).toBe(0)
 })
 test('a session without this mod gets its demand from the app, once, and not while it waits for you', async () => {
-  const w = new World(); const panel = await w.boot('panel'); const other = await w.boot('other'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); await panel.type('app:local_p', 'Add logs'); await w.advance(6000); expect(p.prompts.filter((x: string) => x.startsWith('Add logs')).length).toBe(1); void other
+  const w = new World(); const panel = await w.boot('panel'); const other = await w.boot('other'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); await panel.type('app:local_p', 'Add logs'); await w.advance(6000); expect(p.prompts.filter((x: string) => x.includes('Add logs')).length).toBe(1); void other
+})
+// ---- added demands: certain, planned at once, timed at once ----
+const added = async (p: any, id = 'a') => { const box = await card(p, id); const f = (x: any): any[] => (String(x?.props?.key ?? '').startsWith('a-') ? [words(x).split('\n').filter((l: string) => l !== '+')] : (x?.children ?? []).flatMap?.(f) ?? []); return f(box) }
+const recs = (w: World) => [...w.store].filter(([k]) => k.startsWith('a:')).map(([, c]) => c.v)
+test('its steps stand on the card within seconds, while the session is in the middle of a long tool call', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); w.toolMs = 900_000; await w.advance(12_000)
+  const before = (await shown(panel, 'a'))!, used = a.requests, turn = a.turn
+  await panel.type('a', 'Add a CSV export')
+  // At once, before anything is planned: the demand itself is a step, with its minutes, and the total has them.
+  const first = await added(panel); expect(first.map(x => x[0])).toEqual(['Add a CSV export']); expect(first[0]!.at(-1)).toMatch(/min/)
+  const now = (await shown(panel, 'a'))!; expect(now.total).toBeGreaterThan(before.total); expect(now.plus).toMatch(/\+\d+ min, 1 step added/); expect(now.t).toContain('of 4: Build the scanner')
+  await w.advance(4000)
+  const planned = await added(panel); expect(planned.map(x => x[0])).toEqual(['Write the new part', 'Join it to what is there', 'Run its test']); for (const x of planned) expect(x.at(-1)).toMatch(/min/)
+  expect((await shown(panel, 'a'))!.plus).toMatch(/\+\d+ min, 3 steps added/)
+  // The session has not been asked for anything yet and its work goes on.
+  expect(a.requests).toBe(used); expect(a.turn).toBe(turn); expect(turn.isAborted).toBeUndefined(); expect(w.plans.length).toBe(1); expect(JSON.stringify(w.plans[0])).toContain('Add a CSV export')
+  await w.advance(910_000); expect(a.entered.length).toBe(1); expect(a.entered[0]).toContain('1. Write the new part'); expect(a.turn).toBe(turn)
+})
+test('without a plan the demand is a step with its minutes all the same, and still goes in', async () => {
+  for (const how of ['down', 'throw', 'junk', 'slow', 'off'] as const) {
+    const w = new World(); if (how === 'off') w.store.set('fine', { v: false, n: 1 }); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000)
+    if (how === 'slow') w.planMs = 60_000; else if (how !== 'off') w.planner = how
+    await panel.type('a', 'Add a CSV export'); await w.advance(3000)
+    expect((await added(panel)).map(x => x[0])).toEqual(['Add a CSV export']); expect(w.plans.length).toBe(how === 'off' ? 0 : 1)
+    await w.advance(25_000); expect(asked(a, 'Add a CSV export').length).toBe(1); expect(a.entered[0]).not.toContain('as planned')
+    if (how === 'slow') { await w.advance(60_000); expect((await added(panel)).length).toBe(3); expect(asked(a, 'Add a CSV export').length).toBe(1) }
+  }
+})
+test('the total rises at the press, is corrected once, and does not count the steps again when the session lists them', async () => {
+  for (const isOneByOne of [false, true]) {
+    const w = new World(); const panel = await w.boot('panel'); const other = await w.boot('other'); const a = await busy(w, 'a'); await w.advance(6000)
+    let last = (await shown(panel, 'a'))!.total, rises = 0
+    const look = async () => { const n = (await shown(panel, 'a'))!.total; if (n > last) rises++; last = n }
+    await panel.type('a', 'Add a CSV export'); await look(); expect(rises).toBe(1)
+    for (let i = 0; i < 40; i++) { await w.advance(1000); await look() }
+    expect(rises).toBeLessThanOrEqual(2); const after = rises; expect((await shown(other, 'a'))!.total).toBe((await shown(panel, 'a'))!.total)
+    expect(recs(w)[0].state).toBe('taken')
+    const names = ['Write the CSV writer', 'Add the export button', 'Test the export', 'Check it opens in Excel']
+    const list = (k: number) => ['Read it', 'Build the scanner', 'Test it', ...names.slice(0, k)].map((content, i) => ({ content, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' }))
+    for (const k of isOneByOne ? [1, 2, 3, 4] : [4]) { await a.tool('TodoWrite', { todos: list(k) }); await w.advance(1000); await look() }
+    expect(rises).toBe(after); expect(recs(w)[0].state).toBe('listed'); expect((await added(panel)).length).toBe(0); expect((await shown(panel, 'a'))!.t).toContain('in its step list')
+    for (let i = 0; i < 30; i++) { await w.advance(20_000); await look() }
+    expect(rises).toBe(after)
+  }
+})
+test('a small demand done without a list of its own takes its time off when the reply is over', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('Go', 6); await w.advance(5000)
+  await panel.type('a', 'Rename the button'); await w.advance(20_000); expect(recs(w)[0].state).toBe('taken'); await w.advance(60_000); expect(recs(w)[0].state).toBe('done'); expect(w.val('s:a').due?.adds?.length ?? 0).toBe(0)
+})
+test('a reply that ends just as you add: the card stays, and the demand starts the next reply', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('Go', 2); await w.advance(17_800); await panel.type('a', 'And sound'); let n = 0
+  for (let i = 0; i < 14; i++) { await w.advance(700); if (await card(panel, 'a')) n++ }
+  expect(n).toBe(14); expect(a.messages.filter((x: string) => x.includes('And sound')).length).toBe(1); expect(a.turn).toBeDefined()
+})
+test('the same words twice are two demands, long ones keep every letter, and a summary makes none go twice', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000)
+  await panel.type('a', 'Run the tests'); await w.advance(30_000); await panel.type('a', 'Run the tests'); await w.advance(30_000); expect(asked(a, 'Run the tests').length).toBe(2)
+  const long = '  שלום "x"\n' + 'word '.repeat(6000) + '🚀'; await panel.type('a', long); await w.advance(1000); await a.compact(); await w.advance(30_000); expect(asked(a, long).length).toBe(1)
+  a.kill(); await w.advance(120_000); const b = await w.boot('a'); await b.compact(); await w.advance(3000); if (await panel.has('hold-a')) await panel.press('hold-a'); await w.advance(60_000)
+  expect(b.file.filter((x: any) => x.type !== 'queue-operation' && JSON.stringify(x).includes('🚀')).length).toBe(1)
+})
+test('one that cannot be saved is said so at once, with its words kept, and is not called added', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); w.isFull = true; await panel.type('a', 'Keep me'); let t = await panel.text(); expect(t).toContain('Not saved, so not sent'); expect(t).toContain('Keep me'); expect((await added(panel)).length).toBe(0)
+  w.isFull = false; await panel.press('resave-a'); await w.advance(30_000); t = await panel.text(); expect(t).not.toContain('Not saved'); expect(asked(a, 'Keep me').length).toBe(1)
+})
+test('planning uses nothing of a paused session, and what you added goes in once you resume', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); await panel.press('hold-a'); await w.advance(3000); const used = a.requests
+  await panel.type('a', 'Add a map'); await w.advance(600_000); expect(a.requests).toBe(used); expect(a.asked).toBe(0); expect((await added(panel)).length).toBe(3); expect((await shown(panel, 'a'))!.t).toContain('waits for Resume')
+  await panel.press('hold-a'); await w.advance(30_000); expect(asked(a, 'Add a map').length).toBe(1)
+})
+test('what version 0.4.0 still had waiting comes along, once', async () => {
+  const w = new World(); w.store.set('d:a', { v: [{ id: 'k1', text: 'Old wish', at: w.now, state: 'waiting' }, { id: 'k2', text: 'Had it', at: w.now, state: 'taken' }], n: 3 }); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(30_000)
+  expect(asked(a, 'Old wish').length).toBe(1); expect(asked(a, 'Had it').length).toBe(0); expect(w.val('d:a')).toBeUndefined(); void panel
+})
+test('a session without this mod: planned and timed at once, and its own file confirms it', async () => {
+  const w = new World(); w.hasDisk = true; const panel = await w.boot('panel'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); await panel.type('app:local_p', 'Add logs'); expect((await added(panel, 'app:local_p')).length).toBe(1); await w.advance(3000); expect((await added(panel, 'app:local_p')).length).toBe(3)
+  await w.advance(30_000); expect(p.prompts.filter((x: string) => x.includes('Add logs')).length).toBe(1); expect(['taken', 'done']).toContain(recs(w)[0].state)
+})
+test('with demands added at random, the total rises only at a press and at its plan, on every panel alike', async () => {
+  for (let k = 0; k < 8; k++) {
+    let q = 77 + k * 13; const R = () => (q = (q * 16807) % 2147483647) / 2147483647
+    const w = new World(); w.planMs = [400, 2500, 5000, 12_000][k % 4]!; w.planner = k % 5 === 4 ? 'down' : 'ok'
+    const panel = await w.boot('panel'); const other = await w.boot('other'); const a = await w.boot('a'); void a.say('Do it'); await w.advance(3000)
+    let todos = k % 3 === 2 ? [] : [['Read it', 2], ['Build the scanner', 1], ['Test it', 0], ['Write the notes', 0]] as [string, number][]
+    const put = () => a.tool('TodoWrite', { todos: todos.map(([content, s]) => ({ content, status: ['pending', 'in_progress', 'completed'][s] })) })
+    if (todos.length) await put()
+    await w.advance(5000)
+    let last = (await shown(panel, 'a'))!.total, okUntil = 0, bad = 0, apart = 0, seen = 0
+    for (let i = 0; i < 500; i++) {
+      if (R() < 0.012) { await panel.type('a', ['Add a map', 'Fix the export and test it', 'Write the docs'][Math.floor(R() * 3)] + ' ' + i); okUntil = w.now + w.planMs + 3500 }
+      if (R() < 0.03 && todos.length) { const n = todos.findIndex(x => x[1] === 1); if (n >= 0 && n < todos.length - 1) { todos[n]![1] = 2; todos[n + 1]![1] = 1; await put() } }
+      // The session lists what it has picked up, in one go.
+      const got = recs(w).filter(d => d.state === 'taken'); if (todos.length && got.length > 0 && R() < 0.1) { for (const d of got) for (const x of ['Write', 'Check', 'Test', 'Tidy'].slice(0, 2 + (i % 3))) todos.push([x + ' ' + d.text, 0]); await put() }
+      await w.advance(2000)
+      const n = (await shown(panel, 'a'))!.total, m = (await shown(other, 'a'))!.total
+      if (n > last && w.now > okUntil) bad++; if (n !== m) { await w.advance(1000); if ((await shown(panel, 'a'))!.total !== (await shown(other, 'a'))!.total) apart++ } last = n; seen++
+    }
+    expect([k, bad, apart, seen]).toEqual([k, 0, 0, 500])
+  }
+})
+test('in a session file far over the 4 MiB one read may hold, a demand is still found, and not sent twice', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000)
+  for (let i = 0; i < 12; i++) a.file.push({ type: 'assistant', text: 'שלום 🚀 '.repeat(40_000) }); a.file.push({ type: 'assistant', text: 'z'.repeat(2_500_000) })
+  await panel.type('a', 'Add a map'); await w.advance(20_000); a.kill(); await w.advance(120_000); const b = await w.boot('a'); await b.compact(); await w.advance(3000)
+  for (let i = 0; i < 3; i++) b.file.push({ type: 'assistant', text: 'é'.repeat(700_000) })
+  await panel.press('hold-a'); await w.advance(60_000); expect(b.file.filter((x: any) => x.type !== 'queue-operation' && JSON.stringify(x).includes('Add a map')).length).toBe(1); expect(recs(w)[0].isUnsure).toBeUndefined()
 })
 // ---- model and effort ----
 test('each card shows what its session really runs on, also after a change made elsewhere', async () => {

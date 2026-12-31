@@ -1,6 +1,6 @@
 // What the panel shows. Takes plain data, returns a tree; every press is handed in.
 import { reading, working, type Beat } from './beat'
-import type { Demand } from './demand'
+import { isOpenDemand, type Demand } from './demand'
 import { leftOf, type Due, type Left } from './due'
 import { record, type Learned } from './estimate'
 import { figure, gauge, glyph, horizon, segments, SPIRITS, unlit, type Look, type Mood } from './figures'
@@ -20,6 +20,10 @@ export type Model = {
   note?: { text: string; isBad: boolean }
   learned: Learned
   demands: Map<string, Demand[]>
+  /** Demands that could not even be saved, with their words. */
+  unsaved: { sid: string; text: string; why: string }[]
+  /** What planning has used so far, as reported by the model. */
+  plans?: { n: number; in: number; out: number }
   /** Demands whose session has gone. */
   lost: { id: string; d: Demand }[]
   /** What each session could change to. */
@@ -39,6 +43,9 @@ export type Acts = {
   jump: (b: { lid?: string; title: string }) => void
   add: (b: Beat, text: string) => void
   drop: (id: string, demand: string) => void
+  again: (demand: string) => void
+  /** Done with words that could not be saved. */
+  keep: (text: string) => void
   copy: (text: string) => void
   change: (list: Beat[], what: 'model' | 'effort', value: string, isAll: boolean) => void
   fine: () => void
@@ -282,7 +289,12 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : `done at ${clock(m.now + time.total)}`
     // Only added work moves the finish back, and then this says so.
     const plus = due?.plus && t - due.plus.at < 300_000 && t >= due.plus.at ? due.plus : undefined
-    const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}`}`
+    const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : `${plus.n ? `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}` : 'new work'}`}`
+    // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
+    const added = (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && !due?.took?.includes(d.id)).flatMap(d => {
+      const a = time?.adds[d.id]
+      return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
+    })
     const askedFor = m.now - (m.orders.get(b.id)?.at ?? m.now)
     const line =
       isAsked ? (m.now - unheard.at > 15_000 ? 'It does not answer, so /handoff did not run.' : 'Asking it to hand off')
@@ -296,7 +308,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : mood === 'plain' ? `In the background: ${b.jobs?.[0] ?? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'}`}`
       : isBusy && b.ver === undefined && b.steps.length === 0 ? 'Its steps show here once the panel has loaded in it'
       : isHeld && s.press === 'pausing' ? (b.hold?.stuck ? `Still stopping: ${b.hold.stuck}` : 'Stopping its work and helpers')
-      : now ? `${isHeld ? 'Stopped at step' : 'Step'} ${s.done + 1} of ${s.total}: ${now.text}`
+      : now ? `${isHeld ? 'Stopped at step' : 'Step'} ${s.done + 1} of ${s.total + added.length}: ${now.text}`
       : isHeld ? 'Nothing runs until you resume'
       : mood === 'done' ? (s.total ? `All ${s.total} steps finished` : 'Finished its reply')
       : s.total > s.done ? (s.isGone ? `Closed with ${s.total - s.done} steps left` : `Stopped with ${s.total - s.done} steps left`)
@@ -308,13 +320,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : b.isCut ? 'Cut off in the middle. Resume picks it up.'
       : mood === 'quiet' ? `No sign of life for ${ticking(m.now - b.moved)}`
       : isBusy && now ? [time && nowLeft !== undefined ? (time.isStepOver ? 'this step is running over' : `this step ${left(nowLeft)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
-      : isBusy && b.steps.length > 0 && !b.steps.some(x => x.status === 'todo') ? 'Every step is ticked; finishing the reply'
-      : isBusy && b.steps.length === 0 && time ? 'No step list, so this is for the whole reply'
+      : isBusy && b.steps.length > 0 && added.length === 0 && !b.steps.some(x => x.status === 'todo') ? 'Every step is ticked; finishing the reply'
+      : isBusy && b.steps.length === 0 && added.length === 0 && time ? 'No step list, so this is for the whole reply'
       : ''
-    const marks = b.steps.filter(x => x.status !== 'skip').map(x => x.status as 'done' | 'now' | 'todo')
+    const marks = [...b.steps.filter(x => x.status !== 'skip').map(x => x.status as 'done' | 'now' | 'todo'), ...added.map(() => 'todo' as const)]
     const gone = now ? working(b, m.now) - (now.a ?? 0) : 0
     const part = nowLeft !== undefined ? gone / Math.max(1, gone + nowLeft) : 0.1
-    const times = b.steps.filter(x => x.status !== 'skip').map(x => (x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? brief(Math.round((x.b - x.a) / 60_000) * 60_000) : '') : time?.steps[x.id] !== undefined ? brief(time.steps[x.id]!) : ''))
+    const times = b.steps.filter(x => x.status !== 'skip').map(x => (x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? brief(Math.round((x.b - x.a) / 60_000) * 60_000) : '') : time?.steps[x.id] !== undefined ? brief(time.steps[x.id]!) : '')).concat(added.map(x => brief(x.ms)))
     const size = isNarrow ? 52 : 76
 
     const cell = [
@@ -341,8 +353,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
             ], { flexGrow: 1, flexShrink: 1, minWidth: 0, rowGap: 0 }),
             !isNarrow && col(cell, { alignItems: 'flex-end', flexShrink: 0 }),
           ], { columnGap: 'md' }),
-          marks.length > 0 && canSvg && Svg({ source: segments(marks, part, color, m.look, px - 40, times), alt: `${s.done} of ${s.total} steps done` }),
-          marks.length > 0 && !canSvg && T(`${'━'.repeat(s.done)}${'─'.repeat(s.total - s.done)} ${s.done}/${s.total}`, { color }),
+          marks.length > 0 && canSvg && Svg({ source: segments(marks, part, color, m.look, px - 40, times), alt: `${s.done} of ${s.total + added.length} steps done` }),
+          marks.length > 0 && !canSvg && T(`${'━'.repeat(s.done)}${'─'.repeat(s.total + added.length - s.done)} ${s.done}/${s.total + added.length}`, { color }),
         ], { rowGap: 'sm' }),
       ],
     })
@@ -395,6 +407,12 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           Box({ flexShrink: 0, children: [T(at, { color: x.status === 'now' ? (time?.isStepOver ? c.slow : c.text) : c.faint, size: 'footnote', tabular: true })] }),
         ], { key: `s-${x.id}`, alignItems: 'flex-start' } as any), ...acted(x)]
       }), rest.length > 0 && T(`and ${rest.length} more, ${left(rest.reduce((n, x) => n + (time?.steps[x.id] ?? 0), 0))}. Press the card for every step.`, { size: 'caption', color: c.faint }),
+      ...(isOpen ? added : added.slice(0, 6)).map(x => row([
+        Box({ flexShrink: 0, children: [T('+', { size: 'footnote', weight: 'bold', color: c.ask })] }),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(x.text, { size: 'footnote', color: c.text, ...(isOpen ? {} : { maxLines: 2 }) })] }),
+        Box({ flexShrink: 0, children: [T(left(x.ms), { color: c.faint, size: 'footnote', tabular: true })] }),
+      ], { key: x.key, alignItems: 'flex-start' } as any)),
+      !isOpen && added.length > 6 && T(`and ${added.length - 6} more added. Press the card for every step.`, { size: 'caption', color: c.faint }),
       isOpen && time && next.length > 0 && !time.isOver && T('The total also keeps time for steps that run long and for the closing words.', { size: 'caption', color: c.faint })]
     }
     const why = !due ? '' :
@@ -425,16 +443,35 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     // Demands typed here, and what became of them.
     const mine = m.demands.get(b.id) ?? []
     const demands = () => {
-      const at = (d: Demand) =>
-        d.state === 'taken' ? 'picked up'
-        : d.state === 'failed' ? `not picked up: ${d.why ?? 'it did not go through'}`
-        : isHeld ? 'waits for Resume' : isAsk ? 'waits for your answer' : hand ? 'waits for the handoff to end' : 'goes in after the present action'
+      const at = (d: Demand) => {
+        const ms = time?.adds[d.id]?.ms
+        const plan = d.steps ? `${d.steps.length} ${d.steps.length === 1 ? 'step' : 'steps'}` : d.plan === 'planning' && m.now - d.at < 15_000 ? 'planning its steps' : ''
+        const word =
+          d.state === 'listed' ? 'in its step list'
+          : d.state === 'done' ? 'picked up, and its reply is over'
+          : d.state === 'taken' ? 'picked up'
+          : d.state === 'failed' ? `not picked up: ${d.why ?? 'it did not go through'}`
+          : d.isUnsure ? 'handed over, but nothing confirms it yet'
+          : d.state === 'sent' ? 'handed over, waiting to see it arrive'
+          : d.state === 'waiting' && d.tries ? `saved, trying again (${d.why ?? 'it did not go through'})`
+          : isHeld || b.isCut ? 'saved, waits for Resume' : isAsk ? 'saved, waits for your answer' : hand ? 'saved, waits for the handoff to end' : 'saved, goes in after the present action'
+        return [word, d.state === 'listed' || d.state === 'done' || d.state === 'failed' ? '' : plan, ms !== undefined && ms > 0 ? left(ms) : ''].filter(Boolean).join(' · ')
+      }
+      const isIn = (d: Demand) => d.state === 'taken' || d.state === 'listed' || d.state === 'done'
+      const isBad = (d: Demand) => d.state === 'failed' || d.isUnsure === true
       return col([
-        ...mine.map(d => row([
-          T(d.state === 'taken' ? '✓' : d.state === 'failed' ? '!' : '◷', { size: 'footnote', color: d.state === 'taken' ? c.ok : d.state === 'failed' ? c.slow : c.ask }),
-          Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [T(d.text, { size: 'footnote', color: c.text, ...(isOpen ? {} : { maxLines: 2 }) }), T(at(d), { size: 'caption', color: d.state === 'failed' ? c.slow : c.faint })] }),
-          (d.state === 'waiting' || d.state === 'failed') && pill(`undo-${d.id}`, 'Remove', () => acts.drop(b.id, d.id)),
-        ], { alignItems: 'flex-start' })),
+        ...mine.map(d => col([
+          row([
+            Box({ flexShrink: 0, children: [T(isIn(d) ? '✓' : isBad(d) ? '!' : '◷', { size: 'footnote', color: isIn(d) ? c.ok : isBad(d) ? c.slow : c.ask })] }),
+            Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [T(d.text, { size: 'footnote', color: c.text, ...(isOpen ? {} : { maxLines: 2 }) }), T(at(d), { size: 'caption', color: isBad(d) ? c.slow : c.faint, tabular: true })] }),
+            (d.state === 'waiting' || isBad(d)) && row([isBad(d) && pill(`again-${d.id}`, 'Send again', () => acts.again(d.id)), pill(`undo-${d.id}`, 'Remove', () => acts.drop(b.id, d.id))]),
+          ], { alignItems: 'flex-start', ...(isNarrow && isBad(d) ? { flexWrap: 'wrap' } : {}) }),
+        ], { rowGap: 'xs' })),
+        ...m.unsaved.filter(x => x.sid === b.id).map(x => col([
+          T(`Not saved, so not sent: ${x.why}`, { size: 'caption', color: c.slow }),
+          T(x.text, { size: 'footnote', color: c.text, maxLines: 6 }),
+          row([pill(`resave-${b.id}`, 'Try again', () => acts.add(b, x.text)), pill(`copy-${b.id}`, 'Copy', () => acts.copy(x.text)), pill(`forget-${b.id}`, 'Remove', () => acts.keep(x.text))]),
+        ], { rowGap: 'xs' })),
         // A new key after each one empties the field without touching what you are typing meanwhile.
         Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '+', placeholder: isNarrow ? 'Add a demand' : 'Add a demand on top, then press Enter', submitLabel: 'Add', ...(isOpen ? { rows: 2 } : {}), onSubmit: (text: string) => acts.add(b, text) }),
       ], { rowGap: 'xs' })
@@ -444,7 +481,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       flexDirection: 'column', backgroundColor: isAsk ? c.askCard : isHeld ? c.holdCard : c.card, borderStyle: 'round', borderColor: isAsk ? c.askLine : isHeld ? c.holdLine : c.line, paddingX: 'md', paddingY: 'sm', rowGap: 'sm',
       children: [
         head,
-        (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo')) && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
+        (added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo'))) && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
         Box({ flexDirection: 'row', columnGap: 'sm', children: [handoff, toggle] }),
         engine(),
@@ -473,7 +510,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       T(m.lost.length === 1 ? 'A demand was not picked up' : `${m.lost.length} demands were not picked up`, { size: 'footnote', weight: 'semibold', color: c.ask }),
       ...m.lost.map(({ id, d }) => col([
         T(d.text, { size: 'footnote', color: c.text, maxLines: 4 }),
-        T(d.why ? `Because ${d.why}.` : 'Its session is no longer running.', { size: 'caption', color: c.faint }),
+        T(d.isUnsure ? 'It was handed over, but nothing confirms that it arrived.' : d.why ? `Because ${d.why}.` : 'Its session is not running. It goes in by itself once that opens again.', { size: 'caption', color: c.faint }),
         row([pill(`copy-${d.id}`, 'Copy', () => acts.copy(d.text)), pill(`undo-${d.id}`, 'Remove', () => acts.drop(id, d.id))]),
       ], { rowGap: 'xs' })),
     ],
@@ -494,7 +531,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       ...seen.map(card),
       gauges.length > 0 && Box({ flexDirection: 'row', columnGap: 'lg', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', children: gauges }),
       row([
-        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.isFine ? 'Detailed steps are on: each session is asked once for a finely cut list, about 90 tokens.' : 'Detailed steps are off: sessions write their lists as they like.', { size: 'caption', color: c.faint })] }),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.isFine ? 'Detailed steps are on: each session is asked once for a finely cut list, about 90 tokens. Each added demand is planned by a small model' + (m.plans?.n ? `, so far about ${Math.round((m.plans.in + m.plans.out) / m.plans.n)} tokens each.` : '.') : 'Detailed steps are off: sessions write their lists as they like.', { size: 'caption', color: c.faint })] }),
         Box({ flexShrink: 0, children: [pill('fine', m.isFine ? 'Turn off' : 'Turn on', acts.fine)] }),
       ]),
       T(proof, { size: 'caption', color: c.faint }),

@@ -36,3 +36,20 @@ Estimates once the first third of a list is done, 30 users, 15 sessions each
 Drawn cards in the stand-in (bench/pause.sim.ts), 3243 looks at 14 sessions
 0.3.0  63 rises without added work, 1657 looks more than a minute after the last drop
 0.4.0  0 and 0
+
+
+Added demands: delivery (bun bench/adds.ts), a stand-in for the app, 2000 random rounds, seeds 1000 to 2999
+3 to 5 sessions a round, one or two panels, at times one session without this mod. Random crashes in the middle of any call,
+reboots, summaries, pauses, questions, refusals, a planner that fails or is slow, Hebrew, emoji, quotes, 9000-character texts, twins.
+0.5.0  8583 added, 3808 crash events: 8583 in the conversation exactly once and word for word, 0 lost, 0 doubled, 0 changed,
+       0 cards that said "picked up" wrongly, 375 that had arrived while the card could only say "nothing confirms it yet"
+       274 more key presses fell into the same instant as a crash of the panel, before the disk had them. They are not counted.
+0.4.0  1049 added in 250 rounds: 4 lost, 117 cut off at 8000 characters
+
+Added demands: their time (bun bench/added.ts), synthetic work, one to six steps each
+very first session     at the press off x2.27, 14.8 min | planned off x2.11, 11.1 min | plan short of a step or two off x2.12 | n 60
+sessions 2 to 10       at the press off x2.40, 14.8 min | planned off x1.85, 9.1 min | plan short of a step or two off x1.84 | n 540
+after 10 sessions      at the press off x2.36, 14.2 min | planned off x1.72, 8.5 min | plan short of a step or two off x1.83 | n 1200
+
+Added demands on the drawn cards (bench/pause.sim.ts): the step and its minutes stand there at the press, the planned steps as soon as
+the small model has answered. How long a real answer takes was not measured.
