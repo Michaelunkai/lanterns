@@ -18,5 +18,6 @@ unzip -q "$t/old.zip" -d "$t"; old=$t/lanterns/hooks
 # Sessions on both versions use one store for a while: no kind of record may disappear.
 kinds() { grep -rhoE "'[a-z]:'" "$1" | sort -u; }
 gone=$(comm -23 <(kinds "$old") <(kinds "$out/hooks")); [ -z "$gone" ] || no "records of the kind $gone are no longer read."
-cd "$src"; OLD=$old bun test ./bench/live.sim.ts > "$t/said" 2>&1 || { tail -40 "$t/said" >&2; no "a test in bench/live.sim.ts fails."; }
+cd "$src"; bun test ./bench/update.sim.ts > "$t/said" 2>&1 || { tail -40 "$t/said" >&2; no "a test in bench/update.sim.ts fails."; }
+OLD=$old bun test ./bench/live.sim.ts > "$t/said" 2>&1 || { tail -40 "$t/said" >&2; no "a test in bench/live.sim.ts fails."; }
 grep -q 'the version before to this one' "$src/bench/live.sim.ts"; echo "Updates live: $(grep -E ' pass$' "$t/said" | tr -d ' ' ) checks, from $(jq -r .version "$t/lanterns/.claude-plugin/plugin.json") to $v and on to the next."

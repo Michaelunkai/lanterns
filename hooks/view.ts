@@ -25,6 +25,10 @@ export type Model = {
   version: string
   /** A version that stands on the disk but has not loaded in this session. */
   newer: string
+  isUpdating: boolean
+  /** What arrived with this version, until you have seen it. */
+  news: string
+  updated?: { v: string; at: number; isBack?: boolean; why?: string }
   /** What planning has used so far, as reported by the model. */
   plans?: { n: number; in: number; out: number }
   /** Demands whose session has gone. */
@@ -52,6 +56,8 @@ export type Acts = {
   copy: (text: string) => void
   change: (list: Beat[], what: 'model' | 'effort', value: string, isAll: boolean) => void
   fine: () => void
+  updates: () => void
+  seen: () => void
   look: () => void
   leaveDemo: () => void
   hold: (list: Beat[]) => void
@@ -528,6 +534,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     flexDirection: 'column', backgroundColor: c.page, paddingX: isNarrow ? 'sm' : 'md', paddingY: 'md', rowGap: 'sm',
     children: [
       m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' }),
+      m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] }),
       top,
       allButton,
       commands,
@@ -543,7 +550,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         Box({ flexShrink: 0, children: [pill('fine', m.isFine ? 'Turn off' : 'Turn on', acts.fine)] }),
       ]),
       T(proof, { size: 'caption', color: c.faint }),
-      T(running, { size: 'caption', color: c.faint }),
+      row([
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T([running, m.isUpdating ? 'New versions install themselves.' : 'New versions do not install themselves.', m.updated && !m.updated.isBack ? `Updated to ${m.updated.v} at ${clock(m.updated.at)}.` : m.updated?.isBack && m.updated.v !== '?' ? `${m.updated.v} was not taken: ${m.updated.why ?? 'it did not load'}. ${m.version} goes on.` : ''].filter(Boolean).join(' '), { size: 'caption', color: c.faint })] }),
+        Box({ flexShrink: 0, children: [pill('updates', m.isUpdating ? 'Turn off' : 'Turn on', acts.updates)] }),
+      ]),
       m.newer !== '' && T(`Lanterns ${m.newer} is installed but has not loaded in this session. Send a message here, or type /reload-plugins.`, { size: 'caption', color: c.ask }),
     ].filter(Boolean),
   })

@@ -12,6 +12,7 @@ To keep it so:
 4. **Two versions share the store for a while.** Add fields and new kinds of records; never rename, remove or give a new meaning to one that the version before still uses.
 5. **A demand may be on its way while the copies change over.** Only the session's own conversation says whether it arrived. Do not send again on a guess.
 6. **Raise the version** in `plugin.json` and in `register.ts`.
-7. **Release with `release/build.sh`.** It runs `release/check-live.sh`, which fails an update that would need a restart. Do not go round it.
+7. **Installed copies update themselves** from the repo's latest release (`hooks/update.ts`): signed, checked file by file, swapped in one move, taken back if it does not load. The files are `latest.json` and `lanterns-<version>.json`, made by `release/sign.mjs` with the private key, which never goes into the repo. A change to the entry's place, to `PLACES` or to `KEY` cuts installed copies off.
+8. **Release with `release/build.sh`.** It runs `release/check-live.sh`, which fails an update that would need a restart. Do not go round it.
 
 Tests: `bun test ./bench/pause.sim.ts ./bench/live.sim.ts`, `bun bench/adds.ts 300`, and `claude plugin validate .`

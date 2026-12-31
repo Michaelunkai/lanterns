@@ -13,12 +13,13 @@ import { emptyLearned, estimate, estimateTurn, kindOf, wordsOf, learnPlan, learn
 import { applyTool, isPlanTool } from './plan'
 import { doing } from './words'
 import { draw, type Model } from './view'
+import { EVERY, isNewer, place, readManifest, SOURCE, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
 import { appId, isApp, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned } from './demo'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.6.0'
+const VERSION = '0.7.0'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -66,6 +67,13 @@ let isRetired = false
 /** The version on the disk, for when it did not load here. */
 let onDisk = ''
 let isStale = false
+/** Updates by themselves: on unless you turn them off. */
+let isUpdating = true
+let progress: Progress = { next: 0 }
+let isPlacing = false
+let newsSeen = ''
+let turnedAt = 0
+let missedAt = 0
 let diskAt = 0
 let idleSince = 0
 const HERE = '?'
@@ -215,6 +223,77 @@ async function go($: any, id: string) {
   me.moved = now
   clockOn(now)
   await save($)
+}
+
+// ---------- updates by themselves ----------
+
+const rootOf = ($: any) => slash(String($.plugin.root))
+/** Whether this copy lives where the install line put it. One loaded from elsewhere is left alone. */
+const isInstalled = ($: any) => /\/skills\/lanterns$/.test(rootOf($))
+async function setProgress($: any, fn: (p: Progress) => Progress | undefined): Promise<boolean> {
+  const c = await $.store.get('upd', { isVersioned: true })
+  const next = fn((c?.value as Progress | undefined) ?? { next: 0 })
+  if (!next) return false
+  if ((await $.store.set('upd', next, { ifVersion: c?.version ?? 0 }))?.isSet === false) return false
+  progress = next
+  return true
+}
+/** Runs every few seconds in each session. Which one does the work is settled in the store. */
+async function keepCurrent($: any) {
+  if (isRetired || isPlacing || !isInstalled($)) return
+  const now = await $.clock.now()
+  progress = ((await $.store.get('upd')) as Progress | undefined) ?? progress
+  if (progress.state === 'trying') {
+    if (VERSION === progress.to) return settled($, now)
+    // A session that has taken a message since and still runs the old code shows that the new one does not load.
+    if (VERSION === progress.from && turnedAt > progress.at! + 20_000 && now - (missedAt ||= now) > 10_000) await giveUp($, now, 'it did not load')
+    return
+  }
+  missedAt = 0
+  const isStuck = progress.state === 'placing' && now - progress.at! > 20_000
+  if (!isUpdating || (now < progress.next && !isStuck) || (progress.state === 'placing' && !isStuck)) return
+  if (!(await setProgress($, p => (p.next === progress.next && p.at === progress.at ? { ...p, next: now + EVERY } : undefined)))) return
+  try {
+    const got = await $.http.fetch(`${SOURCE}latest.json`, { headers: { accept: 'application/json' } })
+    if (!got.ok) throw new Error(`the server answered ${got.status}`)
+    const m = await readManifest(got.text, VERSION)
+    if (typeof m === 'string') {
+      if (!/not newer/.test(m)) log($, 'update passed over: ' + m)
+      await setProgress($, p => ({ ...p, fails: 0, state: undefined, ...(/not newer/.test(m) ? {} : { last: { v: '?', at: now, isBack: true, why: m } }) }))
+      return
+    }
+    if (progress.bad?.includes(m.version)) return
+    const engine = String((await $.session.version().catch(() => undefined))?.base ?? '')
+    if (engine && isNewer(m.engine, engine)) return void (await setProgress($, p => ({ ...p, last: { v: m.version, at: now, isBack: true, why: `it needs Claude Code ${m.engine}` } })))
+    const files = await $.http.fetch(`${SOURCE}lanterns-${m.version}.json`)
+    if (!files.ok) throw new Error(`the server answered ${files.status}`)
+    const b = await wholeBundle(files.text, m)
+    if (typeof b === 'string') throw new Error(b)
+    if (!(await setProgress($, p => ({ ...p, fails: 0, state: 'placing', from: VERSION, to: m.version, at: now, news: m.news })))) return
+    isPlacing = true
+    await place($, rootOf($), b, m, VERSION, async () => {
+      if (!(await setProgress($, p => (p.to === m.version ? { ...p, state: 'trying', at: now } : undefined)))) throw new Error('another session went ahead')
+    })
+  } catch (err) {
+    log($, 'update: ' + String(err))
+    // The further apart, the more often it went wrong, so a server that is busy is left in peace.
+    await setProgress($, p => (p.state === 'trying' ? undefined : { ...p, state: undefined, fails: (p.fails ?? 0) + 1, next: now + Math.min(30, 2 ** (p.fails ?? 0)) * 60_000 }))
+  } finally {
+    isPlacing = false
+  }
+}
+/** The new version runs: this says so, once, and clears away what it replaced. */
+async function settled($: any, now: number) {
+  const { from, to } = progress
+  if (!(await setProgress($, p => (p.state === 'trying' && p.to === to ? { ...p, state: undefined, last: { v: to!, at: now } } : undefined)))) return
+  log($, `updated from ${from} to ${to}`)
+  // Sessions still on the old code may read their files once more, so those stay for a while.
+  $.clock.after(600_000, () => void tidy($, rootOf($), [VERSION]).catch((err: unknown) => log($, 'tidy: ' + String(err))))
+}
+async function giveUp($: any, now: number, why: string) {
+  const { from, to } = progress
+  if (!from || !to || !(await setProgress($, p => (p.state === 'trying' && p.to === to ? { ...p, state: undefined, bad: [...(p.bad ?? []), to].slice(-20), last: { v: to, at: now, isBack: true, why } } : undefined)))) return
+  await takeBack($, rootOf($), from)
 }
 
 // ---------- the countdown ----------
@@ -1188,6 +1267,8 @@ async function readBeats($: any) {
   learned = ((await $.store.get('learned')) as Learned | undefined) ?? learned
   look = (await $.store.get('look')) === 'light' ? 'light' : 'dark'
   isFine = (await $.store.get('fine')) !== false
+  isUpdating = (await $.store.get('updates')) !== false
+  newsSeen = String((await $.store.get('newsSeen')) ?? '')
   used = ((await $.store.get('used')) as string[] | undefined) ?? used
   plans = ((await $.store.get('plans')) as typeof plans) ?? plans
   for (const d of await loadDemands($)) if (!isKept(d, now)) {
@@ -1548,7 +1629,7 @@ function cardsNow(now: number): Beat[] {
 function modelNow(now: number): Model {
   drawnAt = now
   const choices = (b: { model?: string }) => offer(said, [...new Set([...used, ...(b.model ? [b.model] : [])])], refused)
-  const common = { now, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
+  const common = { now, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   const beats = cardsNow(now).map(b0 => {
     const c = b0.due ? undefined : clocks.get(b0.id)
@@ -1593,11 +1674,16 @@ async function menu($: any) {
 }
 
 function setUp($: any): Promise<void> {
-  return (setting ??= begin($))
+  return (setting ??= begin($).catch(async (err: unknown) => {
+    // A fresh update that cannot start gives way to the version before.
+    progress = ((await $.store.get('upd').catch(() => undefined)) as Progress | undefined) ?? progress
+    if (progress.state === 'trying' && progress.to === VERSION) await giveUp($, await $.clock.now(), String(err).slice(0, 100)).catch(() => undefined)
+    throw err
+  }))
 }
 async function begin($: any) {
   try {
-    await $.command.register({ name: 'lanterns', description: 'Show every session and its time left', argumentHint: '[demo | check | auto on | auto off | detail on | detail off | forget]', immediate: true })
+    await $.command.register({ name: 'lanterns', description: 'Show every session and its time left', argumentHint: '[demo | check | auto on | auto off | detail on | detail off | update on | update off | forget]', immediate: true })
   } catch (err) {
     log($, String(err))
   }
@@ -1661,6 +1747,9 @@ async function begin($: any) {
   }
   isAuto = (await $.store.get('auto')) !== false
   isFine = (await $.store.get('fine')) !== false
+  isUpdating = (await $.store.get('updates')) !== false
+  progress = ((await $.store.get('upd')) as Progress | undefined) ?? progress
+  newsSeen = String((await $.store.get('newsSeen')) ?? '')
   used = ((await $.store.get('used')) as string[] | undefined) ?? []
   await bringOver($, id, id, me.lid, me.title).catch((err: unknown) => log($, String(err)))
   learned = ((await $.store.get('learned')) as Learned | undefined) ?? learned
@@ -1702,6 +1791,8 @@ async function begin($: any) {
     if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))
     $.ui.invalidate('ui.render')
   })
+  $.clock.after(2000, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
+  $.clock.every(5000, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
   $.clock.after(500, () => void readHistory($).catch(err => log($, 'history: ' + String(err))))
 }
 
@@ -1737,6 +1828,7 @@ export const register: Register = (on: any) => {
       return next(e)
     }
     const now = await $.clock.now()
+    turnedAt = now
     // The two words for a new effort level came after the reply had ended: they start nothing.
     if (nudge && now - nudge.at < 600_000 && String(e.text ?? '').trim() === NUDGE) {
       nudge.turnId = e.turnId
@@ -1808,7 +1900,7 @@ export const register: Register = (on: any) => {
       return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
     }
     if (me) {
-      me.moved = await $.clock.now()
+      me.moved = turnedAt = await $.clock.now()
       if (main(e)) {
         if (isTakenOver) await lookAgain($)
         // Loaded in the middle of a turn, the panel learns of it here.
@@ -2032,6 +2124,12 @@ export const register: Register = (on: any) => {
       $.ui.toast(isFine ? 'Sessions are asked once for a finely cut step list.' : 'Sessions write their step lists as they like.')
       return {}
     }
+    if (a === 'update on' || a === 'update off') {
+      isUpdating = a === 'update on'
+      await $.store.set('updates', isUpdating)
+      $.ui.toast(isUpdating ? 'New versions install themselves.' : 'New versions wait until you run the install line.')
+      return {}
+    }
     if (a === 'forget') {
       await $.store.set('learned', emptyLearned())
       learned = emptyLearned()
@@ -2083,6 +2181,8 @@ export const register: Register = (on: any) => {
       drop: (id, d) => void dropDemand($, id, d).then(redraw).catch((err: unknown) => log($, String(err))),
       copy: text => void $.ui.copy({ text }).then(() => $.ui.toast('Copied.')).catch((err: unknown) => log($, String(err))),
       change: (list, what, value, isAll) => { void pressChange($, list, what, value, isAll).then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
+      updates: () => { isUpdating = !isUpdating; void $.store.set('updates', isUpdating); redraw() },
+      seen: () => { newsSeen = VERSION; void $.store.set('newsSeen', VERSION); redraw() },
       fine: () => { isFine = !isFine; void $.store.set('fine', isFine); redraw() },
       look: () => { look = look === 'dark' ? 'light' : 'dark'; void $.store.set('look', look); redraw() },
       hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },

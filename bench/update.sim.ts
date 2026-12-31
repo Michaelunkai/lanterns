@@ -1,0 +1,150 @@
+// Updates that arrive by themselves, in the stand-in: a release is published while sessions run.
+// The releases are built from this very code with another version number and a key made for the test.
+import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { World } from './world'
+import { isNewer, readManifest } from '../hooks/update'
+const here = new URL('../hooks/', import.meta.url).pathname
+const pair = generateKeyPairSync('rsa', { modulusLength: 3072 })
+const other = generateKeyPairSync('rsa', { modulusLength: 3072 })
+const pub = Buffer.from(pair.publicKey.export({ format: 'jwk' }).n as string, 'base64url').toString('hex')
+const sum = (t: string) => createHash('sha256').update(t).digest('hex')
+type Files = Record<string, string>
+function build(v: string, edit = (t: string) => t): Files {
+  const n = 'v' + v.replace(/\./g, '_'), out: Files = { 'hooks/hooks.json': '{"modules":["./register.ts"]}', '.claude-plugin/plugin.json': JSON.stringify({ name: 'lanterns', version: v }) }
+  for (const f of readdirSync(here).filter(f => f.endsWith('.ts'))) {
+    const t = readFileSync(here + f, 'utf8')
+    if (f === 'register.ts') out['hooks/register.ts'] = edit(t.replace(/const VERSION = '[\d.]+'/, `const VERSION = '${v}'`).replace(/from '\.\//g, `from './${n}/`))
+    else out[`hooks/${n}/${f}`] = f === 'update.ts' ? t.replace(/export const KEY = '.*'/, `export const KEY = '${pub}'`) : t
+  }
+  return out
+}
+function release(files: Files, v: string, o: { key?: typeof pair; engine?: string; harm?: (f: Files) => void } = {}) {
+  const manifest = JSON.stringify({ name: 'lanterns', version: v, engine: o.engine ?? '2.1.335', news: 'something you asked for', files: Object.fromEntries(Object.entries(files).map(([p, t]) => [p, sum(t)])) })
+  const signature = sign('sha256', Buffer.from(manifest), (o.key ?? pair).privateKey).toString('hex')
+  const sent = { ...files }
+  o.harm?.(sent)
+  return (url: string) => (url.endsWith('/latest.json') ? { ok: true, status: 200, text: JSON.stringify({ manifest, signature }) } : url.endsWith(`/lanterns-${v}.json`) ? { ok: true, status: 200, text: JSON.stringify({ manifest, signature, files: sent }) } : { ok: false, status: 404, text: '' })
+}
+/** Two sessions at work and one at rest on version `v`, in a folder that loads again when its entry changes. */
+async function start(v = '1.0.0', o: { breaks?: boolean } = {}) {
+  const w = new World()
+  w.mod = new Map(Object.entries(build(v)))
+  let n = 0
+  const shelf = mkdtempSync(tmpdir() + '/lanterns-')
+  const lay = () => {
+    const dir = `${shelf}/${++n}`
+    for (const [p, t] of w.mod!) { if (!p.startsWith('hooks/')) continue; mkdirSync(`${dir}/${p.slice(0, p.lastIndexOf('/'))}`, { recursive: true }); writeFileSync(`${dir}/${p}`, t) }
+    return dir + '/hooks'
+  }
+  let dir = lay()
+  w.dirOf = () => dir
+  const swaps: string[] = []
+  w.onSwap = () => {
+    dir = lay()
+    swaps.push(JSON.parse(w.mod!.get('.claude-plugin/plugin.json')!).version)
+    // As documented: a session that takes messages loads the change by itself. One that cannot be loaded leaves the old code in charge.
+    for (const p of w.procs.values()) if (p.alive) w.after(400, () => void p.update(dir).catch(() => 0))
+  }
+  const a = await w.boot('a'), b = await w.boot('b'), c = await w.boot('c')
+  w.web = release(build(v), v)
+  void a.say('Build it'); void b.say('Test it')
+  await w.advance(8000)
+  const on = (id: string) => String(w.val('s:' + id).app).split('@')[0]
+  return { w, a, b, c, on, swaps }
+}
+test('a release reaches every session by itself within two minutes, in the middle of their replies', async () => {
+  const { w, a, on, swaps } = await start()
+  const asked = a.requests
+  w.web = release(build('1.0.1'), '1.0.1')
+  await w.advance(80_000)
+  expect(['a', 'b', 'c'].map(on)).toEqual(['1.0.1', '1.0.1', '1.0.1'])
+  expect(swaps).toEqual(['1.0.1'])
+  expect(a.turn).toBeDefined()
+  expect(a.requests).toBeGreaterThan(asked)
+  expect(a.prompts).toEqual(['Build it'])
+  expect(await a.text()).toContain('New in 1.0.1: something you asked for')
+  await a.press('news')
+  expect(await a.text()).not.toContain('New in 1.0.1')
+  await w.advance(620_000)
+  expect([...w.mod!.keys()].filter(k => /v1_0_0|\.last|\.next/.test(k))).toEqual([])
+})
+test('one session looks for all, once a minute, and leaves a server alone that refuses', async () => {
+  const { w } = await start()
+  w.web = release(build('1.0.0'), '1.0.0')
+  await w.advance(120_000); w.fetched = []
+  await w.advance(600_000)
+  expect(w.fetched.length).toBeGreaterThanOrEqual(8)
+  expect(w.fetched.length).toBeLessThanOrEqual(11)
+  expect(w.fetched.every(u => u.startsWith('https://github.com/Michaelunkai/lanterns/releases/latest/download/'))).toBe(true)
+  w.web = () => ({ ok: false, status: 429, text: '' })
+  await w.advance(120_000); w.fetched = []
+  await w.advance(3_600_000)
+  expect(w.fetched.length).toBeLessThanOrEqual(6)
+})
+test('what is not signed, not whole, older or outside the folder never gets in', async () => {
+  const { w, on, swaps } = await start()
+  const next = build('1.0.1')
+  for (const web of [
+    release(next, '1.0.1', { key: other }),
+    release(next, '1.0.1', { harm: f => { f['hooks/register.ts'] += '\n// more' } }),
+    release(next, '1.0.1', { harm: f => { delete f['hooks/v1_0_1/view.ts'] } }),
+    release({ ...next, 'hooks/../../other/x.ts': 'x' }, '1.0.1'),
+    release({ ...next, '../../settings.json': '{}' }, '1.0.1'),
+    release(build('0.9.9'), '0.9.9'),
+    release(next, '1.0.1', { engine: '9.0.0' }),
+    () => ({ ok: true, status: 200, text: '<html>' }),
+  ]) { w.web = web; w.store.delete('upd'); await w.advance(70_000) }
+  expect(swaps).toEqual([])
+  expect(on('a')).toBe('1.0.0')
+})
+test('a release that does not load is taken back, the old one goes on and says so, and it is not tried again', async () => {
+  const { w, a, on, swaps } = await start()
+  w.web = release(build('1.0.1', t => t + '\nthrow new Error("broken")\n'), '1.0.1')
+  await w.advance(75_000)
+  expect(on('a')).toBe('1.0.0')
+  if (a.turn) { a.turn.isAborted = true; a.turn.stop?.() }
+  await w.advance(1000)
+  await w.advance(20_000)
+  void a.say('Go on')
+  await w.advance(60_000)
+  expect(swaps).toEqual(['1.0.1', '1.0.0'])
+  expect(a.turn).toBeDefined()
+  expect(await a.text()).toContain('1.0.1 was not taken')
+  await w.advance(300_000)
+  expect(swaps.length).toBe(2)
+  w.web = release(build('1.0.2'), '1.0.2')
+  await w.advance(80_000)
+  expect(on('a')).toBe('1.0.2')
+})
+test('a release that loads and then fails at its start gives way to the one before', async () => {
+  const { w, a, b, on, swaps } = await start()
+  // The stand-in does not skip a hook that fails, as the app does, so nothing runs meanwhile.
+  for (const p of [a, b]) { p.turn.isAborted = true; p.turn.stop?.() }
+  w.web = release(build('1.0.1', t => t.replace("const now = await $.clock.now()\n  loadedAt = now", "throw new Error('no start')\n  const now = 0\n  loadedAt = now")), '1.0.1')
+  await w.advance(100_000)
+  expect(swaps).toEqual(['1.0.1', '1.0.0'])
+  expect(on('a')).toBe('1.0.0')
+})
+test('cut off while it writes, another session finishes the job', async () => {
+  const { w, on } = await start()
+  w.web = release(build('1.0.1'), '1.0.1')
+  for (const p of w.procs.values()) { const k = p; w.after(1, () => 0); void k }
+  // Whichever session writes first is closed in the middle of it.
+  const put = w.mod!.set.bind(w.mod!); let n = 0
+  w.mod!.set = ((k: string, v: string) => { if (++n === 4) { const p = w.procs.get(['a', 'b', 'c'].find(i => w.procs.get(i).alive)!); p.kill() } return put(k, v) }) as any
+  await w.advance(150_000)
+  expect(['b', 'c'].map(on)).toEqual(['1.0.1', '1.0.1'])
+})
+test('turned off, nothing is fetched; and versions compare as numbers', async () => {
+  const { w, a } = await start()
+  await w.advance(2000)
+  await a.press('updates'); w.fetched = []
+  await w.advance(300_000)
+  expect(w.fetched).toEqual([])
+  expect(isNewer('0.10.0', '0.9.9')).toBe(true)
+  expect(isNewer('0.7.0', '0.7.0')).toBe(false)
+  expect(await readManifest('{"manifest":"{}","signature":"ab"}', '0.1.0')).toContain('signature')
+})
