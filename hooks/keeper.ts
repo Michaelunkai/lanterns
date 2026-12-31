@@ -1,7 +1,7 @@
 // Keeps a session at its work: sets it going again after a reply that ended early, an error, a limit,
 // a request that never came back, or a process that closed. What it decides on stands in going.ts.
 import type { Beat } from './beat'
-import { drop, put } from './store'
+import { drop, names, put, take } from './store'
 import { decide, fresh, goText, isGoText, isWanted, leftWork, openOf, type Facts, type Going, type Next } from './going'
 import type { Job } from './pause'
 
@@ -66,10 +66,10 @@ export const newState = (): State => ({ isOn: false, acts: 0, stoppedAt: 0, isQu
  * goes on by itself and never touches another session.
  */
 export async function readSwitch($: any, k: State, isTrial = false) {
-  const v = await $.store.get('goon')
+  const v = await take($, 'goon')
   k.isTrial = v !== true && v !== false && isTrial
   k.isOn = v === true || k.isTrial
-  k.cost = ((await $.store.get('goes')) as Cost | undefined) ?? k.cost
+  k.cost = ((await take($, 'goes')) as Cost | undefined) ?? k.cost
 }
 export async function flip($: any, k: State) {
   k.isOn = !k.isOn
@@ -152,7 +152,7 @@ export async function costs($: any, k: State, me: Beat | undefined, index: numbe
   const more = { fresh: Number(usage.input_tokens ?? 0) + Number(usage.cache_creation_input_tokens ?? 0), cached: Number(usage.cache_read_input_tokens ?? 0) }
   if (more.fresh + more.cached === 0) return
   for (let i = 0; i < 6; i++) {
-    const c = await $.store.get('goes', { isVersioned: true })
+    const c = await take($, 'goes', { isVersioned: true })
     const old = (c?.value as Cost | undefined) ?? { n: 0, fresh: 0, cached: 0 }
     const sum = { n: old.n + 1, fresh: old.fresh + more.fresh, cached: old.cached + more.cached }
     if ((await put($, 'goes', sum, { ifVersion: c?.version ?? 0 }))?.isSet === false) continue
@@ -226,7 +226,7 @@ async function go($: any, seat: Seat, now: number) {
 async function pressed($: any, seat: Seat, now: number) {
   const k = seat.k
   const me = seat.me()!
-  const c = await $.store.get('g:' + me.id, { isVersioned: true })
+  const c = await take($, 'g:' + me.id, { isVersioned: true })
   const r = c?.value as Revival | undefined
   if (!r) return
   // One that brought this session back is kept until it has got somewhere, so a session that keeps closing is not opened for ever.
@@ -340,7 +340,7 @@ export async function reviveOthers($: any, k: State, list: Beat[], now: number, 
   const known = new Map<string, Revival>()
   for (const b of list) {
     const key = 'g:' + b.id
-    const c = await $.store.get(key, { isVersioned: true })
+    const c = await take($, key, { isVersioned: true })
     const r = (Array.isArray((c?.value as { steps?: unknown } | undefined)?.steps) ? undefined : c?.value) as Revival | undefined
     if (r) known.set(b.id, r)
     if (k.isTrial) continue
@@ -351,7 +351,7 @@ export async function reviveOthers($: any, k: State, list: Beat[], now: number, 
     const end = b.go?.end
     // One that was waiting for a limit or a server is left until its time has come.
     if (!isPressed && !b.isMid && end) {
-      const word = decide(b, b.go, { isOn: k.isOn, isAwaited: false, limits: (await $.store.get('lim')) ?? [] }, now)
+      const word = decide(b, b.go, { isOn: k.isOn, isAwaited: false, limits: (await take($, 'lim')) ?? [] }, now)
       if (word.do === 'later') continue
     }
     const word = await isOpen(b)
