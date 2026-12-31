@@ -68,7 +68,7 @@ export function strip(marks: Mark[], color: string, look: Look, width: number, h
     const rect = (y: number, h: number, ww: number, fill: string, more = '') => `<rect x="${x.toFixed(1)}" y="${y}" width="${Math.max(0.5, ww).toFixed(1)}" height="${h}" rx="${r.toFixed(1)}" fill="${fill}"${more}/>`
     // The one under way stands taller than the rest and is bright, so it is found at once, also among 150.
     const art = c.isNow
-      ? rect(0, height, each, ring) + (each >= 9 ? `<rect x="${(x + 2).toFixed(1)}" y="2" width="${(each - 4).toFixed(1)}" height="${height - 4}" rx="${Math.max(1, r - 2).toFixed(1)}" fill="${color}"><animate attributeName="opacity" dur="1.7s" repeatCount="indefinite" values="1;.45;1"/></rect>` : '')
+      ? rect(0, height, each, ring) + (each >= 9 ? [look === 'dark' ? '#10121C' : '#FFFFFF', color].map((fill, k) => `<rect x="${(x + 2).toFixed(1)}" y="2" width="${(each - 4).toFixed(1)}" height="${height - 4}" rx="${Math.max(1, r - 2).toFixed(1)}" fill="${fill}">${k ? '<animate attributeName="opacity" dur="1.7s" repeatCount="indefinite" values="1;.45;1"/>' : ''}</rect>`).join('') : '')
       : rect(inset, height - 2 * inset, each, off, ' fill-opacity=".16"') + (c.done > 0 ? rect(inset, height - 2 * inset, each * c.done, color) : '')
     if (!names) return art
     const tip = c.from === c.to ? `${c.from + 1}. ${names[c.from] ?? ''}` : `Steps ${c.from + 1} to ${c.to + 1}${c.isNow ? `, under way: ${names[marks.indexOf('now')] ?? ''}` : ''}`

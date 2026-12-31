@@ -11,6 +11,7 @@ import type { Kid } from '../../hooks/kids'
 import { demoLearned } from '../../hooks/demo'
 import { nextList } from '../../hooks/due'
 import { estimate, type Step } from '../../hooks/estimate'
+import { percentOf } from '../../hooks/percent'
 import { offer } from '../../hooks/models'
 
 const SP: any = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 }, FS: any = { caption: 11, footnote: 12, body: 13.5, heading: 17, title: 21 }
@@ -95,6 +96,8 @@ if (import.meta.main) {
     }
     for (const r of rest) { if (r === 'open') nav.cards.add(beats[Math.min(2, beats.length - 1)]!.id); if (/^open=/.test(r)) nav.cards.add(r.slice(5)); if (/^find=/.test(r)) nav.find = r.slice(5); if (/^view=/.test(r)) for (const b of beats) nav.views.set(b.id, r.slice(5) as any); if (/^fold=/.test(r)) nav.folds.set(r.slice(5).replace('-', ':'), false); if (/^show=/.test(r)) nav.folds.set(r.slice(5).replace('-', ':'), true) }
     const runs = rest.includes('family') ? [{ id: 'r1', under: 's1', name: 'Sum up the test log', state: 'work' as const, at: NOW, since: NOW - 40_000, doing: 'Reading the log' }] : []
+    // Each picture begins without the figures of the one before.
+    for (const b of beats) percentOf({ ...b, state: 'done' }, undefined, undefined, NOW)
     const tree = draw(kit, model(beats, { look, nav, runs }), Number(cols), 'dock', noActs)
     const file = `${out}/${name}.html`
     writeFileSync(file, `<!doctype html><meta charset=utf8><body style="margin:0;font-family:'Segoe UI',Inter,sans-serif;width:${Number(cols) * 8}px">${html(tree)}`)

@@ -397,7 +397,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const sum = totalsOf(seen.map(s => ({ steps: s.b.steps, added: addedOf(s.b, s.due, s.time).length })))
   const nice = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ',')
   const total = sum.of > 0 && row([
-    T(`${nice(sum.of)} ${sum.of === 1 ? 'step' : 'steps'} in all: ${nice(sum.done)} done, ${nice(sum.now)} under way, ${nice(sum.open)} open`, { size: 'footnote', color: c.text, weight: 'semibold', tabular: true, ...(isDrawn ? { room: Math.floor(columns * 8 * 0.6) } : {}) }),
+    T(`${nice(sum.of)} ${sum.of === 1 ? 'step' : 'steps'}${isWide ? ' in all' : ''}: ${nice(sum.done)} done, ${nice(sum.now)} under way, ${nice(sum.open)} open`, { size: 'footnote', color: c.text, weight: 'semibold', tabular: true, ...(isDrawn ? { room: Math.floor(columns * 8 * 0.6) } : {}) }),
     canSvg && !isNarrow && Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Svg({ source: gauge(sum.done / sum.of, c.ok, m.look, Math.round(px / 3)), alt: `${Math.floor((sum.done / sum.of) * 100)}% of all steps done` })] }),
   ], { columnGap: 'md' })
 
@@ -645,7 +645,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         text(`Done in this step so far: ${a.n} ${a.n === 1 ? 'action' : 'actions'}${a.n > a.list.length ? `, the last ${a.list.length} here` : ''}. These are actions, not planned steps.`, room, 2, { color: c.faint }),
         ...a.list.map((y, i) => row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [text(`· ${y.what}${y.isNo ? ' (did not work)' : ''}`, room - 5 * letter, 2, { color: y.isNo ? c.slow : c.soft })] }), Box({ flexShrink: 0, children: [L(y.ms === undefined ? 'now' : ticking(y.ms), { end: true, size: 'caption', color: c.faint, tabular: true })] })], { key: `act-${i}`, alignItems: 'flex-start' } as any)),
       ] : []
-      const blank = isDrawn ? (isOpen ? 12 : 8) * (lh + 4) - used : 0
+      const blank = isDrawn ? (isOpen ? 10 : 8) * (lh + 4) - used : 0
       return col([now, ...rows, ...did, blank > 8 && Svg({ source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 ${blank}" width="8" height="${blank}"></svg>`, alt: '', width: 8, height: blank })], { key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
     }
     /** The steps on the left, what it writes and does on the right. On a narrow panel one above the other. */
@@ -672,7 +672,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const when = isHeld ? 'once you resume' : isAsk ? 'once you answer' : mood === 'plain' ? 'from its next reply' : b.ver === undefined ? 'from its next reply' : 'from its next step'
       const wait = [isLate.model ? modelLabel(w!.model) : '', isLate.effort ? `${levelName(w!.effort)} effort` : ''].filter(Boolean).join(' and ')
       return col([
-        canPick && Box({ flexDirection: isSplit ? 'row' : 'column', columnGap: 'lg', rowGap: 'xs', children: [
+        canPick && Box({ flexDirection: isDrawn && isSplit ? 'row' : 'column', columnGap: 'lg', rowGap: 'xs', children: [
           pick(`model-${b.id}`, 'Model', mc.options, mc.value, v => { if (v !== '') acts.change([b], 'model', v, false) }),
           pick(`effort-${b.id}`, 'Effort', ec.options, ec.value, v => { if (v !== '') acts.change([b], 'effort', v, false) }),
         ] }),
@@ -773,14 +773,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       // One thing at a time, by what matters most. A question is answered on the card, one press away.
       const [latest, latestTone] =
         isTrouble ? ['A demand was not picked up. Press to see it.', c.slow]
-        : isAsk ? [`${line}${wanting.length > 0 ? ' · Press to answer' : ''}`, c.ask]
+        : isAsk ? [`${line}${wanting.length > 0 && !isDrawn ? ' · Press to answer' : ''}`, c.ask]
         : no ? [`Stands still: ${no}. Press to go on.`, c.ask]
         : mood === 'plain' && isWaiting(b) ? [aside, c.soft]
         : !isStep && line !== b.doing?.what ? [[line, isHeld ? '' : third].filter(Boolean).join(' · '), isHeld ? c.hold : c.soft]
         : said ? [`${clock(said.at)}  ${said.text.replace(/\s+/g, ' ').slice(0, 300)}`, c.soft]
         : [b.doing?.what || third, c.soft]
       return lineOf({
-        id: b.id, title: b.title, kind: s.kind, mood, pct: s.pct, big, small: more || small || '',
+        id: b.id, title: b.title, kind: s.kind, mood, pct: s.pct, big, small: isAsk && wanting.length > 0 ? 'press to answer' : more || small || '',
         tone: isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : c.text,
         step: stepLine || where.word, marks, latest: latest!, latestTone,
         press: () => acts.toggle(b.id),
@@ -799,7 +799,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
         Box({ flexDirection: 'row', columnGap: 'sm', children: isNarrow ? [handoff, toggle] : [archive, handoff, toggle] }),
         isNarrow && Box({ flexDirection: 'row', children: [archive] }),
-        ...(isSplit ? [Box({ key: `foot-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-end', children: [engine(), demands()].map((x, i) => Box({ width: i ? '45%' : '55%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })] : [engine(), demands()]),
+        ...(isDrawn && isSplit ? [Box({ key: `foot-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-end', children: [engine(), demands()].map((x, i) => Box({ width: i ? '45%' : '55%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })] : [engine(), demands()]),
         again,
         isSelf ? isOpen && row([T('You are in this session.', { room: inner - 10 * letter, size: 'caption', color: c.faint }), (isMany || under) && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]) : (isOpen || isAsk) && visit && row([visit, (isMany || under) && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
       ].filter(Boolean),

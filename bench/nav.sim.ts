@@ -292,4 +292,19 @@ test('whole sessions: folds outlive an update, are written once, and pressing a 
   expect(w.val('nav').folds).toContainEqual(['g:work', false]); expect(w.store.get('nav')!.n - n0).toBe(1)
   const again = await w.boot('navq'); await w.advance(6000); expect(keysOf(find(await again.tree(255), 'grp-work'), 'box-')).toEqual([])
 })
+test('whole sessions: one that another started has its row there, takes no place in the queue, and a helper run shows and goes', async () => {
+  const w = new World(), panel = await w.boot('kpanel'), dad = await w.boot('kidsdaddy'), son = await w.boot('kson'), other = await w.boot('kother')
+  for (const p of [dad, son, other]) { void p.say('Do ' + p.id); await w.advance(500); await plan(p) }
+  son.set = { startedBy: dad.lid }; await w.advance(15_000)
+  let t = await panel.tree(255); expect(keysOf(t, 'box-').sort()).toEqual(['kidsdaddy', 'kother']); expect(says(find(find(t, 'fam-kidsdaddy'), 'kid-kson'))).toContain('Step 2 of 3: Build it'); expect(says(find(t, 'all'))).toContain('Pause all 2 sessions'); expect(check(t)).toEqual([])
+  // Its own buttons work from the row.
+  await panel.press('hold-kson'); await w.advance(3000); expect(says(find(await panel.tree(255), 'kid-kson'))).toContain('paused'); await panel.press('hold-kson'); await w.advance(3000); expect(son.turn).toBeDefined()
+  // A run inside a session, as `claude -p` from one of its commands: a row while it lives, never a card.
+  const run = await w.boot('krun', { env: { LANTERNS_PROCESS: 'kidsdaddy:abc' }, noSelf: true }); run.isArchived = true; void run.say('Sum up the test log in a few lines'); await w.advance(25_000)
+  t = await panel.tree(255); expect(keysOf(t, 'box-').sort()).toEqual(['kidsdaddy', 'kother']); expect(says(find(find(t, 'fam-kidsdaddy'), 'kid-krun'))).toContain('Sum up the test log'); expect(says(find(t, 'kids-kidsdaddy'))).toContain('1 started session and 1 helper run')
+  run.kill(); await w.advance(200_000); expect(find(await panel.tree(255), 'kid-krun')).toBeUndefined(); expect(w.store.has('u:krun')).toBe(false)
+  // The queue counts and holds sessions, not what they started: that runs beside its parent.
+  await panel.press('line'); await w.advance(5000); t = await panel.tree(255)
+  expect(keysOf(t, 'line-row-').sort()).toEqual(['kidsdaddy', 'kother']); expect(w.val('s:kson').hold).toBeUndefined(); expect(son.turn).toBeDefined(); await panel.press('line')
+})
 void NOW

@@ -187,9 +187,11 @@ export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidP
   const say = (text: string, room: number, p: { color?: string; weight?: number; end?: boolean } = {}) =>
     isDrawn ? Svg(letters(text, { size, width: Math.max(24, Math.floor(room)), color: p.color ?? c.soft!, weight: p.weight ?? 400, end: p.end }))
       : T(text, { size: 'footnote', color: p.color ?? c.soft, weight: (p.weight ?? 400) >= 600 ? 'semibold' : 'regular', wrap: 'truncate-end', tabular: true })
-  const cell = (room: number, child: any) => Box({ width: Math.max(1, Math.floor(room / 8)), flexShrink: 0, minWidth: 0, flexDirection: 'column', children: [child] })
+  const cell = (room: number, child: any, isEnd = false) => Box({ width: Math.max(1, Math.floor(room / 8)), flexShrink: 0, minWidth: 0, flexDirection: 'column', ...(isEnd ? { alignItems: 'flex-end' } : {}), children: [child] })
   const flex = (child: any) => Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [child] })
   const fixed = (child: any) => Box({ flexShrink: 0, children: [child] })
+  // One helper, run or job alone needs no line over it: its own row says all there is.
+  const isAlone = kids.length === 1 && kids[0]!.kind !== 'session'
   const words = sumUp(kids)
   const need = kids.some(k => k.state === 'wait' && k.kind === 'session'), bad = kids.some(k => k.state === 'failed')
   const tone = need ? c.ask! : bad ? c.slow! : c.soft!
@@ -199,7 +201,7 @@ export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidP
     children: [row([canSvg ? Svg({ source: turn, alt: '', width: Math.round(size * 0.8), height: Math.round(size * 0.8) }) : T(isOpen ? '▾' : '▸', { color: tone }), say(words, Math.min(inner, breadth(words, size)), { color: tone, weight: 600 })], { columnGap: 'xs' })],
   })
   const wide = (text: string) => Math.ceil(breadth(text, size) / 8) * 8
-  const { list, more } = isOpen ? shownKids(kids) : { list: [], more: [] }
+  const { list, more } = isOpen || isAlone ? shownKids(kids) : { list: [], more: [] }
 
   // Rows with buttons and rows without keep the same columns.
   const keysRoom = isWide && list.some(k => (press.buttons?.(k) ?? []).length > 0) ? (isDrawn ? wide('Archiving…') + wide('Resuming…') + 48 : 200) : 0
@@ -225,7 +227,7 @@ export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidP
       ? row([
           icon, cell(nameRoom, name), flex(say(doing || '\u00a0', doingRoom, { color: k.state === 'wait' ? c.ask : c.soft })),
           cell(barRoom, canSvg && share !== undefined ? Svg({ source: thin(share, hue, look, Math.floor(barRoom / 8) * 8), alt: `${Math.floor(share * 100)}% done`, width: Math.floor(barRoom / 8) * 8, height: 6 }) : say('\u00a0', barRoom)),
-          cell(countRoom, say(count || '\u00a0', Math.floor(countRoom / 8) * 8, { color: c.text })), cell(modelRoom, say(on || '\u00a0', Math.floor(modelRoom / 8) * 8)), cell(timeRoom, say(time, Math.floor(timeRoom / 8) * 8, { color: isOver || k.state !== 'work' ? hue : c.text, weight: 600, end: true })),
+          cell(countRoom, say(count || '\u00a0', Math.floor(countRoom / 8) * 8, { color: c.text })), cell(modelRoom, say(on || '\u00a0', Math.floor(modelRoom / 8) * 8)), cell(timeRoom, say(time, Math.floor(timeRoom / 8) * 8, { color: isOver || k.state !== 'work' ? hue : c.text, weight: 600, end: true }), true),
         ])
       : row([icon, col([
           row([flex(name), fixed(say(time, 0, { color: isOver || k.state !== 'work' ? hue : c.text, weight: 600 }))]),
@@ -239,7 +241,7 @@ export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidP
   return Box({
     key: `under-${parent}`, flexDirection: 'column', rowGap: 'xs', paddingLeft: isWide ? 'lg' : 'sm',
     children: [
-      head,
+      !isAlone && head,
       list.length > 0 && Box({ key: 'rows', flexDirection: 'row', columnGap: isWide ? 'md' : 'sm', alignItems: 'stretch', paddingLeft: 'xs', children: [
         // The guide line: a strip as tall as the rows beside it.
         Box({ flexShrink: 0, flexDirection: 'column', width: canSvg ? undefined : 1, backgroundColor: c.line, children: canSvg ? [Svg({ source: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2" width="2" height="2"></svg>', alt: '', width: 2, height: 2 })] : [] }),

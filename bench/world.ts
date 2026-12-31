@@ -2,7 +2,7 @@
 // one stand-in app. `requests` counts what reaches the model: a pause must keep it still.
 const HOOKS = process.env.HOOKS ?? '../hooks'
 let n = 0
-export type Opt = { stubborn?: number; lid?: string; noSelf?: boolean; isDeaf?: boolean }
+export type Opt = { stubborn?: number; lid?: string; noSelf?: boolean; isDeaf?: boolean; /** The environment it was started with. */ env?: Record<string, string> }
 export class World {
   now = Date.parse('2026-12-31T12:00:00Z'); timers: any[] = []; store = new Map<string, { v: any; n: number }>([['nav', { v: { v: 1, folds: [['box:queue', true], ['box:set', true]] }, n: 1 }]]); /* The queue and the settings stand open, so that their parts can be pressed. */ procs = new Map<string, any>(); toasts: string[] = []; refuse = false
   /** The app's own figures for your limits: a list of windows, or its refusal. */
@@ -27,7 +27,7 @@ export class World {
     const w = this
     const old = w.procs.get(id)
     const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], loaded: [], routes: [], isPressing: false, isOrdered: false, noSelf: opt.noSelf, last: undefined, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id, set: old?.set ?? { model: 'claude-opus-5-6', effort: 'medium' }, ranOn: [], entered: [], queue: [], notes: [], messages: old?.messages ?? [], file: old?.file ?? [], asked: 0, origins: [], inForce: 'medium' }
-    p.env = {}; p.panes = []; p.submits = old?.submits ?? []; p.isStopped = false
+    p.env = { ...opt.env }; p.panes = []; p.submits = old?.submits ?? []; p.isStopped = false
     w.procs.set(id, p)
     const hooks: any[] = []
     const el = (type: string) => (q: any) => ({ type, props: q, children: q.children ?? [] })
