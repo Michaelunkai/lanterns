@@ -4,6 +4,7 @@ import type { Due } from './due'
 import type { Want } from './models'
 import type { Hold } from './pause'
 import type { Going, Next } from './going'
+import type { Kid } from './kids'
 
 /** What each session writes about itself to the mod's own store on this computer. */
 export type Beat = {
@@ -54,6 +55,10 @@ export type Beat = {
   first: number
   doing?: { what: string; since: number }
   helpers: number
+  /** What it started and what became of it: sub-agents and background jobs. They stand under it on the panel. */
+  kids?: Kid[]
+  /** The app's id of the session that started this one. */
+  parent?: string
   /** Wake-ups it has set for itself that are still to come. */
   wakes?: number
   /** What the present reply is about, for its length: words as numbers, never as text. */
