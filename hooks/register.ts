@@ -26,7 +26,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.6'
+const VERSION = '0.10.8'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -1198,7 +1198,12 @@ async function sweep($: any) {
         if (word !== 'idle') return void kept.set(r.lid, word)
         const mine = standOf(r.lid, r.cwd, await records($), await $.clock.now())
         if (mine !== 'idle') return void kept.set(r.lid, mine)
-        const no = await archiveFar($, r.lid)
+        let no = await archiveFar($, r.lid)
+        // Not running means it goes, pinned or not: the pin is taken off and it is tried once more.
+        if (no !== undefined && /pinned/i.test(no)) {
+          await $.tool.call({ tool: 'mcp__ccd_sidebar__set_pinned', session_id: r.lid, pinned: false }).catch((err: unknown) => log($, 'unpin: ' + String(err)))
+          no = await archiveFar($, r.lid)
+        }
         if (no === undefined) {
           gone.push({ lid: r.lid, title: r.title })
           sweeping!.done++
@@ -1512,11 +1517,14 @@ async function listed($: any, ids: string[] | undefined, sid: string, now: numbe
 }
 
 /** Plans a demand's steps beside the session, which never notices. Without a plan the session cuts it itself. */
+let plannerOffUntil = 0
 async function planDemand($: any, d: Demand, b: Beat) {
   let names: string[] | undefined
   let cost: Demand['cost']
   try {
-    const r = await $.model.complete(planRequest(d.text, b.steps))
+    // A small model that is over its limit is left alone for half an hour: asking again would only be refused again.
+    const r = (await $.clock.now()) < plannerOffUntil ? { isAnswered: false, reason: 'left alone after a refusal' } : await $.model.complete(planRequest(d.text, b.steps))
+    if (!r?.isAnswered && r?.reason === 'api-error') plannerOffUntil = (await $.clock.now()) + 30 * 60_000
     cost = r?.usage && { in: Number(r.usage.input_tokens ?? 0) + Number(r.usage.cache_read_input_tokens ?? 0) + Number(r.usage.cache_creation_input_tokens ?? 0), out: Number(r.usage.output_tokens ?? 0) }
     names = r?.isAnswered ? planIn(String(r.text)) : undefined
     if (!names) log($, 'no plan: ' + String(r?.reason ?? 'not a list'))
@@ -1595,7 +1603,11 @@ async function tryOut($: any, now: number) {
     await $.fs.remove(`${dir}/${f.name}`).catch(() => undefined)
     await readApp($).catch(() => undefined)
     await readBeats($)
-    const list = cardsNow(now).filter(b => TRIAL.test(b.title) && (!j.title || b.title === j.title))
+    // A finished one has left the panel, and is found in the records, or in the app's own list.
+    const cards = cardsNow(now)
+    const known = [...cards, ...allBeats.filter(b => !cards.some(c => c.id === b.id))].map(b => (b.lid ? b : { ...b, lid: rows?.find(r => r.title === b.title)?.lid }))
+    const fromApp = (rows ?? []).filter(r => !known.some(b => b.lid === r.lid)).map((r): Beat => ({ v: 1, id: appId(r.lid), lid: r.lid, title: r.title, folder: '', state: 'rest', at: now, moved: now, startedAt: now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0 }))
+    const list = [...known, ...fromApp].filter(b => TRIAL.test(b.title) && (!j.title || b.title === j.title))
     let said = list.length > 0 ? 'pressed' : 'no such trial session on the panel'
     try {
       if (list.length === 0) said = said + ''
