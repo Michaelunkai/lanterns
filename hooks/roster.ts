@@ -7,7 +7,7 @@ import type { Want } from './models'
 export const STALE = 75_000
 
 /** One line of the desktop app's own list of open sessions. */
-export type Row = { lid: string; title: string; label: string; cwd: string; state: string; isRunning: boolean; at: number }
+export type Row = { lid: string; title: string; label: string; cwd: string; state: string; isRunning: boolean; at: number; isPinned?: boolean }
 /** What the app says of one session that its list left out. */
 export type Verdict = 'open' | 'gone' | 'unknown'
 /** A pause of a session that runs without this mod, kept under the app's id. */
@@ -27,7 +27,7 @@ export function rowsOf(text: string): Row[] | undefined {
     if (!Array.isArray(list)) return undefined
     return list.filter(r => r?.sessionId && r.isArchived !== true && r.sideChat !== true).map((r): Row => ({
       lid: String(r.sessionId), title: String(r.title ?? 'Session'), label: String(r.label ?? r.title ?? 'Session'), cwd: String(r.cwd ?? ''),
-      state: String(r.state ?? ''), isRunning: r.isRunning === true, at: Date.parse(r.lastActivityAt) || 0,
+      state: String(r.state ?? ''), isRunning: r.isRunning === true, at: Date.parse(r.lastActivityAt) || 0, ...(typeof r.pinned === 'boolean' ? { isPinned: r.pinned } : {}),
     }))
   } catch {
     return undefined

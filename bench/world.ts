@@ -115,9 +115,15 @@ export class World {
           return say(all.length ? JSON.stringify(all.map(row), null, 2) : 'No other sessions found.')
         }
         if (a.tool.endsWith('send_message')) { if (w.refuse) return { deny: 'not allowed' }; const t = [...w.procs.values()].find(x => x.lid === a.session_id); w.revived.push(t.id); const q = t.alive ? t : await w.boot(t.id); q.heard = a.message; void q.say(a.message); return { result: { text: 'sent' } } }
+        const more = w.more(a, p)
+        if (more !== undefined) return more
         return { result: 'ok' }
       } },
     }
+    $.session.surfaces = async () => ['desktop']
+    // The message box of this session.
+    $.prompt.read = async () => ({ text: p.box ?? '', cursor: 0 })
+    $.prompt.fill = async ({ text, mode }: any) => { if (w.noBox) return { isFilled: false, refusal: w.noBox, text: '', cursor: 0 }; p.box = mode === 'append' ? (p.box ?? '') + text : text; return { isFilled: true, text: p.box, cursor: 0 } }
     // A closed process never gets another answer. With a fuse set, it closes in the middle of a call: before it took effect, or just after.
     for (const [ns, o] of Object.entries($) as [string, any][]) for (const [k, f] of Object.entries(o) as [string, any][]) {
       if (ns === 'ui' || ns === 'plugin' || ns === 'clock' && k !== 'now') continue
@@ -300,6 +306,8 @@ export class World {
   modList(f: string) { const at = this.inMod(f) + '/'; const out = new Map<string, any>(); for (const k of this.mod!.keys()) if (k.startsWith(at)) { const [name, ...rest] = k.slice(at.length).split('/'); out.set(name!, { name, kind: rest.length ? 'dir' : 'file' }) } return [...out.values()] }
   reloads = 0; onReload = (_p: any) => {}; isStubborn = false; noArchive = ''; copied: string[] = []; archived: string[] = []; back: string[] = []; refusals = 0; reads = 0; page = 500; listsLeft = Infinity; unread = new Set<string>(); onRead = (_lid: string) => {}; onArchive = (_x: any) => {}
   revived: string[] = []; stops: string[] = []; oldOnes: any[] = []; isMute = false
+  /** Tools of the app that only some tests need, and why the message box takes nothing. */
+  more = (_a: any, _p: any): any => undefined; noBox = ''
   /** A session the app runs in which this mod is not loaded. */
   plain(id: string) {
     const w = this

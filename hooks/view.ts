@@ -15,6 +15,8 @@ import { isSame, levelName, modelLabel, type Choice } from './models'
 import type { Ask, Order } from './pause'
 import type { Need, Reply } from './needs'
 import { STALE } from './roster'
+import { arrange, type Move, type Moves } from './moves'
+import { moreBox, news, toolRow, topRow } from './moveview'
 import { brief, clock, left, span, ticking } from './words'
 
 export type Model = {
@@ -74,6 +76,8 @@ export type Model = {
   line?: Line
   /** What became of bringing back sessions that had closed. */
   revivals: Map<string, { n: number; no?: string }>
+  /** Your choice of cards, what "More" shows, and what the last presses did. */
+  moves: Moves
 }
 export type Acts = {
   toggle: (id: string) => void
@@ -108,6 +112,8 @@ export type Acts = {
   /** Hides every finished step on every card, and numbers the rest from one. */
   clean: () => void
   undo: () => void
+  /** Everything in moves.ts. */
+  move: (p: Move) => void
   all: (cmd: string) => unknown
 }
 
@@ -208,9 +214,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const mark = isDrawn ? Math.round(letter * 0.85) : 15
     const row = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', ...p, children: children.filter(Boolean) })
   const col = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'column', ...p, children: children.filter(Boolean) })
-  const pill = (key: string, label: string, onPress: () => void, isMain = false) =>
+  const pill = (key: string, label: string, onPress: () => void, isMain = false, more: Record<string, unknown> = {}) =>
     Button({
-      key, label, plain: true, onPress,
+      key, label, plain: true, onPress, ...more,
       children: [Box({ flexDirection: 'row', justifyContent: 'center', backgroundColor: isMain ? c.ask : c.lift, borderStyle: 'round', borderColor: isMain ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [press_(label, isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : c.text, isMain ? 'bold' : 'medium')] })],
     })
 
@@ -363,7 +369,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // Added demands as rows of their own.
   const addedOf = (b: Beat, due: Seen['due'], time: Seen['time']) => {
     // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
-    return (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && !due?.took?.includes(d.id)).flatMap(d => {
+    return (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && d.ms > 0 && !due?.took?.includes(d.id)).flatMap(d => {
       const a = time?.adds[d.id]
       return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
     })
@@ -372,6 +378,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // Many sessions stand in lines that keep their place, instead of the chart and the cards.
   const isMany = seen.length >= MANY
   if (isMany) seen.sort(byPlace(x => ORDER[x]))
+  const placed = arrange(seen, m.moves.view, m.moves.ranks, m.moves.isPinned)
+  const kit = { ui: { ...ui, Box }, T, row, col, pill, c }
+  // The digits of the keyboard answer the first question only.
+  const firstAsk = placed.cards.flatMap(s => (s.mood === 'ask' ? m.needs.get(s.b.id) ?? [] : [])).find(n => n.kind === 'question')?.id
 
   // ---- who finishes when ----
   const sky = isMany ? undefined : race(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T: N, c, look: m.look, columns, now: m.now })
@@ -575,7 +585,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     }
     // What it needs from you, in full, and your answer to it.
     const ask = (n: Need) => {
-      const wide = (key: string, label: string, note: string, isOn: boolean, press: () => void) => Button({ key, label: note ? `${label}: ${note}` : label, plain: true, onPress: press, children: [
+      const wide = (key: string, label: string, note: string, isOn: boolean, press: () => void, more: Record<string, unknown> = {}) => Button({ ...more, key, label: note ? `${label}: ${note}` : label, plain: true, onPress: press, children: [
         Box({ flexDirection: 'column', backgroundColor: isOn ? (m.look === 'dark' ? '#5A4417' : '#FFE3A8') : c.lift, borderStyle: 'round', borderColor: isOn ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [T(label, { size: 'footnote', weight: 'semibold', color: c.text }), note !== '' && T(note, { size: 'caption' })].filter(Boolean) }),
       ] })
       const rows = n.body.split('\n')
@@ -607,7 +617,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           : n.kind === 'question' ? [
             ...list.flatMap((q, i) => [
               T(q.isMany ? `${q.q} (pick any number)` : q.q, { size: 'footnote', color: c.text }),
-              ...q.options.map((o, k) => wide(`opt-${n.id}-${i}-${k}`, o.label, o.note, (has[q.q] ?? []).includes(o.label), () => (isOne ? send({ act: 'answers', answers: { [q.q]: o.label } }) : acts.pick(n, q.q, o.label, q.isMany)))),
+              ...q.options.map((o, k) => wide(`opt-${n.id}-${i}-${k}`, o.label, o.note, (has[q.q] ?? []).includes(o.label), () => (isOne ? send({ act: 'answers', answers: { [q.q]: o.label } }) : acts.pick(n, q.q, o.label, q.isMany)), n.id === firstAsk && i === 0 && k < 9 ? { hotkey: String(k + 1) } : {})),
               isOne ? typed('own', 'Or answer in your own words', 'Answer', text => send({ act: 'answers', answers: { [q.q]: text } }))
                 : typed(`own${i}`, (has[q.q] ?? []).some(x => !q.options.some(o => o.label === x)) ? `Yours: ${has[q.q]!.join(', ')}`.slice(0, 60) : 'Or in your own words', 'Use', text => acts.pick(n, q.q, text.trim(), false)),
             ]),
@@ -656,7 +666,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     // Going on and restarting, where only you can say so.
     const again = (b.go?.no || m.revivals.get(b.id)?.no) && row([pill(`more-${b.id}`, b.go?.no ? 'Go on' : 'Restart', () => acts.go(b), true), T(b.go?.no ? 'Goes on where it stopped. Your answer in the session does the same.' : 'Opens it again where it left off.', { room: inner - 10 * letter, size: 'caption', color: c.faint })])
     const isMine = isAsk && wanting.every(n => n.isStuck || n.kind === 'other')
-    const visit = !isSelf && m.canOpen && pill(`go-${b.id}`, isMine ? 'Answer it' : 'Open session', () => acts.jump(b), isMine)
+    const tools = { ...kit, T }, told = news(tools, m.moves, b, m.now, acts.move), extra = moreBox(tools, m.moves, b, placed.cards.map(x => x.b.id), acts.move)
+    const visit = !isSelf && m.canOpen && pill(`go-${b.id}`, isMine ? 'Answer it' : isMany && !isOpen ? 'Open' : 'Open session', () => acts.jump(b), isMine)
     if (isMany && !isOpen) {
       const said = b.says?.[b.says.length - 1]
       const isTrouble = mine.some(d => d.state === 'failed' || d.isUnsure) || m.unsaved.some(x => x.sid === b.id)
@@ -666,7 +677,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         tone: isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : c.text,
         step: line, latest: said ? `${clock(said.at)}  ${said.text.replace(/\s+/g, ' ').slice(0, 300)}` : doing && doing !== line ? doing : third,
         press: () => acts.toggle(b.id),
-      }, [archive, handoff, toggle], isMine && visit, [...wanting.map(ask), again, isTrouble && demands()], { ui, T: N, L, c, look: m.look, columns, letter, canSvg })
+      }, [archive, handoff, toggle], toolRow(tools, m.moves, b, visit, acts.move, true), [...wanting.map(ask), ...told, extra, again, isTrouble && demands()], { ui, T: N, L, c, look: m.look, columns, letter, canSvg })
     }
     return Box({
       key: `box-${b.id}`,
@@ -674,15 +685,18 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       children: [
         head,
         ...wanting.map(ask),
+        ...told,
         words(),
         (added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo'))) && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
         Box({ flexDirection: 'row', columnGap: 'sm', children: isNarrow ? [handoff, toggle] : [archive, handoff, toggle] }),
         isNarrow && Box({ flexDirection: 'row', children: [archive] }),
+        toolRow(tools, m.moves, b, visit, acts.move),
+        extra,
         engine(),
         demands(),
         again,
-        isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && visit && row([visit, isMany && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
+        isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : isOpen && isMany && row([pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
       ].filter(Boolean),
     })
   }
@@ -751,8 +765,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       said,
       lost,
       sky,
+      seen.length > 0 && topRow(kit, m.moves, seen, placed.hidden, acts.move),
       seen.length === 0 && col([canSvg && Svg({ source: unlit(m.look), alt: 'An unlit lantern', width: 120, height: 120 }), T('Sessions show here by themselves while they run.', { size: 'footnote' })], { alignItems: 'center', rowGap: 'sm', paddingY: 'lg' }),
-      ...(isWide && !isMany && seen.length > 1 ? [Box({ flexDirection: 'row', columnGap: 'md', alignItems: 'flex-start', children: [0, 1].map(k => Box({ key: `side-${k}`, width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', rowGap: 'sm', children: seen.filter((_, i) => i % 2 === k).map(card) })) })] : seen.map(card)),
+      ...(isWide && !isMany && seen.length > 1 ? [Box({ flexDirection: 'row', columnGap: 'md', alignItems: 'flex-start', children: [0, 1].map(k => Box({ key: `side-${k}`, width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', rowGap: 'sm', children: placed.cards.filter((_, i) => i % 2 === k).map(card) })) })] : placed.cards.map(card)),
       // What is set once stands under the sessions: side by side where there is room.
       ...(isDrawn ? [Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'flex-start', children: [third(meters), third(queue), third(engines)].filter(Boolean) })] : [queue, engines]),
       row([
