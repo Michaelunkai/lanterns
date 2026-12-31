@@ -15,11 +15,11 @@ import { doing } from './words'
 import { draw, type Model } from './view'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
-import { appId, isApp, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
+import { appId, isApp, isAtWork, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned } from './demo'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.8.0'
+const VERSION = '0.9.0'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -81,6 +81,11 @@ let wokeAt = 0
 let slept = 0
 let beatAt = 0
 let limits: Limit[] = []
+/** Sessions being archived, by card, and the sweep over all that do not run. */
+const archiving = new Map<string, number>()
+let sweeping: { done: number; of: number } | undefined
+let undo: Undo | undefined
+let isUndoing = false
 let missedAt = 0
 let diskAt = 0
 let idleSince = 0
@@ -167,6 +172,7 @@ let handingAt = 0
 let wasHanded: Beat['handoff']
 let didWork = false
 
+type Undo = { at: number; list: { lid: string; title: string; recs?: [string, unknown][] }[] }
 const main = (e: unknown) => (e as { agentId?: string }).agentId === undefined
 const log = ($: any, text: string) => $.ui.log('Lanterns: ' + text, { to: 'debug' })
 
@@ -642,6 +648,199 @@ async function obey($: any) {
     }
     await release($)
   } else if (carry) await goOn($)
+}
+
+// ---------- archive ----------
+
+const LIVE = /live work|still (running|working)|is running|busy|remote control|queued|background/i
+/** Archives one session through the app. Returns why not, or undefined once it is done. */
+async function archiveFar($: any, lid: string): Promise<string | undefined> {
+  const r = await $.tool.call({ tool: APP + 'archive_session', session_id: lid, reason: 'Archived from the Lanterns panel' }).catch((err: unknown) => ({ deny: String(err) }))
+  const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
+  return no === undefined || /already archived/i.test(String(no)) ? undefined : String(no).replace(/\s+/g, ' ').slice(0, 160)
+}
+async function noteUndo($: any, list: Undo['list'], at: number) {
+  const old = (await $.store.get('undo')) as Undo | undefined
+  undo = { at, list: old && at - old.at < 3000 ? [...old.list, ...list] : list }
+  await $.store.set('undo', undo)
+}
+/** Whether anything of a session still runs, waits to run, or is on its way to it. */
+const isLive = (b: Beat, now: number) => now - b.at <= STALE && (b.state === 'work' || b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || (b.wakes ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running')
+/** One press on a card. What still runs in it is ended first, as Pause does it, so nothing goes on out of sight. */
+async function pressArchive($: any, b: Beat) {
+  if (demoSince > 0) return tell($, 'This is sample data, so nothing was archived.')
+  if (archiving.has(b.id)) return
+  const at = await $.clock.now()
+  if (!b.lid) return tell($, `"${b.title}" has no link to the app yet, so it was not archived. Try again in a few seconds.`, true)
+  const lid = b.lid
+  archiving.set(b.id, at)
+  try {
+    const row = rows?.find(r => r.lid === lid)
+    const isOn = b.id === me?.id ? turnId !== undefined || jobs.size > 0 || helpers.size > 0 || (me.wakes ?? 0) > 0 : isLive(b, at) || b.state === 'ask' || (row !== undefined && isAtWork(row))
+    if (isOn && !b.hold?.isStopped) {
+      await press($, [b], 'pause')
+      for (let i = 0; i < 40; i++) {
+        await $.clock.sleep(300)
+        if (b.ver === undefined) break
+        const now = b.id === me?.id ? me : ((await $.store.get('s:' + b.id)) as Beat | undefined)
+        if (now?.hold?.isStopped) break
+      }
+    }
+    const recs: [string, unknown][] = []
+    for (const k of ['s:' + b.id, 'p:' + b.id, 'l:' + lid]) {
+      const v = await $.store.get(k)
+      if (v !== undefined) recs.push([k, v])
+    }
+    if (b.id === me?.id) await noteUndo($, [{ lid, title: b.title, recs }], at)
+    let no = await archiveFar($, lid)
+    for (let i = 0; i < 12 && no !== undefined && LIVE.test(no); i++) {
+      await $.clock.sleep(700)
+      no = await archiveFar($, lid)
+    }
+    if (no !== undefined) return tell($, `"${b.title}" was not archived: ${no}.${isOn ? ' Its work is stopped, and Resume starts it again.' : ''}`, true)
+    if (b.id !== me?.id) await noteUndo($, [{ lid, title: b.title, recs }], await $.clock.now())
+    rows = rows?.filter(r => r.lid !== lid)
+    verdicts.set(lid, { word: 'gone', at: await $.clock.now() })
+    await forget($, lid)
+  } finally {
+    archiving.delete(b.id)
+  }
+}
+type Stand = 'idle' | 'running' | 'paused' | 'asks' | 'unread'
+/** What our own records say of a session: anything but idle keeps it. */
+function standOf(lid: string, cwd: string, w: { beats: Beat[]; orders: Map<string, Order>; holds: Map<string, AppHold>; demands: Demand[]; needs: Set<string> }, now: number): Stand {
+  if (w.holds.has(lid)) return 'paused'
+  let out: Stand = 'idle'
+  // One that does not know its own id yet is matched by its folder, on the safe side.
+  for (const b of w.beats.filter(b => b.lid === lid || (!b.lid && b.cwd !== undefined && slash(b.cwd).toLowerCase() === slash(cwd).toLowerCase()))) {
+    if (isLive(b, now) || w.demands.some(d => d.sid === b.id && isDue(d, now))) return 'running'
+    if (b.hold || w.orders.get(b.id)?.want === 'pause' || b.isCut || (now - b.at > STALE && b.isMid && !b.handoff)) out = 'paused'
+    else if (b.state === 'ask' || w.needs.has(b.id)) out = 'asks'
+  }
+  if (w.demands.some(d => d.sid === 'app:' + lid && isDue(d, now))) return 'running'
+  return out
+}
+/** The app's own word on one session, asked right before it would be archived. */
+function readStand(text: string): Stand {
+  const i = text.indexOf('{')
+  try {
+    const s = i < 0 ? undefined : JSON.parse(text.slice(i, text.lastIndexOf('}') + 1))
+    if (!s?.sessionId) return 'unread'
+    if (s.isRunning === true || s.state === 'working') return 'running'
+    if (s.state === 'needs_input') return 'asks'
+    // Whatever else it reports as still going on counts as running.
+    for (const [k, v] of Object.entries(s)) if (/background|pending|queued|scheduled|wakeup|cron|subagent|activeTask|liveWork/i.test(k) && (v === true || (typeof v === 'number' && v > 0) || (Array.isArray(v) && v.length > 0))) return 'running'
+    return 'idle'
+  } catch {
+    return 'unread'
+  }
+}
+async function records($: any) {
+  const keys = (await $.store.keys()) as string[]
+  const all = async <V>(p: string) => (await Promise.all(keys.filter(k => k.startsWith(p)).map(async k => [k.slice(2), await $.store.get(k)] as [string, V]))).filter(([, v]) => v !== undefined)
+  return {
+    beats: (await all<Beat>('s:')).map(([, b]) => b).filter(b => b.v === 1), orders: new Map(await all<Order>('p:')), holds: new Map(await all<AppHold>('l:')),
+    demands: (await all<Demand>('a:')).map(([, d]) => d), needs: new Set((await all<{ sid: string }>('n:')).map(([, n]) => n.sid)),
+  }
+}
+async function askApp($: any, tool: string, args: Record<string, unknown>): Promise<string> {
+  return $.tool.call({ tool: APP + tool, ...args }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err))
+}
+/** Archives every session in which nothing runs. A running one, a paused one and one that waits for you stay, and so does one that cannot be read. */
+async function sweep($: any) {
+  if (sweeping) return
+  if (demoSince > 0) return tell($, 'This is sample data, so nothing was archived.')
+  const at = await $.clock.now()
+  sweeping = { done: 0, of: idleCount(at) }
+  const kept = new Map<string, Stand>()
+  const gone: Undo['list'] = []
+  const refusals: string[] = []
+  let isShort = false
+  try {
+    // The app gives its list in portions of its own size. What is archived leaves it, so the next look shows what was behind.
+    for (let look = 0; look < 200; look++) {
+      let got = rowsOf(await askApp($, 'list_sessions', { include_archived: false, limit: 500 }))
+      if (!got) {
+        await $.clock.sleep(600)
+        got = rowsOf(await askApp($, 'list_sessions', { include_archived: false, limit: 500 }))
+      }
+      if (!got) { isShort = true; break }
+      const todo = got.filter(r => !kept.has(r.lid) && !gone.some(g => g.lid === r.lid) && r.lid !== me?.lid)
+      if (todo.length === 0) break
+      sweeping.of = Math.max(sweeping.of, gone.length + todo.filter(r => !isAtWork(r)).length)
+      const one = async (r: Row) => {
+        if (isAtWork(r)) return void kept.set(r.lid, r.state === 'needs_input' && !r.isRunning ? 'asks' : 'running')
+        const word = readStand(await askApp($, 'get_session', { session_id: r.lid }))
+        if (word !== 'idle') return void kept.set(r.lid, word)
+        const mine = standOf(r.lid, r.cwd, await records($), await $.clock.now())
+        if (mine !== 'idle') return void kept.set(r.lid, mine)
+        const no = await archiveFar($, r.lid)
+        if (no === undefined) {
+          gone.push({ lid: r.lid, title: r.title })
+          sweeping!.done++
+        } else if (LIVE.test(no)) kept.set(r.lid, 'running')
+        else {
+          kept.set(r.lid, 'unread')
+          refusals.push(no)
+        }
+      }
+      const queue = [...todo]
+      await Promise.all(Array.from({ length: 10 }, async () => { for (let r = queue.shift(); r; r = queue.shift()) await one(r) }))
+      $.ui.invalidate('ui.render')
+    }
+    const n = (s: Stand) => [...kept.values()].filter(x => x === s).length
+    const isOwnIdle = me !== undefined && me.lid !== undefined && turnId === undefined && !isHeld && me.state !== 'ask' && !me.isCut && !isLive({ ...me, at: await $.clock.now() }, await $.clock.now()) && jobs.size === 0 && !(demands.get(me.id) ?? []).some(d => isOpenDemand(d))
+    const total = gone.length + (isOwnIdle && !isShort ? 1 : 0)
+    const parts = [n('running') + (me && !isOwnIdle && (turnId !== undefined || jobs.size > 0 || helpers.size > 0) ? 1 : 0), n('paused') + (isHeld ? 1 : 0), n('asks') + (me?.state === 'ask' ? 1 : 0), n('unread')]
+    const said = [parts[0] ? `${parts[0]} running` : '', parts[1] ? `${parts[1]} paused` : '', parts[2] ? `${parts[2]} waiting for you` : '', parts[3] ? `${parts[3]} it could not ${refusals.length ? `archive (${refusals[0]})` : 'read'}` : ''].filter(Boolean)
+    if (gone.length > 0 || isOwnIdle) await noteUndo($, isOwnIdle && !isShort ? [...gone, { lid: me!.lid!, title: me!.title }] : gone, await $.clock.now())
+    for (const g of gone) {
+      verdicts.set(g.lid, { word: 'gone', at: await $.clock.now() })
+      await forget($, g.lid)
+    }
+    rows = rows?.filter(r => !gone.some(g => g.lid === r.lid))
+    await tell($, `${total === 0 ? 'Nothing to archive' : `Archived ${total}`}${said.length ? `, kept ${said.join(', ')}` : ''}.${isShort ? ' Then the app stopped giving its list, so press it again for the rest.' : ''}`, isShort || parts[3]! > 0)
+    // This one goes last, since the panel in it goes with it.
+    if (isOwnIdle && !isShort) await archiveFar($, me!.lid!)
+  } finally {
+    sweeping = undefined
+    $.ui.invalidate('ui.render')
+  }
+}
+/** How many sessions the button would archive, as far as is known now. */
+function idleCount(now: number): number {
+  const w = { beats, orders, holds, demands: [...demands.values()].flat(), needs: new Set<string>() }
+  const isOwn = me?.lid !== undefined && turnId === undefined && !isHeld && me.state !== 'ask' && jobs.size === 0 && helpers.size === 0 && !(me.wakes ?? 0) && !me.isCut
+  return (rows ?? []).filter(r => r.lid !== me?.lid && !isAtWork(r) && standOf(r.lid, r.cwd, w, now) === 'idle').length + (isOwn ? 1 : 0)
+}
+/** Brings back what the last press archived. One that was stopped for it comes back paused. */
+async function pressUndo($: any) {
+  const u = (await $.store.get('undo')) as Undo | undefined
+  if (!u || isUndoing) return
+  isUndoing = true
+  let back = 0
+  const bad: Undo['list'] = []
+  let why = ''
+  try {
+    const queue = [...u.list]
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      for (let x = queue.shift(); x; x = queue.shift()) {
+        const r = await $.tool.call({ tool: APP + 'unarchive_session', session_id: x.lid }).catch((err: unknown) => ({ deny: String(err) }))
+        const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
+        if (no !== undefined) { why = String(no).slice(0, 120); bad.push(x); continue }
+        verdicts.delete(x.lid)
+        for (const [k, v] of x.recs ?? []) if ((await $.store.get(k)) === undefined) await $.store.set(k, v)
+        back++
+      }
+    }))
+    if (bad.length) await $.store.set('undo', { at: u.at, list: bad })
+    else await $.store.delete('undo')
+    undo = bad.length ? { at: u.at, list: bad } : undefined
+    await tell($, `Brought back ${back} ${back === 1 ? 'session' : 'sessions'}.${bad.length ? ` ${bad.length} did not come back: ${why}` : ''}`, bad.length > 0)
+    void readApp($)
+  } finally {
+    isUndoing = false
+  }
 }
 
 // ---------- model and effort ----------
@@ -1345,6 +1544,7 @@ async function readBeats($: any) {
   look = (await $.store.get('look')) === 'light' ? 'light' : 'dark'
   isFine = (await $.store.get('fine')) !== false
   limits = ((await $.store.get('lim')) as Limit[] | undefined) ?? limits
+  undo = (await $.store.get('undo')) as Undo | undefined
   isUpdating = (await $.store.get('updates')) !== false
   newsSeen = String((await $.store.get('newsSeen')) ?? '')
   used = ((await $.store.get('used')) as string[] | undefined) ?? used
@@ -1707,7 +1907,8 @@ function cardsNow(now: number): Beat[] {
 function modelNow(now: number): Model {
   drawnAt = now
   const choices = (b: { model?: string }) => offer(said, [...new Set([...used, ...(b.model ? [b.model] : [])])], refused)
-  const common = { now, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
+  const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
+  const common = { now, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   const beats = cardsNow(now).map(b0 => {
     const c = b0.due ? undefined : clocks.get(b0.id)
@@ -2204,6 +2405,10 @@ export const register: Register = (on: any) => {
       }
       for (const id of [...jobs.keys()]) if (!live.has(id)) await jobOver($, id)
     }
+    if (me && Array.isArray(e.session_crons)) {
+      me.wakes = e.session_crons.length || undefined
+      dirty = true
+    }
     return next(e)
   })
 
@@ -2284,6 +2489,9 @@ export const register: Register = (on: any) => {
       look: () => { look = look === 'dark' ? 'light' : 'dark'; void $.store.set('look', look); redraw() },
       hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
       run: list => { void press($, list, 'run').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
+      archive: b => void pressArchive($, b).catch((err: unknown) => tell($, `\"${b.title}\" was not archived: ${String(err).slice(0, 120)}`, true)),
+      sweep: () => void sweep($).catch((err: unknown) => tell($, 'Archiving stopped: ' + String(err).slice(0, 120), true)),
+      undo: () => void pressUndo($).catch((err: unknown) => tell($, 'Undo did not work: ' + String(err).slice(0, 120), true)),
       handoff: b => void pressHandoff($, b).then(redraw).catch((err: unknown) => log($, String(err))),
       // Handed back, so what it sends counts as sent from the press.
       all: cmd => runHere($, cmd).then(redraw).catch((err: unknown) => log($, String(err))),

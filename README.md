@@ -32,12 +32,14 @@ Remove-Item "$HOME\.claude\skills\lanterns" -Recurse
 
 ## Buttons
 
-Every card has **handoff** and **Pause** (or **Resume**), in every state.
+Every card has **Archive**, **handoff** and **Pause** (or **Resume**), in every state.
 
 - **Pause** on a session ends the reply under way, its helpers and its background commands within about a second, and lets no request reach the model until you press **Resume**. The panel says "Paused" only once everything has really stopped. A message, a schedule or a finished job that turns up meanwhile waits, unread.
 - **Resume** sends the session one message: carry on, at which step, what the pause ended. After a restart it reopens the closed session first. A session that a crash or reboot cut off gets Resume too.
 - **Pause all / Resume all** is one button that changes with the state.
 - **handoff**, **handall** and **alloff** run your own slash commands of those names, from your `.claude` folder or a plugin; your own copy comes first. `handoff` runs in that one session. `handall` and `alloff` are for commands that look after every session themselves, so each runs once, in the session you click in, and needs a second press. All three end the present reply of the session they run in.
+- **Archive** on a card archives that session with one press, in any state. What still runs in it is ended first, as Pause does it. **Undo** brings it back.
+- **Archive all not running** at the top archives every open session of the app in which nothing runs, also the ones the panel does not show. It asks the app about each one right before it goes. A session stays when it has a reply under way, helpers, a background command, a wake-up it has set, or a demand on its way; when it is paused, cut off or waits for your answer; and when the app gives no clear word on it. The panel then says how many went and why others stayed. Nothing is ever deleted.
 - A session that hands off, whether by the button, by typing `/handoff`, or because `/alloff` reached it, shows "Handed off" and no longer counts toward the finish time.
 
 ## Add a demand

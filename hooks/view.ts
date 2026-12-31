@@ -21,6 +21,12 @@ export type Model = {
   learned: Learned
   /** Your plan's limits, each as last heard from the server. */
   limits: { kind: string; pct: number; resets?: number; at: number }[]
+  /** Cards whose session is being archived now. */
+  archiving: Set<string>
+  /** How many sessions the button at the top would archive. */
+  idle: number
+  sweeping?: { done: number; of: number }
+  undo?: { n: number; title: string }
   demands: Map<string, Demand[]>
   /** Demands that could not even be saved, with their words. */
   unsaved: { sid: string; text: string; why: string }[]
@@ -65,6 +71,10 @@ export type Acts = {
   hold: (list: Beat[]) => void
   run: (list: Beat[]) => void
   handoff: (b: Beat) => void
+  archive: (b: Beat) => void
+  /** Archives every session in which nothing runs. */
+  sweep: () => void
+  undo: () => void
   all: (cmd: string) => unknown
 }
 
@@ -208,6 +218,11 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     ? big('all', 'pause', canHold.length > 1 ? `Pause all ${canHold.length} sessions` : 'Pause all', () => acts.hold(canHold))
     : canRun.length > 0 ? big('all', 'run', canRun.length > 1 ? `Resume all ${canRun.length} sessions` : 'Resume all', () => acts.run(canRun)) : undefined
 
+  const wideBox = (key: string, label: string, text: string, press: (() => void) | undefined) =>
+    Button({ key, label, plain: true, onPress: press ?? (() => {}), children: [
+      Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph('box', press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint), alt: '', width: 13, height: 13 }), Text({ color: press ? c.text : c.faint, size: 'body', weight: 'semibold', wrap: 'truncate-end', children: [text] })].filter(Boolean) }),
+    ] })
+
   // Your own commands for every session. The first press only arms them.
   const wide = (cmd: string, kind: 'hand' | 'off', color: string) => {
     const isArmed = m.armed === cmd
@@ -257,7 +272,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     Box({ flexDirection: 'row', columnGap: 'sm', children: [allPick('model'), allPick('effort')] }),
     T(changed() ?? 'For all sessions. A new model rereads each whole chat once, which uses more of your limits.', { size: 'caption', color: c.faint }),
   ], { rowGap: 'xs' })
-  const said = m.note && T(m.note.text, { size: 'footnote', color: m.note.isBad ? c.slow : c.soft })
+  const said = (m.note || m.undo) && row([
+    Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.note?.text ?? (m.undo!.n === 1 ? `Archived "${m.undo!.title}"` : `Archived ${m.undo!.n} sessions`), { size: 'footnote', color: m.note?.isBad ? c.slow : c.soft })] }),
+    m.undo && Box({ flexShrink: 0, children: [pill('undo', 'Undo', acts.undo)] }),
+  ])
+  // Every session in which nothing runs, gone in one press. The figure is what it would take now.
+  const clearing = m.sweeping
+    ? wideBox('sweep', 'Archiving', `Archiving ${m.sweeping.done}${m.sweeping.of > 0 ? ` of ${m.sweeping.of}` : ''}…`, undefined)
+    : wideBox('sweep', 'Archive every session that is not running', m.idle > 0 ? (isNarrow ? `Archive ${m.idle} not running` : `Archive ${m.idle} ${m.idle === 1 ? 'session that is' : 'sessions that are'} not running`) : 'Archive all not running', acts.sweep)
 
   // ---- the horizon ----
   let sky: any
@@ -375,10 +397,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     })
 
     // Both buttons, on every card, in every state and at every width. While one is being carried out it says so.
-    const action = (key: string, label: string, kind: 'pause' | 'run' | 'hand', text: string, press: (() => void) | undefined) => {
+    const action = (key: string, label: string, kind: 'pause' | 'run' | 'hand' | 'box', text: string, press: (() => void) | undefined) => {
       const isRun = kind === 'run' && press !== undefined
       const ink = press === undefined ? c.faint : isRun ? (m.look === 'dark' ? '#06331F' : '#FFFFFF') : c.text
-      const mark = press === undefined ? c.faint : isRun ? ink : kind === 'hand' ? (m.look === 'dark' ? '#6FE3E1' : '#0C7C80') : m.look === 'dark' ? '#AAB5FF' : '#3F4DB8'
+      const mark = press === undefined ? c.faint : isRun ? ink : kind === 'hand' ? (m.look === 'dark' ? '#6FE3E1' : '#0C7C80') : kind === 'box' ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : m.look === 'dark' ? '#AAB5FF' : '#3F4DB8'
       return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
         key, label, plain: true, onPress: press ?? (() => {}),
         children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isRun ? (m.look === 'dark' ? '#4FDDA0' : '#0E7A4B') : c.lift, borderStyle: 'round', borderColor: isRun ? (m.look === 'dark' ? '#7CF0BE' : '#0E7A4B') : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, mark), alt: '', width: 12, height: 12 }), Text({ color: ink, size: 'body', weight: 'semibold', wrap: 'truncate-end', children: [text] })].filter(Boolean) })],
@@ -392,6 +414,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : action(`hold-${b.id}`, `Pause ${b.title}`, 'pause', 'Pause', () => acts.hold([b]))
     const handoff = isHanding ? action(`hand-${b.id}`, `Handing off ${b.title}`, 'hand', 'Handing off…', undefined) : action(`hand-${b.id}`, `handoff ${b.title}`, 'hand', 'handoff', () => acts.handoff(b))
 
+    // One press archives it, whatever its state. It stands apart from Pause, with handoff in between.
+    const archive = m.archiving.has(b.id) ? action(`arch-${b.id}`, `Archiving ${b.title}`, 'box', 'Archiving…', undefined) : action(`arch-${b.id}`, `Archive ${b.title}`, 'box', 'Archive', () => acts.archive(b))
     const list = () => {
       const w = working(b, m.now)
       const mark = { done: '✓', now: '●', todo: '○', skip: '–' }
@@ -508,7 +532,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         words(),
         (added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo'))) && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
-        Box({ flexDirection: 'row', columnGap: 'sm', children: [handoff, toggle] }),
+        Box({ flexDirection: 'row', columnGap: 'sm', children: isNarrow ? [handoff, toggle] : [archive, handoff, toggle] }),
+        isNarrow && Box({ flexDirection: 'row', children: [archive] }),
         engine(),
         demands(),
         isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && m.canOpen && row([pill(`go-${b.id}`, isAsk ? 'Answer it' : 'Open session', () => acts.jump(b), isAsk)]),
@@ -562,6 +587,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       gauges.length > 0 && Box({ flexDirection: isNarrow ? 'column' : 'row', columnGap: 'lg', rowGap: 'sm', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', children: gauges }),
       allButton,
       commands,
+      clearing,
       engines,
       said,
       lost,

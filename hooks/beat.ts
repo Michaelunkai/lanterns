@@ -46,6 +46,8 @@ export type Beat = {
   first: number
   doing?: { what: string; since: number }
   helpers: number
+  /** Wake-ups it has set for itself that are still to come. */
+  wakes?: number
   /** What the present reply is about, for its length: words as numbers, never as text. */
   asked?: { k: number; w: number[] }
   /** Runs without this mod, and its steps come from its own file. */

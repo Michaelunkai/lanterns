@@ -559,3 +559,43 @@ test('the weekly figure follows the newest one any session has heard, in the mid
   b.limits = [{ kind: 'seven_day', percentUsed: 26, resetsAt: new Date(w.now + 3e8).toISOString() }]; await b.speak('Two'); await w.advance(2000); expect(await panel.text()).toContain('26% used, 74% left')
   await a.speak('Three'); await w.advance(2000); expect(await panel.text()).toContain('26% used, 74% left')
 })
+
+// ---- archive ----
+const many = (n: number, w: World) => Array.from({ length: n }, (_, i) => ({ id: 'o' + i, lid: 'local_o' + i, title: 'Old ' + i, last: w.now - i * 1000 }))
+test('Archive on a card: an idle, a working and a paused one go at once, their work is ended, and Undo brings them back', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await a.shell('bg1', 'npm run dev'); const b = await busy(w, 'b'); await busy(w, 'c'); await w.advance(4000)
+  await panel.press('hold-b'); await w.advance(6000)
+  await panel.press('arch-a'); const n = a.requests; await w.advance(6000)
+  expect(w.archived).toEqual(['a']); expect(a.bg.size).toBe(0); expect(a.requests).toBeLessThanOrEqual(n + 1); expect(await cards(panel)).toEqual(['b', 'c']); expect(await panel.text()).toContain('Archived "Session a"')
+  await panel.press('undo'); await w.advance(6000); expect(w.back).toEqual(['a']); expect(await cards(panel)).toEqual(['a', 'b', 'c'])
+  await panel.press('arch-b'); await w.advance(6000); expect(w.archived).toEqual(['a', 'b']); void b
+  expect(await cards(panel)).toEqual(['a', 'c'])
+}, 60_000)
+test('Archive on a card of a session without the panel, and of one that asks', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const x = w.plain('x'); void x.say('go'); const a = await busy(w, 'a'); a.ask('Which?'); await w.advance(6000)
+  await panel.press('arch-app:local_x'); await w.advance(8000); expect(w.archived).toEqual(['x'])
+  await panel.press('arch-a'); await w.advance(15_000); expect(w.archived).toEqual(['x', 'a']); expect(await cards(panel)).toEqual([])
+}, 60_000)
+test('the button at the top: every idle one of 700, in portions, and never one that runs, waits, is paused or has work behind it', async () => {
+  const w = new World(); w.page = 100; w.oldOnes = many(700, w); const panel = await w.boot('panel'); void panel.say('Look'); await w.advance(1000)
+  await busy(w, 'a'); const bg = await busy(w, 'bg'); await bg.shell('s1', 'npm run test:all'); await bg.finish('Waiting for the tests.'); expect(bg.turn).toBeUndefined()
+  const cron = await busy(w, 'cron'); cron.crons = [{ id: 'c' }]; await cron.finish('I look again in an hour.')
+  const ask = await busy(w, 'ask'); ask.ask('Which?'); await busy(w, 'held'); await w.advance(3000); await panel.press('hold-held'); await w.advance(6000)
+  const free = await busy(w, 'free'); await free.finish('All done.'); const plain = w.plain('plain'); void plain.say('go'); const quiet = w.plain('quiet'); quiet.bg = new Map([['z', 'sleep']]); w.unread.add('local_o13'); await w.advance(8000)
+  expect(await panel.text()).toMatch(/Archive \d+ sessions that are not running/)
+  // One starts in between: right after the app's word on it, before it is archived.
+  const late = await w.boot('late'); await w.advance(3000); w.onRead = lid => { if (lid === 'local_late' && !late.turn) void late.say('Wake up') }
+  await panel.press('sweep'); await w.advance(30_000)
+  const gone = new Set(w.archived); for (const id of ['a', 'bg', 'cron', 'ask', 'held', 'plain', 'quiet', 'late', 'panel', 'o13']) expect([id, gone.has(id)]).toEqual([id, false])
+  expect(gone.has('free')).toBe(true); expect(w.oldOnes.filter(x => !x.isArchived).map(x => x.id)).toEqual(['o13']); expect(w.archived.length).toBe(700)
+  await panel.press('undo'); await w.advance(20_000); expect(w.back.length).toBe(700)
+}, 120_000)
+test('the list fails halfway: nothing running goes, the rest is said, and a second press finishes it', async () => {
+  const w = new World(); w.page = 60; w.oldOnes = many(300, w); const panel = await w.boot('panel'); void panel.say('Look'); await busy(w, 'a'); await w.advance(3000)
+  w.listsLeft = 2; await panel.press('sweep'); await w.advance(6000); expect(w.archived.length).toBeGreaterThan(50); expect(w.archived.length).toBeLessThan(300); expect(await panel.text()).toContain('press it again')
+  w.listsLeft = Infinity; await panel.press('sweep'); await w.advance(20_000); expect(w.archived.length).toBe(300); expect(w.archived).not.toContain('a')
+}, 120_000)
+test('pressed in an idle session, that one goes last and everything else first', async () => {
+  const w = new World(); w.oldOnes = many(30, w); const panel = await w.boot('panel'); await w.advance(8000)
+  await panel.press('sweep'); await w.advance(10_000); expect(w.archived.length).toBe(31); expect(w.archived.at(-1)).toBe('panel')
+}, 60_000)

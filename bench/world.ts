@@ -45,7 +45,7 @@ export class World {
     const copy = (v: any) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
     const timer = (ms: number, fn: any, every?: number) => { const t = w.after(ms, () => p.alive && fn(), every); p.mine.push(t); return { cancel: () => { t.dead = true } } }
     const $: any = {
-      clock: { now: async () => w.now, every: (ms: number, fn: any) => timer(ms, fn, ms), after: (ms: number, fn: any) => timer(ms, fn) },
+      clock: { now: async () => w.now, every: (ms: number, fn: any) => timer(ms, fn, ms), after: (ms: number, fn: any) => timer(ms, fn), sleep: (ms: number) => new Promise<void>(done => { timer(ms, done) }) },
       store: {
         get: async (k: string, o?: any) => { if (opt.isDeaf && k === 'p:' + id) return undefined; const c = w.store.get(k); return o?.isVersioned ? { value: copy(c?.v), version: c?.n ?? 0 } : copy(c?.v) },
         set: async (k: string, v: any, o?: any) => { if (w.isFull && /^[ad]:/.test(k)) throw new Error('the store is full'); const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isSet: false, version: c?.n ?? 0 }; w.store.set(k, { v: copy(v), n: (c?.n ?? 0) + 1 }); return { isSet: true, version: (c?.n ?? 0) + 1 } },
@@ -84,12 +84,23 @@ export class World {
         const say = (text: string, isError = false) => ({ result: [{ type: 'text', text }], ...(isError ? { isError: true, text } : {}) })
         const row = (x: any) => ({ sessionId: x.lid, title: x.title ?? 'Session ' + x.id, label: `"Session ${x.id}"`, cwd: 'C:\\x\\' + x.id, isArchived: !!x.isArchived, isRunning: !!x.turn, state: x.turn ? 'working' : x.isAsking ? 'needs_input' : 'idle', live: x.alive, ...(x.set ?? {}), lastActivityAt: new Date(x.last ?? w.now).toISOString(), link: '' })
         if (w.isMute && a.tool.includes('ccd_session_mgmt')) return { deny: 'the app is busy' }
-        if (a.tool.endsWith('get_session')) { if (a.session_id === 'self') return p.noSelf ? say('nothing yet', true) : say(JSON.stringify(row(p))); const x = [...w.procs.values()].find(x => x.lid === a.session_id && !x.isDeleted); return x ? say(JSON.stringify(row(x))) : say('Session not found: ' + a.session_id, true) }
+        if (a.tool.endsWith('get_session')) { if (a.session_id === 'self') return p.noSelf ? say('nothing yet', true) : say(JSON.stringify(row(p))); w.reads++; w.onRead(a.session_id); if (w.unread.has(a.session_id)) return say('internal error', true); const x = [...w.procs.values(), ...w.oldOnes].find(x => x.lid === a.session_id && !x.isDeleted); return x ? say(JSON.stringify(row(x))) : say('Session not found: ' + a.session_id, true) }
         if (a.tool.endsWith('stop_session')) { const x = [...w.procs.values()].find(x => x.lid === a.session_id); if (w.refuse) return { deny: 'not allowed' }; if (!x?.turn) return say('Session is not running', true); w.stops.push(x.id); x.turn.isAborted = true; x.turn.stop?.(); return say('Stopped') }
         const set = /set_session_(model|effort)$/.exec(a.tool)?.[1]
         if (set) { const x = a.session_id === 'self' ? p : [...w.procs.values()].find(x => x.lid === a.session_id); const v = a[set]; if (w.noSet) return { deny: 'the app has no such tool' }; if (v === undefined) return say(`"${set}" is required`, true); if (set === 'model' && !w.models.includes(v)) return say('Model not available: ' + v, true); w.sets.push([x.id, set, v, a.session_id]); x.set = { ...x.set, [set]: v }; return say('ok') }
+        const arch = /(un)?archive_session$/.exec(a.tool)
+        if (arch) {
+          const x = [...w.procs.values(), ...w.oldOnes].find(x => x.lid === a.session_id && !x.isDeleted)
+          if (!x) return say('Session not found: ' + a.session_id, true)
+          if (arch[1]) { x.isArchived = false; w.back.push(x.id); return say('Unarchived') }
+          w.onArchive(x)
+          if (x.turn || x.bg?.size || x.agents?.size) { w.refusals++; return say('Session has live work and was not archived', true) }
+          x.isArchived = true; w.archived.push(x.id); if (x.kill && x.alive) void w.archive(x.id)
+          return say('Archived')
+        }
         if (a.tool.endsWith('list_sessions')) {
-          const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, a.limit ?? 20)
+          if (w.listsLeft-- <= 0) return { deny: 'the app is busy' }
+          const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, Math.min(w.page, a.limit ?? 20))
           return say(all.length ? JSON.stringify(all.map(row), null, 2) : 'No other sessions found.')
         }
         if (a.tool.endsWith('send_message')) { if (w.refuse) return { deny: 'not allowed' }; const t = [...w.procs.values()].find(x => x.lid === a.session_id); w.revived.push(t.id); const q = t.alive ? t : await w.boot(t.id); q.heard = a.message; void q.say(a.message); return { result: { text: 'sent' } } }
@@ -175,7 +186,7 @@ export class World {
       await loop(t, undefined, most)
       if (p.turn === t) p.turn = undefined
       const late = p.queue.splice(0)
-      if (p.alive && !t.isAborted) await fire('classic.Stop', { background_tasks: [...p.bg].map(([id, command]: any) => ({ id, type: 'shell', status: 'running', command })), session_crons: [] }, async () => ({}))
+      if (p.alive && !t.isAborted) await fire('classic.Stop', { background_tasks: [...p.bg].map(([id, command]: any) => ({ id, type: 'shell', status: 'running', command })), session_crons: p.crons ?? [] }, async () => ({}))
       if (p.alive) await fire('turn.complete', { turnId: t.id, answer: p.lastWords ?? '', reason: t.isAborted ? 'aborted' : 'answer', isAborted: !!t.isAborted }, async () => ({}))
       if (t.isAborted) for (const q of late) q.drop()
       else for (const q of p.alive ? late : []) { q.done(true); void p.say(q.text, most) }
@@ -226,6 +237,7 @@ export class World {
   web = (_url: string): any => ({ ok: false, status: 404, text: '' })
   inMod(f: string) { return f.slice(this.root.length + 1) }
   modList(f: string) { const at = this.inMod(f) + '/'; const out = new Map<string, any>(); for (const k of this.mod!.keys()) if (k.startsWith(at)) { const [name, ...rest] = k.slice(at.length).split('/'); out.set(name!, { name, kind: rest.length ? 'dir' : 'file' }) } return [...out.values()] }
+  archived: string[] = []; back: string[] = []; refusals = 0; reads = 0; page = 500; listsLeft = Infinity; unread = new Set<string>(); onRead = (_lid: string) => {}; onArchive = (_x: any) => {}
   revived: string[] = []; stops: string[] = []; oldOnes: any[] = []; isMute = false
   /** A session the app runs in which this mod is not loaded. */
   plain(id: string) {
