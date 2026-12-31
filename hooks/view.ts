@@ -11,6 +11,8 @@ import { percentOf } from './percent'
 import { race } from './race'
 import { cardRoom, cardText } from './cardtext'
 import { byPlace, lineOf, MANY } from './rows'
+/** From this many steps on, an opened card folds the ones already done into one line. */
+const FOLD = 30
 import { dial, exactName } from './dial'
 import { isSame, levelName, modelLabel, type Choice } from './models'
 import type { Ask, Order } from './pause'
@@ -390,7 +392,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const inner = isMany ? columns * 8 - 72 : cardRoom(columns), stepRoom = inner - 16 - 11 * letter
     const T = (text: string, p: Record<string, unknown> = {}) => (isDrawn ? L(text, { room: inner - 24, ...p }) : N(text, p))
     const isAsk = mood === 'ask'
-    const isOpen = m.open === b.id
+    // Opened, and opened with the steps already done unfolded (a long list keeps them folded at first).
+    const isAll = m.open === b.id + '|all'
+    const isOpen = m.open === b.id || isAll
+    const openKey = isAll ? b.id + '|shut' : b.id
     const now = b.steps.find(x => x.status === 'now')
     const color = isAsk ? '#FFB224' : mood === 'hold' ? '#8C9BFF' : mood === 'done' ? '#3FCF8E' : SPIRITS[s.kind]!.b
     const t = reading(b, m.now)
@@ -468,7 +473,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       key: `card-${b.id}`,
       label: `${b.title}: ${big}. ${isOpen ? 'Hide' : 'Show'} its steps`,
       plain: true,
-      onPress: () => acts.toggle(b.id),
+      onPress: () => acts.toggle(openKey),
       children: [
         col([
           row([
@@ -514,9 +519,19 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const mark = { done: '✓', now: '●', todo: '○', skip: '–' }
       const next = b.steps.filter(x => x.status === 'todo')
       // Opened, a card folds nothing away: every step, in its own full words.
-      const shown = isOpen ? b.steps : next.slice(0, 3)
+      // A long list opens with the steps already done folded into one line, so the step under way stands at the top;
+      // one press unfolds them. Nothing else is ever left out of an opened card.
+      const past = b.steps.filter(x => x.status === 'done')
+      const isFolded = isOpen && !isAll && b.steps.length > FOLD && past.length > 3
+      const shown = !isOpen ? next.slice(0, 3) : isFolded ? b.steps.filter(x => x.status !== 'done' || past.indexOf(x) >= past.length - 2) : b.steps
       const rest = isOpen ? [] : next.slice(3)
-      let n = 0
+      let n = isFolded ? past.length - 2 : 0
+      const live = b.steps.filter(x => x.status !== 'skip')
+      const at0 = live.findIndex(x => x.status === 'now')
+      const counts = isOpen && live.length > 0 && row([
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [L(`${at0 >= 0 ? `Step ${at0 + 1} of ${live.length}` : `${live.length} ${live.length === 1 ? 'step' : 'steps'}`} · ${past.length} done · ${at0 >= 0 ? '1 under way · ' : ''}${next.length} to do`, { room: inner - 16 * letter, size: 'footnote', weight: 'semibold', color: c.text })] }),
+        (isFolded || (isAll && b.steps.length > FOLD)) && pill(`fold-${b.id}`, isFolded ? `Show the ${past.length - 2} done before` : 'Fold the done ones', () => acts.toggle(b.id + '|all')),
+      ], { key: `count-${b.id}`, alignItems: 'center' } as any)
       const acted = (x: Beat['steps'][number]) => {
         const a = b.acts
         if (!isOpen || x.status !== 'now' || !a || a.step !== x.id || a.n === 0) return []
@@ -525,7 +540,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           ...a.list.map(y => row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [L(`· ${y.what}${y.isNo ? ' (did not work)' : ''}`, { room: inner - 32 - 5 * letter, size: 'caption', color: y.isNo ? c.slow : c.soft, maxLines: 2 })] }), Box({ flexShrink: 0, children: [L(y.ms === undefined ? 'now' : ticking(y.ms), { end: true, size: 'caption', color: c.faint, tabular: true })] })])),
         ], { paddingX: 'md', rowGap: 0 })]
       }
-      return [...shown.flatMap(x => {
+      return [counts, isFolded && L(`✓ ${past.length - 2} steps done before these. They are folded.`, { room: inner, size: 'caption', color: c.faint }), ...shown.flatMap(x => {
         const e = time?.steps[x.id] === undefined ? undefined : minutes(x.id, 0)
         if (x.status !== 'skip') n++
         const at =
@@ -673,7 +688,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         id: b.id, title: b.title, kind: s.kind, mood, pct: s.pct, big, small: small || more || '',
         tone: staleFor(b, m.now) !== undefined ? c.faint : isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : c.text,
         step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${line}` : line, latest: said ? `${clock(said.at)}  ${said.text.replace(/\s+/g, ' ').slice(0, 300)}` : doing && doing !== line ? doing : third,
-        press: () => acts.toggle(b.id),
+        press: () => acts.toggle(openKey),
       }, [archive, handoff, toggle], isMine && visit, [...wanting.map(ask), again, isTrouble && demands()], { ui, T: N, L, c, look: m.look, columns, letter, canSvg })
     }
     return Box({
@@ -682,8 +697,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       children: [
         head,
         ...wanting.map(ask),
-        words(),
-        (added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo'))) && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
+        // Opened on a wide card, the steps stand beside what the session writes; on a narrow one, under it.
+        ...(isOpen && inner >= 96 * letter && b.steps.length > 0 && (b.says?.length ?? 0) > 0
+          ? [Box({ key: `two-${b.id}`, flexDirection: 'row', columnGap: 'md', alignItems: 'flex-start', children: [
+              Box({ width: '58%', flexGrow: 3, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [col(list(), { rowGap: 'xs' })] }),
+              Box({ width: '42%', flexGrow: 2, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [words()] }),
+            ] })]
+          : [words(), (added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo'))) && col(list(), { rowGap: 'xs', paddingTop: 'xs' })]),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
         Box({ flexDirection: 'row', columnGap: 'sm', children: isNarrow ? [handoff, toggle] : [archive, handoff, toggle] }),
         isNarrow && Box({ flexDirection: 'row', children: [archive] }),
@@ -693,7 +713,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         isOpen && trustBox({ T, col, c }, b, due, m.limits, m.now),
         isOpen && spentCard({ T, c }, b),
         isOpen && trailBox({ T, col, c }, b.id, b.trail, s.isGone),
-        isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && visit && row([visit, isMany && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
+        isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && visit && row([visit, isMany && pill(`shut-${b.id}`, 'Close', () => acts.toggle(openKey))]),
       ].filter(Boolean),
     })
   }

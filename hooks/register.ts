@@ -35,6 +35,7 @@ import { appId, isApp, isAtWork, isDead, isUnder, roster, rowsOf, STALE, verdict
 import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { answerable, heldFor, questionsIn, TOOL as QUESTION_TOOL } from './asked'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
+import { still, type Held } from './still'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
@@ -68,6 +69,8 @@ let look: 'dark' | 'light' = 'dark'
 let open = ''
 let demoSince = 0
 let isShown = false
+/** The last drawing and how many cards it had, so the panel never gets shorter for a moment. */
+let heldDraw: Held | undefined
 let isAuto = true
 let setting: Promise<void> | undefined
 /** The start has finished, which start counts, how often it was tried, and the clocks' last tick. */
@@ -447,7 +450,7 @@ async function askFace($: any, now: number, cols: number, place: string) {
 async function touch($: any, key: string, f: string, args: unknown[]) {
   if (!me) return
   const now = await $.clock.now()
-  if (key.startsWith('card-')) { const id = key.slice(5); open = open === id ? '' : id; wishAt = 0 }
+  if (key.startsWith('card-')) { const id = key.slice(5); open = open === id || open === id + '|all' ? '' : id; wishAt = 0 }
   else await put($, touchKey(me.id, ++touches), { at: now, key, f, args } satisfies Touch)
   $.ui.invalidate('ui.render')
 }
@@ -3099,7 +3102,8 @@ async function begin($: any, g: number) {
 function actsFor($: any): Acts {
   const redraw = () => $.ui.invalidate('ui.render')
   return {
-    toggle: id => { open = open === id ? '' : id; void keep($); redraw() },
+    // A card opened with its done steps unfolded is "<id>|all": the fold button moves between the two, the card's own press closes either.
+    toggle: id => { open = id.endsWith('|shut') ? '' : id.endsWith('|all') && open === id.slice(0, -4) ? id : id.endsWith('|all') && open === id ? id.slice(0, -4) : open === id ? '' : id; void keep($); redraw() },
     jump: b => void jump($, b),
     answer: (b, n, reply) => void pressAnswer($, n.id, b.title, reply).then(redraw).catch((err: unknown) => tell($, 'Your answer did not go in: ' + String(err).slice(0, 120), true)),
     pick: (n, q, label, isMany) => {
@@ -3736,6 +3740,9 @@ export const register: Register = (on: any) => {
     } catch (err) {
       if (drawn === undefined) throw err
     }
-    return drawn
+    // A drawing that lost cards for a moment is not shown: the panel would shrink, and the view would jump to the top.
+    const kept = still(heldDraw, drawn, await $.clock.now(), `${open}|${archiving.size}|${sweeping ? 1 : 0}|${demoSince}|${e.props.bodyColumns ?? 50}|${undo?.at ?? 0}`)
+    heldDraw = kept.held
+    return kept.draw
   })
 }
