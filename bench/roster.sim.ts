@@ -63,14 +63,14 @@ test('a run started inside a living session has no card; with that session gone 
   expect(isUnder(child, [{ ...parent, at: old }, child], now)).toBe(false)
   expect(shown(world([{ ...parent, at: old, state: 'rest' }, child], []))).toEqual(['c'])
 })
-test("the owner's store of 2026-12-31: four dead paused records, and not one card for them", () => {
-  const file = 'F:/study/lanterns-team/fixtures/store-dead-cards-2026-12-31.json'
-  if (!existsSync(file)) return
+test('a real store with dead paused records (LANTERNS_FIXTURE names the file): not one card for them', () => {
+  const file = process.env.LANTERNS_FIXTURE ?? ''
+  if (file === '' || !existsSync(file)) return
   const o = JSON.parse(readFileSync(file, 'utf8')) as Record<string, any>
   const beats = Object.keys(o).filter(k => k.startsWith('s:')).map(k => o[k] as Beat).filter(b => b.v === 1)
   const at = Math.max(...beats.map(b => b.at)) + 1000
   const held = beats.filter(b => b.hold)
-  expect(held.length).toBe(4)
+  expect(held.length).toBeGreaterThan(0)
   const orders = new Map(Object.keys(o).filter(k => k.startsWith('p:')).map(k => [k.slice(2), o[k]]))
   const self = beats.find(b => at - b.at < 5000)!.id
   for (const rows of [undefined, [] as Row[]]) {
@@ -83,11 +83,11 @@ test("the owner's store of 2026-12-31: four dead paused records, and not one car
 
 // ---- going on ----
 
-test('words that leave it to you are heard, also the ones of the blocked session of 2026-12-31', () => {
+test('words that leave it to you are heard, also the ones of a session that could only wait', () => {
   for (const t of [
-    'Start format, glib and Lanterns now? Send `/handall` yourself, or run it in the desktop app if Remote Control is refused again.',
-    'Same block: plugin-opened turn, 0 of 3 sessions started, steps 4 to 8 open.\n\nWaiting on Michael: start format, glib and Lanterns now? Reply "yes".',
-    'No change: steps 4 to 8 blocked until Michael sends a message.\n\nMichael, start format, glib and Lanterns now? Reply "yes".',
+    'Start the three sessions now? Send `/start` yourself, or run it in the desktop app if it is refused again.',
+    'Same block: plugin-opened turn, 0 of 3 sessions started, steps 4 to 8 open.\n\nWaiting on the user: start the three sessions now? Reply "yes".',
+    'No change: steps 4 to 8 blocked until you send a message.\n\nStart the three sessions now? Reply "yes".',
     'Still blocked, nothing changed: 0 of 3 sessions started.',
     'Blocked: this needs a new message from you.',
   ]) expect([t, waitsForYou(t) !== undefined]).toEqual([t, true])
