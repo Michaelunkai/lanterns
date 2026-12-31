@@ -26,7 +26,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.9'
+const VERSION = '0.10.10'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -221,8 +221,12 @@ async function keep($: any) {
     proc, run: RUN, turnId, commandTurn, isLet, isShown, isSummed, open, carry, handingAt,
     jobs: [...jobs], helpers: [...helpers], waits: [...waits], counted: [...counted], takenIn: [...takenIn].slice(-40).map(([id, t]) => [id, t ?? null]), unsaved,
   }
-  await $.store.set('v:' + me!.id, live).catch((err: unknown) => log($, 'live: ' + String(err)))
+  // Written only when it has changed: every write rewrites the whole store, which all sessions share.
+  const text = JSON.stringify(live)
+  if (text === keptText) return
+  await $.store.set('v:' + me!.id, live).then(() => { keptText = text }, (err: unknown) => log($, 'live: ' + String(err)))
 }
+let keptText = ''
 /** Whether a newer copy has taken over. From then on this one changes no record but the demands it was sending. */
 async function isOld($: any): Promise<boolean> {
   if (isRetired) return true
@@ -390,7 +394,7 @@ let paintAt = 0
 /** Asks for a drawing while a newer version stands on the disk, and takes the latest. */
 async function askFace($: any, now: number, cols: number, place: string) {
   if (!isStale || !me || !isNewer(onDisk, VERSION)) return void (face = undefined)
-  if (now - wishAt > 1500) {
+  if (now - wishAt > 3000) {
     wishAt = now
     await $.store.set(wishKey(me.id), { at: now, ver: VERSION, cols, place, open, lid: me.lid } satisfies Wish)
   }
@@ -440,7 +444,7 @@ async function paint($: any, now: number) {
       const json = JSON.stringify(tree)
       eased.set(sid, { on, open: w.open, json, at: now })
       // Seconds tick in it, so it changes all the time: every other second is enough, and at once after a press.
-      if (!had || isPressed || (json !== had.json && now - ((await $.store.get(faceKey(sid))) as Face | undefined)?.at! >= 1900) || now - had.at > 5000) await $.store.set(faceKey(sid), { at: now, ver: VERSION, by: me.id, tree } satisfies Face)
+      if (!had || isPressed || (json !== had.json && now - ((await $.store.get(faceKey(sid))) as Face | undefined)?.at! >= 3900) || now - had.at > 7000) await $.store.set(faceKey(sid), { at: now, ver: VERSION, by: me.id, tree } satisfies Face)
       else eased.set(sid, { on, open: w.open, json: had.json, at: had.at })
     }
   } finally {
@@ -2089,7 +2093,8 @@ async function readBeats($: any) {
     // A paused session is kept until you resume it, however long that takes.
     // Just back from sleep, a session that was alive before has not had the time to say so yet.
     if (now - wokeAt < 90_000 && b.at > wokeAt - slept - STALE && b.at < wokeAt) b.at = now
-    if (now - b.at > KEEP && !b.hold) await $.store.delete(keys[i])
+    // One that is over leaves its record for two hours, any other for a day: a smaller store is written faster by all.
+    if (now - b.at > (b.state === 'done' || (b.state === 'rest' && !b.isCut && !b.isMid) ? 2 * HOUR : KEEP) && !b.hold) await $.store.delete(keys[i])
     else out.push(b)
   }
   beats = out
