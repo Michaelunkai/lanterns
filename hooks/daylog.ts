@@ -2,7 +2,9 @@
 // becomes a card again.
 import { working, type Beat } from './beat'
 import { money } from './spent'
+import { safe } from './trust'
 import { take, put } from './store'
+import { clock } from './words'
 
 export type Done = { id: string; name: string; at: number; ms: number; done: number; total: number; last: string; how: 'finished' | 'archived'; usd?: number }
 export type DayLog = { day: string; list: Done[] }
@@ -55,15 +57,15 @@ export async function logDay($: any, list: (Beat | undefined)[], how: Done['how'
   }
 }
 
-const hm = (t: number) => `${new Date(t).getHours()}:${String(new Date(t).getMinutes()).padStart(2, '0')}`
 const took = (ms: number) => (ms < 60_000 ? 'under a minute' : ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${Math.floor(ms / 3_600_000)} h ${Math.round((ms % 3_600_000) / 60_000)} min`)
 export const doneLine = (d: Done) =>
-  [`${hm(d.at)}  ${d.name}`, `worked ${took(d.ms)}`, d.total ? `${d.done} of ${d.total} steps` : '', d.how === 'archived' ? 'archived' : '', d.usd === undefined ? '' : `about ${money(d.usd)}`, d.last].filter(Boolean).join(' · ')
+  [`${clock(d.at)}  ${d.name}`, `worked ${took(d.ms)}`, d.total ? `${d.done} of ${d.total} steps` : '', d.how === 'archived' ? 'archived' : '', d.usd === undefined ? '' : `about ${money(d.usd)}`, d.last].filter(Boolean).join(' · ')
 
 type Kit = { T: (text: string, p?: Record<string, unknown>) => any; col: (children: any[], p?: Record<string, unknown>) => any; pill: (key: string, label: string, press: () => void) => any; c: { soft: string; faint: string } }
 
 /** The folded line "Finished today: 7", and under it the list, newest first. */
-export function dayBox(k: Kit, list: Done[] | undefined, open: string, toggle: (id: string) => void) {
+export const dayBox = safe(dayBoxOf)
+function dayBoxOf(k: Kit, list: Done[] | undefined, open: string, toggle: (id: string) => void) {
   if (!list?.length) return undefined
   const isOpen = open === OPEN
   // The "card-" key makes a press from a panel drawn by another session open it too.

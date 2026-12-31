@@ -9,7 +9,11 @@ import { percentOf } from '../hooks/percent'
 import { priced, spend, spentWords, totalWords } from '../hooks/spent'
 import { noteTool, short, trackJobs, trailLines, type Trail } from '../hooks/trail'
 import { factLine, facts, oldWords, staleFor } from '../hooks/trust'
-import { agree } from '../hooks/view'
+import { agree, draw } from '../hooks/view'
+import { easel } from '../hooks/relay'
+import { roster } from '../hooks/roster'
+import { clock } from '../hooks/words'
+import { withDemands, withJob } from '../hooks/due'
 import { World } from './world'
 setDefaultTimeout(60_000)
 
@@ -42,7 +46,7 @@ test('tokens add up, the cost is the app\'s running total', () => {
   expect(spend(undefined, null, now)).toBeUndefined()
   s = priced(priced(s, { usd: 1 }, now), { usd: 1.5 }, now)
   expect(s).toMatchObject({ in: 1100, out: 100, cached: 9000, n: 2, usd: 1.5 })
-  expect(spentWords(s)).toBe('Tokens: 1k in, 100 out, 9k read from cache. About $1.50')
+  expect(spentWords(s)).toBe(`Tokens since ${clock(now)}: 1k in, 100 out, 9k read from cache. Cost of the whole session: about $1.50, as of ${clock(now)}`)
   expect(spentWords(undefined)).toContain('not known')
   const line = totalWords([{ spent: s }, {}], [{ kind: 'seven_day', pct: 26, resets: now + 86_400_000, at: now - 200_000 }], now)
   expect(line).toContain('(1 of 2 sessions)')
@@ -138,7 +142,7 @@ test('the countdown never rises by itself, the total covers its open steps, the 
     const r = rand(seed)
     let t = 0, steps = list(2 + Math.floor(r() * 8))
     let due: Due = nextList(undefined, [], steps, estimate(steps, 0, emptyLearned()), 0)
-    let lastTotal = Infinity, lastShown = Infinity, lastPct = 0
+    let lastTotal = Infinity, lastShown = Infinity, lastPct = 0, grew = false
     const id = 'walk' + seed
     for (let i = 0; i < 60; i++) {
       t += Math.floor(r() * 45_000)
@@ -150,9 +154,23 @@ test('the countdown never rises by itself, the total covers its open steps, the 
         steps = steps.map((s, k) => (k === at ? { ...s, status: 'done', a: s.a ?? 0, b: t } : k === at + 1 ? { ...s, status: 'now', a: t } : s)) as Step[]
         due = nextList(due, before, steps, estimate(steps, t, emptyLearned()), t)
       } else if (roll < 0.19 && at >= 0) {
-        steps = [...steps, { id: steps.length + 1, text: `More work ${i}`, status: 'todo' }]
+        steps = [...steps, { id: 100 + i, text: `More work ${i}`, status: 'todo' }]
         due = nextList(due, before, steps, estimate(steps, t, emptyLearned()), t)
         isAdded = true
+      }
+      else if (roll < 0.22) {
+        const held = due
+        due = withDemands(due, [{ id: 'd' + i, sid: id, state: 'waiting', at: now + i, ms: 120_000, text: 'one more' } as any], t)!
+        isAdded = due !== held
+      } else if (roll < 0.25 && at >= 0) {
+        const held = due.end
+        due = withJob(due, steps, Math.floor(r() * 400_000), t)
+        // A job longer than what was set aside is new work, and says so from half a minute on.
+        isAdded = due.end > held + 1
+      } else if (roll < 0.27) {
+        // Clean finished: ticked steps leave the card by your press, and the count starts anew from one.
+        steps = steps.filter(s => s.status !== 'done')
+        isAdded = steps.length !== before.length
       }
       const time = leftOf(due, t)
       const open = steps.filter(s => s.status === 'now' || s.status === 'todo')
@@ -167,12 +185,44 @@ test('the countdown never rises by itself, the total covers its open steps, the 
       // At rest the card has no countdown: the figure must hold.
       const isRest = r() < 0.1
       const pct = percentOf(beat(id, { steps, ms: t, at: now + t, state: isRest ? 'rest' : 'work' }), isRest ? undefined : due, isRest ? undefined : time, now + t)
-      // Nothing to hold yet, or steps came while at rest: the card counts the ticked steps itself.
-      if (pct === undefined) expect(isRest && (lastPct === 0 || isAdded)).toBe(true)
-      else if (!isAdded) expect(pct).toBeGreaterThanOrEqual(lastPct - 1e-9)
+      // Added work may take the figure back, at once or at the first look with a countdown after it.
+      grew ||= isAdded
+      if (pct === undefined) expect(isRest && (lastPct === 0 || grew)).toBe(true)
+      else if (!grew) expect(pct).toBeGreaterThanOrEqual(lastPct - 1e-9)
+      if (!isRest) grew = false
       lastTotal = time.total
       lastShown = shown.total
-      lastPct = pct ?? (isAdded ? 0 : lastPct)
+      lastPct = pct ?? (grew ? 0 : lastPct)
     }
   }
+})
+
+test('a card the app keeps at work does not look fresh when its session has stopped writing', () => {
+  const b = beat('a', { at: now - 200_000, moved: now - 200_000, lid: 'local_a', state: 'work' })
+  const shown = roster({ now, self: 'me', beats: [b], rows: [{ lid: 'local_a', title: 'a', label: 'a', cwd: '', state: 'working', isRunning: true, at: now }], idle: new Map(), busy: new Map(), verdicts: new Map(), orders: new Map(), holds: new Map() }).show[0]!
+  expect(oldWords(shown, now)).toBe('3 min old')
+})
+
+test('a session that stopped writing: its card says how old it is, closed or open, one or many', () => {
+  const texts = (n: any): string => (typeof n === 'string' ? n : (n.c ?? []).map(texts).join('\n'))
+  const draws = (beats: Beat[]) => {
+    const m: any = { now, beats, orders: new Map(), asks: new Map(), armed: '', learned: emptyLearned(), limits: [], needs: new Map(), sent: new Set(), picks: new Map(), archiving: new Set(), idle: 0, demands: new Map(), unsaved: [], version: '1', newer: '', isUpdating: false, news: '', broken: [], lost: [], choices: () => [], levels: () => [], isFine: false, look: 'dark', open: '', self: '', isDemo: false, canOpen: false, keeping: { isOn: false }, revivals: new Map() }
+    return texts(draw(easel().ui, m, 60, 'dock', new Proxy({}, { get: () => () => {} }) as any))
+  }
+  const quiet = beat('a', { at: now - 200_000 })
+  expect(draws([quiet])).toContain('3 min old')
+  expect(draws([quiet, ...[1, 2, 3, 4, 5].map(i => beat('b' + i))])).toContain('3 min old')
+  expect(draws([beat('a')])).not.toContain('min old')
+})
+
+test('tokens of the main session and of its helpers are both counted', async () => {
+  const w = new World()
+  const p = await w.boot('u1')
+  const reply = (n: number) => async function* () { return { toolUses: [], answer: '', stopReason: 'end_turn', usage: { model: 'claude-opus-5-6', input_tokens: n, output_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 5 } } }
+  for (const [agentId, n] of [[undefined, 100], ['h1', 200]] as const) {
+    const run = p.fire('turn.step', { turnId: 't', index: 0, model: 'claude-opus-5-6', effort: 'medium', agentId }, reply(n))
+    while (!(await run.next()).done);
+  }
+  await p.fire('session.end', {}, async () => ({}))
+  expect((w.val('s:u1') as Beat).spent).toMatchObject({ in: 310, out: 20, cached: 2000, n: 2 })
 })

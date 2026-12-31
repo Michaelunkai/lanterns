@@ -1,5 +1,7 @@
 // What a session changed: the files it wrote, the commands it ran and its background jobs. Kept short, in the
 // session's own record.
+import { safe } from './trust'
+
 export type Job = { id: string; what: string; at: number; state: 'running' | 'ended' | 'stopped'; end?: number }
 export type Trail = {
   /** Newest last. */
@@ -85,7 +87,8 @@ export function trailLines(t: Trail | undefined, isGone: boolean): { text: strin
   if (t.jobs.length) out.push({ text: 'Background jobs', isHead: true }, ...[...t.jobs].reverse().map(j => ({ text: `${j.state === 'running' ? (isGone ? 'State not known' : 'Running') : j.state === 'stopped' ? 'Stopped' : 'Ended'}: ${j.what}` })))
   return out
 }
-export function trailBox(k: Kit, id: string, t: Trail | undefined, isGone: boolean) {
+export const trailBox = safe(trailBoxOf)
+function trailBoxOf(k: Kit, id: string, t: Trail | undefined, isGone: boolean) {
   const lines = trailLines(t, isGone)
   if (!lines.length) return undefined
   return k.col(lines.map(l => k.T(l.text, { size: 'caption', color: l.isBad ? k.c.slow : l.isHead ? k.c.soft : k.c.faint, ...(l.isHead ? { weight: 'semibold' } : {}) })), { key: `trail-${id}` })

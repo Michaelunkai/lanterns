@@ -17,7 +17,7 @@ export function staleFor(b: Beat, now: number): number | undefined {
   if (b.state === 'done') return undefined
   // One without the mod writes nothing while it rests: only silence in the middle of work says something.
   if (b.ver === undefined && b.state !== 'work' && b.state !== 'ask') return undefined
-  const age = now - b.at
+  const age = now - (b.heard ?? b.at)
   return age > OLD ? age : undefined
 }
 /** "3 min old", or nothing while the figures are fresh. */
@@ -39,7 +39,7 @@ export type Fact = { figure: string; from: string; at?: number }
 /** Where each figure of one card comes from, and when that was last heard. `due` is the clock the card shows. */
 export function facts(b: Beat, due: Due | undefined, limits: { kind: string; at: number; src?: string }[] = []): Fact[] {
   const out: Fact[] = []
-  const heard = b.at
+  const heard = b.heard ?? b.at
   if (b.state === 'done') out.push({ figure: 'Time taken', from: 'the working clock of this session' })
   else if (due) out.push({ figure: 'Time left', from: `${due.isRough ? 'a first guess from ' : 'worked out from '}${FROM[due.basis]}`, at: heard })
   const live = b.steps.filter(s => s.status !== 'skip')
@@ -56,7 +56,10 @@ export const factLine = (f: Fact, now: number) => `${f.figure}: ${f.from}${f.at 
 type Kit = { T: (text: string, p?: Record<string, unknown>) => any; col: (children: any[], p?: Record<string, unknown>) => any; c: { faint: string; slow: string } }
 
 /** The sources of one open card. */
-export function trustBox(k: Kit, b: Beat, due: Due | undefined, limits: { kind: string; at: number; src?: string }[], now: number) {
+/** A component that fails leaves its lines out, never the panel. */
+export const safe = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R | undefined => { try { return f(...a) } catch { return undefined } }
+
+function trustBoxOf(k: Kit, b: Beat, due: Due | undefined, limits: { kind: string; at: number; src?: string }[], now: number) {
   const list = facts(b, due, limits)
   if (!list.length) return undefined
   return k.col(list.map(f => {
@@ -64,3 +67,4 @@ export function trustBox(k: Kit, b: Beat, due: Due | undefined, limits: { kind: 
     return k.T(`${factLine(f, now)}${isOld ? ', old' : ''}`, { size: 'caption', color: isOld ? k.c.slow : k.c.faint })
   }), { key: `trust-${b.id}` })
 }
+export const trustBox = safe(trustBoxOf)
