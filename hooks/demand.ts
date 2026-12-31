@@ -69,7 +69,7 @@ export function demandText(d: Demand): string {
 
 ${d.text}
 
-Finish what you are on as you would have. Add this to your step list as its own concrete steps, and do them where they fit best with related work.${plan}`
+Finish the action you are on as you would have. Before your next action, add this to your step list as its own concrete steps, each with your guess of its minutes, so the user sees them at once. Where the words above say they come first, put them at the top and do them first; otherwise do them where they fit best with related work.${plan}`
 }
 
 /** How long a finished demand's record is kept: the card shows it for three minutes. */
@@ -133,7 +133,7 @@ export function planIn(reply: string): string[] | undefined {
 
 /** Asks a session, once, for a list fine enough to follow. About ninety tokens, counted once per session. */
 /** The same request, with the user's rule that no demand is left out and the list ends in a check. */
-export const FINE_ALL = `From the Lanterns panel, set by the user: keep a step list from your first action on, and keep it fine-grained. Cover every demand of the user, none skipped: break each into small concrete steps, each one action with the check that proves it, and name what it touches. End each step's text with your own honest guess of its minutes, like (~3 min) or (~40 min) for a long build or test run: the user's countdown is made from these. End the list with one final check of every demand. Where two ways reach the same result, take the one that needs no permission from the user, and ask only when there is no other way. If a list exists, split its coarse steps in place at your next update. Start a step before you work on it, tick it only once it is done, add steps as you find work, and never merge or drop one.`
+export const FINE_ALL = `From the Lanterns panel, set by the user: keep a step list from your first action on, and keep it fine-grained. Cover every demand of the user, none skipped: break each into small concrete steps, each one action with the check that proves it, and name what it touches. End each step's text with your own honest guess of its minutes, like (~3 min) or (~40 min) for a long build or test run: the user's countdown is made from these. End the list with one final check of every demand. Where two ways reach the same result, take the one that needs no permission from the user, and ask only when there is no other way. If a list exists, split its coarse steps in place at your next update. Whenever the user adds demands while you work, put their steps into the list before your next action, on top when they say these come first. Start a step before you work on it, tick it only once it is done, add steps as you find work, and never merge or drop one.`
 /** For a step that has run far past its time: asked once, beside a result the session reads anyway. */
 export const longStep = (text: string, minutes: number) => `From the Lanterns panel: your step "${text.slice(0, 120)}" has been under way for ${minutes} minutes, so the user cannot see progress. This is not a stop. In your step list, split it now into what is already done (ticked) and what is left, each part small, with your guess of its minutes. If something blocks it, say what in one line. Then carry on.`
 /** For a session without a task-list tool: the same list, kept in a file every panel reads. */
