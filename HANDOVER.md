@@ -55,3 +55,21 @@ State of Lanterns when its first builders stopped. Read `CONTRIBUTING.md` next: 
 - **Not every question can be answered by a mod.** A permission can (`classic.PermissionRequest`, [hooks](https://code.claude.com/docs/en/hooks)); a sandbox network prompt and an MCP server's form cannot. Show those with "Open session".
 - **A frozen command.** A background command can be ended, not frozen, so Resume tells the session what was ended.
 - **GitHub releases** could not be made with the access used here, so updates come from signed files on `main`.
+
+## State on branch `pc`, 0.10.11 (installed and seen in the real app)
+
+Seen working in the real panel: steps and minutes for every session (a step file where a session has no task-list tool, `lanterns/steps/<session id>.md` in Claude Code's folder; steps from the prompt's own numbered lines until the session writes its list), the finish chart with percent, larger text, Pause and Resume on a trial session (no request to the model while paused), Archive of a finished session, a permission shown on the card with Allow and Deny, going on by itself on one trial session.
+
+Learned from the real app, where the stand-in was wrong:
+- `$.session.info()` has no `configRoot` here. The folder is read from `transcriptPath` (`rootOfConfig`).
+- A `Box` takes no `flexBasis`: one such prop and the whole panel is refused and stays empty.
+- `$.model.complete` answered 429 `rate_limit` for every model on this computer, so the plan beside the session cannot be counted on.
+- All sessions share one store file, rewritten whole at every write. Fourteen sessions writing every second gave `Lock file is already being held`, and a render that threw left the panel empty. Write seldom, and never let `ui.render` throw.
+- A new version can replace a copy in the middle of a tool call. Everything after `next(e)` in a hook must be able to fail without losing the result.
+- `/reload-plugins` run by the mod answers "isn't available over a remote connection" as a reply of its own in sessions under Remote Control. It is not run any more; Claude Code reloads changed code by itself.
+
+Off until tried further: going on and reviving (`goon` in the store is on only when set to true; a file `lanterns/goon/<session id>` turns it on for that session alone, and such a session never revives another). Four tests in `bench/going.sim.ts` fail and `bench/update.sim.ts` does not run on Windows. Two tests of the old "holds under a minute" rule are skipped: work past its time now gets a longer time once.
+
+Trial presses: a file `lanterns/try/<name>.json` with `{"do":"pause|resume|archive|handoff|model|effort|demand","title":"Lanterns test: ..."}` is taken by one open session, only for sessions whose title starts with "Lanterns test", and answered in `<name>.out`.
+
+`release/here.sh` puts the source into the installed copy, unsigned.
