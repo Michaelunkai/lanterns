@@ -40,7 +40,7 @@ export async function take($: any, key: string, options?: unknown): Promise<any>
     }
   }
 }
-export async function names($: any): Promise<string[]> {
+export async function keysIn($: any): Promise<string[]> {
   for (let i = 0; ; i++) {
     try {
       return (await $.store.keys()) as string[]

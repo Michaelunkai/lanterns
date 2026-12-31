@@ -5,7 +5,7 @@
 // What it adds to a session is one short request for finely cut steps. The one model call it
 // makes plans the steps of a demand you add, beside the session. Both have a switch.
 import type { Register } from 'claude-code'
-import { drop, jam, names, put, take } from './store'
+import { drop, jam, keysIn, put, take } from './store'
 import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, stretched, withDemands, withJob, type Due } from './due'
 import { again, byAge, demandText, fileSteps, FINE_ALL, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
@@ -422,7 +422,7 @@ async function touch($: any, key: string, f: string, args: unknown[]) {
 /** Draws for every older session that asks. One session does it for all: the newest version, and of those the first by id. */
 async function paint($: any, now: number) {
   if (isPainting || !me || demoSince > 0 || isRetired) return
-  const keys = (await names($)) as string[]
+  const keys = (await keysIn($)) as string[]
   const wishes = keys.filter(k => k.startsWith('fq:'))
   if (wishes.length === 0) return void eased.clear()
   // The records of who runs are read here too when this session's own panel is not on screen.
@@ -579,7 +579,7 @@ const sameText = (v: unknown) => {
 /** Takes down the asks of this session that are over, however they were answered. */
 async function settleNeeds($: any, which: (n: Need) => boolean) {
   if (!me) return
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith(needKey(me!.id)))) {
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith(needKey(me!.id)))) {
     const n = (await take($, k)) as Need | undefined
     if (n && n.sid === me.id && !which(n)) continue
     await drop($, k)
@@ -602,7 +602,7 @@ let freedAt = 0
 async function freeOverdue($: any, now: number) {
   if (now - freedAt < 5000) return
   freedAt = now
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('n:'))) {
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('n:'))) {
     const n = (await take($, k)) as Need | undefined
     if (!n || n.kind === 'reply' || n.kind === 'other' || n.use === 'note' || n.use === 'form' || now - n.at <= ASK_HERE + 15_000) continue
     await drop($, k)
@@ -833,7 +833,7 @@ let revivedAt = 0
 async function bringBack($: any, now: number) {
   if (!me || isRetired || now - revivedAt < 5000 || now - loadedAt < 8000 || now - wokeAt < 90_000) return
   revivedAt = now
-  const keys = ((await names($)) as string[]).filter(k => k.startsWith('s:') && k !== 's:' + me!.id)
+  const keys = ((await keysIn($)) as string[]).filter(k => k.startsWith('s:') && k !== 's:' + me!.id)
   const list = ((await Promise.all(keys.map(k => take($, k)))) as (Beat | undefined)[]).filter((b): b is Beat => b?.v === 1)
   revivals = await reviveOthers($, keeper, list, now, STALE, id => !hasPlace(queue, id), b => stillThere($, b), async (b, text) => {
     const row = rows?.find(r => r.lid === b.lid)
@@ -1243,7 +1243,7 @@ function readStand(text: string): Stand {
   }
 }
 async function records($: any) {
-  const keys = (await names($)) as string[]
+  const keys = (await keysIn($)) as string[]
   const all = async <V>(p: string) => (await Promise.all(keys.filter(k => k.startsWith(p)).map(async k => [k.slice(2), await take($, k)] as [string, V]))).filter(([, v]) => v !== undefined)
   return {
     beats: (await all<Beat>('s:')).map(([, b]) => b).filter(b => b.v === 1), orders: new Map(await all<Order>('p:')), holds: new Map(await all<AppHold>('l:')),
@@ -1440,7 +1440,7 @@ function remember(d: Demand) {
   demands.set(d.sid, sameDemand(demands.get(d.sid) ?? [], d))
 }
 async function loadDemands($: any): Promise<Demand[]> {
-  const keys = ((await names($)) as string[]).filter(isKey)
+  const keys = ((await keysIn($)) as string[]).filter(isKey)
   const all = ((await Promise.all(keys.map(k => take($, k)))) as (Demand | undefined)[]).filter((d): d is Demand => d?.v === 2).sort(byAge)
   const next = new Map<string, Demand[]>()
   for (const d of all) next.set(d.sid, [...(next.get(d.sid) ?? []), d])
@@ -1713,7 +1713,7 @@ async function tryOut($: any, now: number) {
     }
     await $.fs.write(`${dir}/${f.name.replace(/\.json$/, '.out')}`, JSON.stringify({ at: now, ms: (await $.clock.now()) - now, by: me.title, do: j.do, on: list.map(b => ({ title: b.title, state: b.state, ver: b.app })), said, note: note?.text })).catch(() => undefined)
   }
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('try:'))) if (now - Number((await take($, k)) ?? 0) > HOUR) await drop($, k)
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('try:'))) if (now - Number((await take($, k)) ?? 0) > HOUR) await drop($, k)
 }
 
 const tell = async ($: any, text: string, isBad = false) => { note = { text, isBad, at: await $.clock.now() } }
@@ -2146,9 +2146,9 @@ async function readFiled($: any, all: Beat[], now: number) {
     filed.set(sid, next)
     await put($, 'sf:' + sid, next)
   }
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('sf:') && !all.some(b => 'sf:' + b.id === k))) { await drop($, k); filed.delete(k.slice(3)) }
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('sf:') && !all.some(b => 'sf:' + b.id === k))) { await drop($, k); filed.delete(k.slice(3)) }
   // Versions 0.10.0 to 0.10.2 kept these under a letter that now means something else.
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('g:'))) if (Array.isArray(((await take($, k)) as { steps?: unknown } | undefined)?.steps)) await drop($, k)
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('g:'))) if (Array.isArray(((await take($, k)) as { steps?: unknown } | undefined)?.steps)) await drop($, k)
 }
 
 // ---------- the other sessions ----------
@@ -2169,7 +2169,7 @@ function jsonIn(r: unknown, openMark: '[' | '{'): any {
 async function readBeats($: any) {
   const now = await $.clock.now()
   readAt = now
-  const keys = ((await names($)) as string[]).filter(k => k.startsWith('s:'))
+  const keys = ((await keysIn($)) as string[]).filter(k => k.startsWith('s:'))
   const all = await Promise.all(keys.map(k => take($, k) as Promise<Beat | undefined>))
   const out: Beat[] = []
   for (let i = 0; i < keys.length; i++) {
@@ -2187,12 +2187,12 @@ async function readBeats($: any) {
   alive = out.filter(b => now - b.at < 60_000).length
   isSlow = alive >= 5 || now - jam.at < 600_000
   asks = new Map([...asks].filter(([id, a]) => isApp({ id }) && now - a.at < 20_000))
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('c:'))) {
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('c:'))) {
     const ask = (await take($, k)) as Ask | undefined
     if (ask && now - ask.at < 600_000) asks.set(k.slice(2), ask)
     else if (k !== 'c:' + me?.id) await drop($, k)
   }
-  const said = ((await names($)) as string[]).filter(k => k.startsWith('p:'))
+  const said = ((await keysIn($)) as string[]).filter(k => k.startsWith('p:'))
   const all2 = await Promise.all(said.map(k => take($, k) as Promise<Order | undefined>))
   orders = new Map([...orders].filter(([id, o]) => (isApp({ id }) || !said.includes('p:' + id)) && now - o.at < 30_000))
   for (let i = 0; i < said.length; i++) {
@@ -2200,7 +2200,7 @@ async function readBeats($: any) {
     if (all2[i] && out.some(b => b.id === id)) orders.set(id, all2[i]!)
     else if (id !== me?.id) await drop($, said[i])
   }
-  const far = ((await names($)) as string[]).filter(k => k.startsWith('l:'))
+  const far = ((await keysIn($)) as string[]).filter(k => k.startsWith('l:'))
   const all3 = await Promise.all(far.map(k => take($, k) as Promise<AppHold | undefined>))
   holds = new Map(far.flatMap((k, i) => (all3[i] ? [[k.slice(2), all3[i]!] as [string, AppHold]] : [])))
   learned = ((await take($, 'learned5')) as Learned | undefined) ?? learned
@@ -2219,13 +2219,13 @@ async function readBeats($: any) {
     demands.set(d.sid, (demands.get(d.sid) ?? []).filter(x => x.id !== d.id))
   }
   // Lists of version 0.4.0 for sessions that no longer run it.
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('d:'))) {
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('d:'))) {
     const b = out.find(b => b.id === k.slice(2))
     if (!b || b.ver === undefined || now - b.at > STALE) await bringOver($, k.slice(2), k.slice(2), b?.lid ?? (isApp({ id: k.slice(2) }) ? k.slice(6) : undefined), b?.title ?? '')
   }
   await readFiled($, out, now).catch((err: unknown) => log($, 'step files: ' + String(err)))
   const asked2 = new Map<string, Need[]>()
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('n:'))) {
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('n:'))) {
     const n = (await take($, k)) as Need | undefined
     if (!n) continue
     // A permission that has waited here past its two minutes is given back to the app's own question, also for a
@@ -2246,8 +2246,8 @@ async function readBeats($: any) {
   const show = cardsNow(now)
   await keepClocks($, now, show)
   await feedFar($, show)
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('v:') && k !== 'v:' + me?.id && !out.some(b => 'v:' + b.id === k))) await drop($, k)
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('q:') && !clocks.has(k.slice(2)))) {
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('v:') && k !== 'v:' + me?.id && !out.some(b => 'v:' + b.id === k))) await drop($, k)
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('q:') && !clocks.has(k.slice(2)))) {
     const c = (await take($, k)) as Clock | undefined
     if (!c || now - c.at > 900_000) await drop($, k)
   }
@@ -2436,7 +2436,7 @@ async function adopt($: any) {
   // Its demands come along, each by one change of its own record.
   for (const d of await loadDemands($)) if (d.sid !== me.id && (d.lid === me.lid || beats.some(b => b.id === d.sid && b.lid === me!.lid))) await editDemand($, d.id, x => (x.sid === d.sid ? { ...x, sid: me!.id, lid: me!.lid } : undefined))
   await bringOver($, 'app:' + me.lid, me.id, me.lid, me.title)
-  for (const k of ((await names($)) as string[]).filter(k => k.startsWith('s:') && k !== 's:' + me!.id)) {
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('s:') && k !== 's:' + me!.id)) {
     const old = (await take($, k)) as Beat | undefined
     if (old?.lid !== me.lid) continue
     for (const d of demands.get(old.id) ?? []) await editDemand($, d.id, x => (x.sid === old.id ? { ...x, sid: me!.id, lid: me!.lid } : undefined))

@@ -1,7 +1,7 @@
 // Keeps a session at its work: sets it going again after a reply that ended early, an error, a limit,
 // a request that never came back, or a process that closed. What it decides on stands in going.ts.
 import type { Beat } from './beat'
-import { drop, names, put, take } from './store'
+import { drop, keysIn, put, take } from './store'
 import { decide, fresh, goText, isGoText, isWanted, leftWork, openOf, type Facts, type Going, type Next } from './going'
 import type { Job } from './pause'
 
