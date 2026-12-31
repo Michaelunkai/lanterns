@@ -73,3 +73,17 @@ Off until tried further: going on and reviving (`goon` in the store is on only w
 Trial presses: a file `lanterns/try/<name>.json` with `{"do":"pause|resume|archive|handoff|model|effort|demand","title":"Lanterns test: ..."}` is taken by one open session, only for sessions whose title starts with "Lanterns test", and answered in `<name>.out`.
 
 `release/here.sh` puts the source into the installed copy, unsigned.
+
+## State at 0.11.2 (installed, branch `pc`)
+
+In since 0.10.11: the helpers' patches (estimates from real history, handoff that names the session and asks for a complete handoff, model and effort as one-press buttons with exact names, the queue in a file of its own with its order and arrows, live limits, the chart's percent and letters); a floor under every open step and a total below its steps rebuilt; a permission card that waits two minutes on the panel and then gives the question back to the app; store reads and writes that retry; relayed drawings as files; cards in one fixed order; one card per session; the panel reopened after a reload; archive-all in parallel with pinned idle sessions unpinned.
+
+Open, in the owner's order:
+1. Each card: its steps beside its real-time output, both large and beautiful; proportions with many sessions; a compact line per session. Unfinished layout work of the helper: `lanterns-team/ready/4-cards.patch` (one conflict) and `ready/wip/4-uncommitted.patch`.
+2. The shared store is still the bottleneck (lock held about 90% with 15 sessions). Wanted: each session's record in its own file, `ui.render` from memory. Started work: `ready/wip/5-uncommitted.patch`.
+3. Proofs in the real panel, on sessions titled "Lanterns test…" only: Pause/Resume/Archive timed, Pause all and Resume all side by side, archive-all under 2 s, a question card with its options, an added demand through a trial press (one was lost), handoff/alloff/handall, the queue switched on.
+4. Scroll: the panel jumped back up while scrolled; the fixed card order is the first fix, not yet seen to cure it.
+5. Tests: `going.sim.ts` 4 fail, `update.sim.ts` does not run on Windows, 3 in `pause.sim.ts` fail since the slow cadence and the permission rule changed, 4 are skipped with a note.
+6. Publishing: signed release from `main`, then the one-line install.
+
+The owner's full step list stands in `lanterns/steps/<main session id>.md` under Claude Code's folder.
