@@ -2,7 +2,7 @@
 // one stand-in app. `requests` counts what reaches the model: a pause must keep it still.
 import { expect, test } from 'bun:test'
 let n = 0
-type Opt = { stubborn?: number; lid?: string }
+type Opt = { stubborn?: number; lid?: string; noSelf?: boolean; isDeaf?: boolean }
 class World {
   now = Date.parse('2026-12-31T12:00:00Z'); timers: any[] = []; store = new Map<string, { v: any; n: number }>(); procs = new Map<string, any>(); toasts: string[] = []; refuse = false
   async advance(ms: number) {
@@ -22,7 +22,7 @@ class World {
   async boot(id: string, opt: Opt = {}) {
     const w = this
     const old = w.procs.get(id)
-    const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], routes: [], isPressing: false, isOrdered: false, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id }
+    const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], routes: [], isPressing: false, isOrdered: false, noSelf: opt.noSelf, last: undefined, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id }
     w.procs.set(id, p)
     const hooks: any[] = []
     const el = (type: string) => (q: any) => ({ type, props: q, children: q.children ?? [] })
@@ -36,11 +36,11 @@ class World {
     const $: any = {
       clock: { now: async () => w.now, every: (ms: number, fn: any) => timer(ms, fn, ms), after: (ms: number, fn: any) => timer(ms, fn) },
       store: {
-        get: async (k: string, o?: any) => { const c = w.store.get(k); return o?.isVersioned ? { value: copy(c?.v), version: c?.n ?? 0 } : copy(c?.v) },
+        get: async (k: string, o?: any) => { if (opt.isDeaf && k === 'p:' + id) return undefined; const c = w.store.get(k); return o?.isVersioned ? { value: copy(c?.v), version: c?.n ?? 0 } : copy(c?.v) },
         set: async (k: string, v: any, o?: any) => { const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isSet: false, version: c?.n ?? 0 }; w.store.set(k, { v: copy(v), n: (c?.n ?? 0) + 1 }); return { isSet: true, version: (c?.n ?? 0) + 1 } },
         delete: async (k: string) => void w.store.delete(k), keys: async () => [...w.store.keys()],
       },
-      session: { id: async () => id, cwd: async () => '/x/' + id, info: async () => ({ platform: 'windows', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: [] }) },
+      session: { id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: [] }) },
       command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, fs: { exists: async (f: string) => w.files.includes(f) }, env: { get: async () => undefined }, process: { run: async () => ({}) },
       ui: { open: async () => ({ isPlaced: true }), toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => 0, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input') }) },
       agent: { list: async () => [...p.agents.values()] },
@@ -55,9 +55,17 @@ class World {
       } },
       tool: { call: async (a: any) => {
         if (a.tool === 'TaskStop') { const g = p.agents.get(a.task_id); if (g) { p.agents.delete(a.task_id); g.kill(); return { result: 'ok' } } return p.bg.delete(a.task_id) ? { result: 'ok' } : { isError: true, text: 'No task found with ID' } }
-        if (a.tool.endsWith('get_session')) return { result: { text: JSON.stringify({ sessionId: p.lid, title: 'Session ' + id }) } }
-        if (a.tool.endsWith('list_sessions')) return { result: { text: JSON.stringify([...w.procs.values()].filter(x => x !== p).map(x => ({ sessionId: x.lid, title: 'Session ' + x.id, isRunning: !!x.turn }))) } }
-        if (a.tool.endsWith('send_message')) { if (w.refuse) return { deny: 'not allowed' }; const t = [...w.procs.values()].find(x => x.lid === a.session_id); w.revived.push(t.id); const q = t.alive ? t : await w.boot(t.id); void q.say(a.message); return { result: { text: 'sent' } } }
+        // As the real app answers: only open sessions, never the one that asks, and words instead of an empty list.
+        const say = (text: string, isError = false) => ({ result: [{ type: 'text', text }], ...(isError ? { isError: true, text } : {}) })
+        const row = (x: any) => ({ sessionId: x.lid, title: x.title ?? 'Session ' + x.id, label: `"Session ${x.id}"`, cwd: 'C:\\x\\' + x.id, isArchived: !!x.isArchived, isRunning: !!x.turn, state: x.turn ? 'working' : x.isAsking ? 'needs_input' : 'idle', live: x.alive, lastActivityAt: new Date(x.last ?? w.now).toISOString(), link: '' })
+        if (w.isMute && a.tool.includes('ccd_session_mgmt')) return { deny: 'the app is busy' }
+        if (a.tool.endsWith('get_session')) { if (a.session_id === 'self') return p.noSelf ? say('nothing yet', true) : say(JSON.stringify(row(p))); const x = [...w.procs.values()].find(x => x.lid === a.session_id && !x.isDeleted); return x ? say(JSON.stringify(row(x))) : say('Session not found: ' + a.session_id, true) }
+        if (a.tool.endsWith('stop_session')) { const x = [...w.procs.values()].find(x => x.lid === a.session_id); if (w.refuse) return { deny: 'not allowed' }; if (!x?.turn) return say('Session is not running', true); w.stops.push(x.id); x.turn.isAborted = true; x.turn.stop?.(); return say('Stopped') }
+        if (a.tool.endsWith('list_sessions')) {
+          const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, a.limit ?? 20)
+          return say(all.length ? JSON.stringify(all.map(row), null, 2) : 'No other sessions found.')
+        }
+        if (a.tool.endsWith('send_message')) { if (w.refuse) return { deny: 'not allowed' }; const t = [...w.procs.values()].find(x => x.lid === a.session_id); w.revived.push(t.id); const q = t.alive ? t : await w.boot(t.id); q.heard = a.message; void q.say(a.message); return { result: { text: 'sent' } } }
         return { result: 'ok' }
       } },
     }
@@ -77,7 +85,7 @@ class World {
         const gen = fire('turn.step', { turnId: t.id, index: i, model: 'claude-opus-5-6', agentId }, async function* () { p.requests++; await sleep(4000, t); yield { kind: 'stop', stopReason: 'tool_use' }; return { toolUses: [1], stopReason: 'tool_use' } })
         let r = await gen.next(); while (!r.done) r = await gen.next()
         if (t.isAborted || !p.alive || !r.value.toolUses.length) break
-        if (p.isOrdered && !agentId) { p.isOrdered = false; await p.tool('Read', { file_path: 'C:\\Users\\x\\.claude\\skills\\handoff\\SKILL.md' }); p.bg.clear(); for (const g of p.agents.values()) g.kill(); p.agents.clear(); most = i + 3 }
+        if (p.isOrdered && !agentId) { p.isOrdered = false; await p.tool('Read', { file_path: 'C:\\Users\\x\\.claude\\skills\\handoff\\SKILL.md' }); for (const k of [...p.bg.keys()]) { p.bg.delete(k); await p.tool('TaskStop', { task_id: k }) } for (const g of p.agents.values()) g.kill(); p.agents.clear(); most = i + 3 }
         await fire('tool.call', { tool: 'Bash', command: 'npm test', tool_use_id: 'u' + Math.random(), agentId }, async (e: any) => fire('tool.run', e, async () => { p.ran = (p.ran ?? 0) + 1; await sleep(5000, t); return { result: 'ok' } }))
       }
     }
@@ -99,6 +107,7 @@ class World {
     p.kill = () => { p.alive = false; p.turn?.stop?.(); p.turn = undefined; p.mine.forEach((t: any) => (t.dead = true)); p.agents.clear(); p.bg.clear() }
     p.quit = async () => { await fire('session.end', {}, async () => ({})); p.kill() }
     const draw = () => fire('ui.render', { component: 'Pane', requestId: 'lanterns', surface: 'desktop', props: { bodyColumns: 60, placement: 'dock' } }, async () => 0)
+    p.tree = async (cols = 60) => fire('ui.render', { component: 'Pane', requestId: 'lanterns', surface: 'desktop', props: { bodyColumns: cols, placement: 'dock' } }, async () => 0)
     p.text = async () => { const f = (x: any): string => (typeof x === 'string' ? x : (x.children ?? []).map(f).join('\n')); return f(await draw()) }
     p.press = async (key: string) => { const f = (x: any): any => (x?.props?.key === key ? x : (x?.children ?? []).map(f).find(Boolean)); const b = f(await draw()); if (!b) throw new Error('no button ' + key); p.isPressing = true; const done = b.props.onPress(); if (done?.then) void done.then(() => { p.isPressing = false }); else p.isPressing = false; for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); }
     p.has = async (key: string) => { try { const f = (x: any): any => (x?.props?.key === key ? x : (x?.children ?? []).map(f).find(Boolean)); return !!f(await draw()) } catch { return false } }
@@ -106,7 +115,18 @@ class World {
     await fire('session.attach', { surface: 'desktop', clientId: 'd' }, async (e: any) => e)
     return p
   }
-  revived: string[] = []
+  revived: string[] = []; stops: string[] = []; oldOnes: any[] = []; isMute = false
+  /** A session the app runs in which this mod is not loaded. */
+  plain(id: string) {
+    const w = this
+    const p: any = { id, lid: 'local_' + id, alive: true, requests: 0, prompts: [], turn: undefined, last: w.now }
+    p.say = async (text: string) => { p.prompts.push(text); const t: any = {}; p.turn = t; while (!t.isAborted && p.alive) { p.requests++; await new Promise<void>(r => { const x = w.after(4000, r); t.stop = () => { x.dead = true; r() } }) } if (p.turn === t) p.turn = undefined }
+    p.kill = () => { p.alive = false; p.turn = undefined }
+    w.procs.set(id, p)
+    return p
+  }
+  /** What archiving does in the app: the process ends and the session leaves the open list. */
+  async archive(id: string, isHard = false) { const p = this.procs.get(id); if (!isHard && p.quit) await p.quit(); else p.kill(); p.isArchived = true; p.last = this.now }
   commands = ['handoff', 'handall', 'alloff']; files: string[] = []; noConsent = false; isShy = false; saved = 3; started = 0; refusals = 0
 }
 const plan = (p: any) => p.tool('TodoWrite', { todos: [{ content: 'Read it', status: 'completed' }, { content: 'Build the scanner', status: 'in_progress' }, { content: 'Test it', status: 'pending' }] })
@@ -198,10 +218,10 @@ test('pause and resume of the session you are in, and quick presses', async () =
   await a.press('hold-a'); await w.advance(1000); expect(a.turn).toBeDefined(); await a.press('hold-a'); await w.advance(1500)
   const used = a.requests; await w.advance(60_000); expect(a.requests).toBe(used)
 })
-test('a session on the old version gets no pause button', async () => {
+test('a session on the old version has both buttons, and a press says what is needed', async () => {
   const w = new World(); const panel = await w.boot('panel')
   w.store.set('s:old', { v: { v: 1, id: 'old', title: 'Old', folder: 'x', state: 'work', at: w.now, moved: w.now, startedAt: 0, ms: 0, turn: 0, steps: [], first: 0, helpers: 0 }, n: 1 }); await w.advance(4000)
-  expect(await panel.has('hold-old')).toBe(false); expect(await panel.text()).toContain('Restart this session to get Pause')
+  expect(await panel.has('hand-old')).toBe(true); await panel.press('hold-old'); await w.advance(1000); const t = await panel.text(); expect(t).toContain('was not paused'); expect(t).not.toContain('Paused')
 })
 
 test('reopened under a new id, a session keeps its pause, its steps and its place', async () => {
@@ -216,7 +236,7 @@ test('handoff ends the reply under way, runs the command once in that session on
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const b = await busy(w, 'b'); await w.advance(6000)
   await panel.press('hand-a'); await w.advance(60_000)
   expect(a.ranCommands).toEqual(['handoff']); expect(b.ranCommands).toEqual([]); expect(b.turn).toBeDefined()
-  expect(w.val('s:a').handoff.state).toBe('done'); const t = await panel.text(); expect(t).toContain('Handed off with 2 steps left'); expect(await panel.has('hold-a')).toBe(false)
+  expect(w.val('s:a').handoff.state).toBe('done'); expect(await panel.has('hold-a')).toBe(false); expect(await panel.has('hand-a')).toBe(false)
   const used = a.requests; await w.advance(600_000); expect(a.requests).toBe(used)
 })
 test('handoff on a paused session runs, then it is paused again', async () => {
@@ -257,7 +277,7 @@ test('alloff: one run hands off every running session, this one too, and leaves 
   await twice(w, panel, 'alloff'); await w.advance(90_000)
   expect([panel, a, b, c].map(p => p.ranCommands)).toEqual([['alloff'], [], [], []]); expect(panel.routes).toEqual(['press'])
   for (const id of ['panel', 'a', 'b']) expect(w.val('s:' + id).handoff?.state).toBe('done')
-  expect(w.val('s:c').handoff).toBeUndefined(); const t = await panel.text(); expect(t).toContain('Handed off with 2 steps left'); expect(await panel.has('hold-a')).toBe(false)
+  expect(w.val('s:c').handoff).toBeUndefined(); expect(await panel.has('hold-a')).toBe(false); expect(await panel.has('hand-a')).toBe(false)
   const used = [panel, a, b, c].map(p => p.requests); await w.advance(600_000); expect([panel, a, b, c].map(p => p.requests)).toEqual(used)
 })
 test('handall ends the reply under way and counts as yours, so it may start sessions', async () => {
@@ -280,10 +300,93 @@ test('a command that is on the disk but not in the list still runs, and your own
 test('typed by hand it reads as handed off too, and a wake-up that does nothing leaves it so', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); a.turn.isAborted = true; a.turn.stop?.(); await w.advance(1000)
   void a.typed('handoff'); await w.advance(60_000); expect(w.val('s:a').handoff.state).toBe('done')
-  void a.say('a job ended', 0); await w.advance(5000); expect(w.val('s:a').handoff.state).toBe('done'); expect(await panel.text()).toContain('Handed off')
+  void a.say('a job ended', 0); await w.advance(5000); expect(w.val('s:a').handoff.state).toBe('done'); expect(await panel.has('hand-a')).toBe(false)
   void a.say('carry on', 2); await w.advance(60_000); expect(w.val('s:a').handoff).toBeUndefined()
 })
 test('alloff leaves a paused session paused', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(6000); await panel.press('hold-a'); await w.advance(4000); const used = a.requests
   await twice(w, panel, 'alloff'); await w.advance(60_000); expect(a.requests).toBe(used); expect(w.val('s:a').hold.isStopped).toBe(true)
+})
+
+// ---- only what runs is shown ----
+const cards = async (p: any) => { const out: string[] = []; const f = (x: any): void => { const k = String(x?.props?.key ?? ''); if (k.startsWith('box-')) out.push(k.slice(4).replace(/^app:local_/, '')); (x?.children ?? []).forEach?.(f) }; f(await p.tree()); return out.sort() }
+/** Both buttons, on each card. */
+const bare = async (p: any, cols = 60) => { const bad: string[] = []; const f = (x: any): void => { const k = String(x?.props?.key ?? ''); if (k.startsWith('box-')) { const s = JSON.stringify(x, (q, v) => (q === 'source' ? undefined : v)); for (const b of ['hold-', 'hand-']) if (!s.includes(`"key":"${b}${k.slice(4)}"`)) bad.push(b + k.slice(4)) } (x?.children ?? []).forEach?.(f) }; f(await p.tree(cols)); return bad }
+test('an archived session goes within seconds, and does not come back when the app has 2000 others in its archive', async () => {
+  const w = new World(); const panel = await busy(w, 'panel'); await busy(w, 'a'); await busy(w, 'b'); await busy(w, 'c'); await busy(w, 'd'); await w.advance(6000)
+  expect(await cards(panel)).toEqual(['a', 'b', 'c', 'd', 'panel'])
+  await panel.press('hold-c'); await panel.press('hold-d'); await w.advance(4000)
+  for (const [id, isHard] of [['a', false], ['b', true], ['c', true]] as const) await w.archive(id, isHard)
+  await w.procs.get('d').quit(); w.procs.get('d').isDeleted = true
+  await w.advance(6000); expect(await cards(panel)).toEqual(['panel'])
+  w.oldOnes = Array.from({ length: 2000 }, (_, i) => ({ id: 'z' + i, lid: 'local_z' + i, isArchived: true, last: w.now + i }))
+  await w.advance(120_000); expect(await cards(panel)).toEqual(['panel'])
+  w.isMute = true; await w.advance(200_000); expect(await cards(panel)).toEqual(['panel'])
+  const later = await w.boot('later'); await w.advance(6000); expect(await cards(later)).toEqual(['panel'])
+})
+test('the last other session, archived: the app then answers in words, and its card still goes', async () => {
+  const w = new World(); const panel = await w.boot('panel'); await busy(w, 'a'); await w.advance(6000); expect(await cards(panel)).toEqual(['a'])
+  await w.archive('a', true); await w.advance(6000); expect(await cards(panel)).toEqual([]); expect(await panel.text()).toContain('Nothing is running')
+})
+test('finished, resting and closed sessions are not shown', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('go', 2); await w.advance(1000)
+  await a.tool('TodoWrite', { todos: [{ content: 'One', status: 'in_progress' }] }); await a.tool('TodoWrite', { todos: [{ content: 'One', status: 'completed' }] }); await w.advance(3000); expect(await cards(panel)).toEqual(['a'])
+  await w.advance(30_000); expect(await cards(panel)).toEqual([])
+  const b = await busy(w, 'b'); b.turn.isAborted = true; b.turn.stop?.(); await w.boot('c'); await w.advance(9000); expect(await cards(panel)).toEqual([])
+  const d = await busy(w, 'd'); await w.advance(6000); expect(await cards(panel)).toEqual(['d']); void d.quit(); d.isArchived = true; await w.advance(6000); expect(await cards(panel)).toEqual([])
+})
+test('a session that waits for you stays, and so does one with work in the background', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); a.ask('Which one?'); const b = await w.boot('b'); await b.shell('s1', 'npm run dev'); await w.advance(9000)
+  expect(await cards(panel)).toEqual(['a', 'b']); expect(await panel.text()).toContain('In the background: npm run dev'); expect(await bare(panel)).toEqual([])
+})
+test('while the app gives no list: running and paused ones stay, one it had archived does not return', async () => {
+  const w = new World(); const panel = await w.boot('panel'); await busy(w, 'a'); await busy(w, 'b'); await busy(w, 'x'); await w.advance(6000); await panel.press('hold-b'); await w.advance(4000)
+  await w.archive('x', true); await w.advance(6000); w.isMute = true; await w.advance(150_000); expect(await cards(panel)).toEqual(['a', 'b'])
+  w.isMute = false; await w.advance(6000); expect(await cards(panel)).toEqual(['a', 'b'])
+})
+test('a session that never learned its id in the app has one card, and it goes with it', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a', { noSelf: true } as any); void a.say('Do a'); await w.advance(9000); expect(await cards(panel)).toEqual(['a'])
+  await w.archive('a', true); await w.advance(90_000); expect(await cards(panel)).toEqual([])
+})
+// ---- both buttons, on every card ----
+test('every card carries both buttons, in every state and width', async () => {
+  const w = new World(); const panel = await busy(w, 'panel'); const a = await busy(w, 'a'); await busy(w, 'b'); await busy(w, 'c'); const d = await busy(w, 'd'); d.ask('Which?'); await busy(w, 'e', { stubborn: 99 }); const p = w.plain('p'); void p.say('x'); await busy(w, 'cut')
+  await w.advance(9000); await panel.press('hold-b'); await panel.press('hold-e'); await panel.press('hand-c'); w.procs.get('cut').kill()
+  for (let i = 0; i < 40; i++) { await w.advance(700); for (const cols of [30, 38, 62, 110]) expect(await bare(panel, cols)).toEqual([]) }
+  await w.advance(100_000); expect(await bare(panel)).toEqual([]); expect(await cards(panel)).toContain('cut'); void a
+})
+test('a session without this mod: Pause really stops it, Resume sets it going, handoff reaches it', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); expect(await cards(panel)).toEqual(['p'])
+  await panel.press('hold-app:local_p'); await w.advance(1000); expect(p.turn).toBeUndefined(); expect(await panel.text()).toContain('Paused')
+  const used = p.requests; await w.advance(300_000); expect(p.requests).toBe(used); expect(await cards(panel)).toEqual(['p'])
+  await panel.press('hold-app:local_p'); await w.advance(3000); expect(p.turn).toBeDefined(); expect(p.prompts.at(-1)).toContain('Carry on exactly where you left off'); expect(await panel.text()).not.toContain('Paused')
+  await panel.press('hand-app:local_p'); await w.advance(3000); expect(p.prompts.at(-1)).toContain('/handoff'); expect(w.stops).toEqual(['p', 'p'])
+  w.refuse = true; await w.advance(9000); await panel.press('hold-app:local_p'); await w.advance(1000); const t = await panel.text(); expect(t).toContain('was not paused: not allowed'); expect(t).not.toContain('Paused'); expect(p.turn).toBeDefined()
+})
+test('paused through the app, it stays paused when it opens again with this mod in it', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); await panel.press('hold-app:local_p'); await w.advance(2000); p.kill()
+  const q = await w.boot('p'); await w.advance(6000); void q.say('hello'); await w.advance(20_000); expect(q.requests).toBe(0); expect(await cards(panel)).toEqual(['p']); expect(await panel.text()).toContain('Paused')
+  await panel.press('hold-p'); await w.advance(9000); expect(q.requests).toBeGreaterThan(0)
+})
+test('one that ignores Pause is stopped by the app, and only then called paused', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a', { isDeaf: true } as any); await w.advance(6000); await panel.press('hold-a'); await w.advance(3000); expect(await panel.text()).not.toContain('Paused'); expect(a.turn).toBeDefined()
+  await w.advance(16_000); expect(w.stops).toEqual(['a']); expect(a.turn).toBeUndefined(); expect(await panel.text()).toContain('Paused')
+})
+// ---- a number for everything ----
+const numbers = async (p: any) => { const bad: string[] = []; const f = (x: any): void => { const k = String(x?.props?.key ?? ''); if (k.startsWith('box-')) { const s = JSON.stringify(x, (q, v) => (q === 'source' ? undefined : v)); if (!/~\d+ (min|h)|under 1 min/.test(s)) bad.push(k) } (x?.children ?? []).forEach?.(f) }; f(await p.tree()); return bad }
+test('every running session has minutes from its first second to its last, with or without steps or this mod', async () => {
+  const waits: number[] = []
+  for (let k = 0; k < 10; k++) for (const kind of ['a', 'p']) {
+    const w = new World(); const panel = await w.boot('panel'); const x = kind === 'a' ? await w.boot('a') : w.plain('p'); await w.advance(10_000 + k * 430); void x.say('Fix the login'); let t = 0
+    const id = kind === 'a' ? 'box-a' : 'box-app:local_p'
+    while (t < 9000 && !((await cards(panel)).includes(kind) && !(await numbers(panel)).includes(id))) { await w.advance(100); t += 100 }
+    waits.push(t); expect(t).toBeLessThanOrEqual(kind === 'a' ? 2000 : 6000); if (k === 9) console.log(kind === 'a' ? 'with the mod' : 'app only', 'first number after', Math.min(...waits.filter((_, i) => i % 2 === (kind === 'a' ? 0 : 1))), 'to', Math.max(...waits.filter((_, i) => i % 2 === (kind === 'a' ? 0 : 1))), 'ms')
+  }
+  const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('Fix the login'); const p = w.plain('p'); void p.say('x'); await w.advance(6000)
+  for (let i = 0; i < 60; i++) { await w.advance(20_000); expect(await numbers(panel)).toEqual([]) }
+  await plan(a); await w.advance(3000); expect(await numbers(panel)).toEqual([]); expect(await panel.text()).toContain('Test it')
+  await a.tool('TodoWrite', { todos: [{ content: 'Read it', status: 'completed' }, { content: 'Build the new scanner', status: 'in_progress' }, { content: 'Test it', status: 'pending' }, { content: 'Ship it', status: 'pending' }] })
+  for (let i = 0; i < 200; i++) { await w.advance(60_000); if (i % 20 === 0) expect(await numbers(panel)).toEqual([]) }
+  await a.tool('TodoWrite', { todos: ['Read it', 'Build the new scanner', 'Test it', 'Ship it'].map(content => ({ content, status: 'completed' })) }); await w.advance(9000); expect(await numbers(panel)).toEqual([])
+  a.ask('Which?'); await w.advance(9000); expect(await numbers(panel)).toEqual([])
 })

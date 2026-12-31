@@ -29,6 +29,8 @@ export type Learned = {
   steps: Sample[]
   /** Log active ms of whole turns, for sessions without a step list. */
   turns: number[]
+  /** The same, with what was asked: words as numbers, never as text. */
+  replies?: Sample[]
   /** Past predictions, scored once their list was finished. */
   scores: Score[]
   /** Steps lists had at first, and steps added to them later. */
@@ -38,8 +40,9 @@ export type Learned = {
 export const emptyLearned = (): Learned => ({ v: 1, steps: [], turns: [], scores: [], first: 0, added: 0 })
 
 export type Range = { lo: number; mid: number; hi: number }
-/** What an estimate rests on. `none` is shown as words, never as a number. */
-export type Basis = 'session' | 'history' | 'turns' | 'none'
+/** What an estimate rests on. `guess`: nothing of yours yet, only a common length for such work.
+ * `tail`: every step is ticked and the reply is being finished. `none`: nothing is left to time. */
+export type Basis = 'session' | 'history' | 'turns' | 'tail' | 'guess' | 'none'
 export type Estimate = {
   basis: Basis
   total?: Range
@@ -49,6 +52,8 @@ export type Estimate = {
   steps: Record<number, Range>
   finished: number
   history: number
+  /** Little or nothing of yours behind it: shown as a first guess. */
+  isRough: boolean
   /** The current step has run past what 9 in 10 like it take. */
   isLong: boolean
 }
@@ -223,14 +228,14 @@ export const isMeasured = (s: Step) => s.status === 'done' && !s.isBatch && s.a 
 
 /**
  * Time left for a list of steps at `now` on the session's working clock.
- * Gives no number until there is a finished step here or three in your history.
+ * Always gives numbers while a step is open. `isRough` says when little is behind them.
  */
 export function estimate(steps: Step[], now: number, l: Learned): Estimate {
   const p = priorOf(l)
   const done = steps.filter(isMeasured)
   const open = steps.filter(s => s.status === 'now' || s.status === 'todo')
-  const none: Estimate = { basis: 'none', steps: {}, finished: done.length, history: p.n, isLong: false }
-  if (open.length === 0 || (done.length === 0 && p.n < 3)) return none
+  const none: Estimate = { basis: 'none', steps: {}, finished: done.length, history: p.n, isRough: false, isLong: false }
+  if (open.length === 0) return none
 
   // This session's pace, from its own finished steps. Later ones count a little more,
   // and one extreme step cannot drag it far.
@@ -267,7 +272,8 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
         const passed = phi((Math.log(spent) - m) / p.within)
         longP += passed / DRAWS
         left = Math.exp(m + p.within * probit(Math.min(0.9999, passed + (1 - passed) * rnd()))) - spent
-        left = Math.max(left, 1000)
+        // Far past anything seen before, what is left grows with what has gone by.
+        left = Math.max(left, passed > 0.99 ? spent * 0.3 * rnd() : 1000)
       } else left = Math.exp(m + p.within * probit(rnd()))
       each[i]!.push(left)
       t += left
@@ -281,23 +287,58 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
   open.forEach((s, i) => (out[s.id] = adjust(spreadOf(each[i]!), { shift: c.shift, stretch: 1 }, 0.5)))
   const raw = spreadOf(totals)
   return {
-    basis: done.length > 0 ? 'session' : 'history',
+    basis: done.length > 0 ? 'session' : p.n >= 3 ? 'history' : 'guess',
     total: adjust(raw, c),
     raw,
     steps: out,
     finished: done.length,
     history: p.n,
+    isRough: done.length + p.n / 5 < 2,
     isLong: open.some(s => s.status === 'now') && longP > 0.9,
   }
 }
 
-/** Time left in a turn with no step list: how much longer turns that lasted this long went on. */
-export function estimateTurn(spent: number, l: Learned): Estimate {
-  const none: Estimate = { basis: 'none', steps: {}, finished: 0, history: l.turns.length, isLong: false }
-  const rest = up(l.turns.map(Math.exp).filter(t => t > spent).map(t => t - spent))
-  if (l.turns.length < 12 || rest.length < 5) return none
-  return { ...none, basis: 'turns', total: { lo: at(rest, 0.1), mid: at(rest, 0.5), hi: at(rest, 0.9) } }
+/** What is left of something whose log length is around `m`, give or take `sd`, after `spent`. It never reaches zero. */
+function rest(spent: number, m: number, sd: number): Range {
+  const passed = spent > 1000 ? Math.min(0.9995, phi((Math.log(spent) - m) / sd)) : 0
+  const left = (q: number) => Math.max(5000, passed > 0.99 ? spent * 0.3 * q : 0, Math.exp(m + sd * probit(passed + (1 - passed) * q)) - Math.max(0, spent))
+  return { lo: left(0.1), mid: left(0.5), hi: left(0.9) }
 }
+const REPLY0 = Math.log(5 * MIN)
+const replyCache = new WeakMap<Learned, { mean: (k: number, w: number[]) => number; sd: number; n: number }>()
+function replyPrior(l: Learned) {
+  const hit = replyCache.get(l)
+  if (hit) return hit
+  const all = l.replies ?? []
+  // Lengths learned before the words were kept still say how long your replies run.
+  const y = all.length >= l.turns.length ? all.map(x => x.y) : l.turns
+  const n = y.length
+  const mu = (6 * REPLY0 + y.reduce((s, v) => s + v, 0)) / (6 + n)
+  const near = (k: number, w: number[]) => {
+    let top = 6 * mu
+    let low = 6
+    for (const x of all) {
+      const shared = w.length ? x.w.filter(v => w.includes(v)).length / Math.sqrt(w.length * Math.max(1, x.w.length)) : 0
+      const g = 2 * shared * shared + (x.k === k ? 0.15 : 0)
+      top += g * x.y
+      low += g
+    }
+    return top / low
+  }
+  const p = { mean: near, sd: Math.sqrt((8 * 1.2 ** 2 + y.reduce((s, v) => s + (v - mu) ** 2, 0)) / (8 + n)), n }
+  replyCache.set(l, p)
+  return p
+}
+
+/** Time left in a reply with no step list, from how long replies to similar requests ran. */
+export function estimateTurn(spent: number, l: Learned, asked: { k: number; w: number[] } = { k: -1, w: [] }): Estimate {
+  const p = replyPrior(l)
+  return { basis: p.n >= 3 ? 'turns' : 'guess', steps: {}, finished: 0, history: p.n, isRough: p.n < 12, isLong: false, total: rest(spent, p.mean(asked.k, asked.w), p.sd) }
+}
+
+/** Every step is ticked and the reply still runs: the checks and the last words. */
+export const estimateTail = (since: number, finished: number): Estimate =>
+  ({ basis: 'tail', steps: {}, finished, history: 0, isRough: true, isLong: false, total: rest(since, Math.log(1.2 * MIN), 1) })
 
 // ---- learning ----
 
@@ -306,8 +347,10 @@ export function learnSteps(l: Learned, steps: Step[], group: number): Learned {
   const fresh = steps.filter(isMeasured).map(s => ({ k: kindOf(s.text), w: wordsOf(s.text), y: Math.log(s.b! - s.a!), g: group }))
   return fresh.length === 0 ? l : { ...l, steps: [...l.steps, ...fresh].slice(-KEEP) }
 }
-export function learnTurn(l: Learned, ms: number): Learned {
-  return ms < 3000 ? l : { ...l, turns: [...l.turns, Math.log(ms)].slice(-300) }
+export function learnTurn(l: Learned, ms: number, asked = ''): Learned {
+  if (ms < 3000) return l
+  const y = Math.log(ms)
+  return { ...l, turns: [...l.turns, y].slice(-300), replies: [...(l.replies ?? []), { k: kindOf(asked), w: wordsOf(asked), y, g: 0 }].slice(-300) }
 }
 export type Guess = { at: number; raw: Range; shown: Range }
 /** Scores the predictions made along the way, once the whole list is finished. */

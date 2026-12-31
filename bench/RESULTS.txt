@@ -1,6 +1,14 @@
 steady work                ours x1.50 | median step x1.81 | average step x1.76 | history median x1.97 | range held 78% | hi/lo x4.6 | n 34664 | no number 0%
 typical work               ours x1.63 | median step x1.94 | average step x1.93 | history median x2.06 | range held 78% | hi/lo x6.0 | n 34664 | no number 0%
-  first 5 sessions         ours x1.75 | median step x1.94 | average step x1.94 | history median x2.39 | range held 75% | hi/lo x7.1 | n 3198 | no number 3%
+  first 5 sessions         ours x1.75 | median step x1.94 | average step x1.94 | history median x2.39 | range held 74% | hi/lo x7.1 | n 3198 | no number 0%
   after 20 sessions        ours x1.61 | median step x1.94 | average step x1.93 | history median x2.02 | range held 78% | hi/lo x5.7 | n 19550 | no number 0%
   last third of the work   ours x1.68 | median step x1.98 | average step x2.14 | history median x2.11 | range held 84% | hi/lo x8.5 | n 13233 | no number 0%
 erratic work               ours x1.83 | median step x2.29 | average step x2.28 | history median x2.30 | range held 78% | hi/lo x9.1 | n 34664 | no number 0%
+
+lists, typical work, by moment (every moment has a number: true)
+very first session     start: off x1.81, by 26.0 min, range held 87%, n 60 | middle: off x1.54, by 9.1 min, range held 87%, n 204 | last tenth: off x2.52, by 2.6 min, range held 81%, n 104
+after 20 sessions      start: off x1.73, by 21.4 min, range held 74%, n 1500 | middle: off x1.52, by 9.2 min, range held 79%, n 5715 | last tenth: off x1.96, by 2.2 min, range held 81%, n 2625
+
+replies with no step list
+first three replies    start: off x2.34, by 3.3 min, range held 78%, n 180 (average reply x2.55) | middle: off x2.51, by 3.0 min, range held 81%, n 180 (average reply x7.05) | last tenth: off x17.47, by 5.4 min, range held 13%, n 180 (average reply x5.48)
+after 20 replies       start: off x2.05, by 2.6 min, range held 82%, n 3600 (average reply x2.32) | middle: off x2.05, by 2.2 min, range held 87%, n 3600 (average reply x4.63) | last tenth: off x13.62, by 4.9 min, range held 18%, n 3600 (average reply x10.73)

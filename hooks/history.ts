@@ -13,39 +13,46 @@ export const groupOf = (id: string) => {
   return h
 }
 
-export function replayFile(l: Learned, text: string, id: string): Learned {
+/** Where a session stands, read from its own file. */
+export type Standing = { steps: Step[]; first: number; ms: number; turn: number; asked: string; at: number }
+
+/** Takes a session file line by line, so a long one can be read in small portions. */
+export function replayer(l: Learned, id: string, isLearning = true) {
   let steps: Step[] = []
   let ms = 0
   let last = 0
   let turn = 0
   let first = 0
+  let asked = ''
   let guesses: Guess[] = []
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>()
   const close = () => {
     if (steps.length > 0 && first > 0 && steps.every(s => s.status === 'done' || s.status === 'skip')) {
-      l = learnPlan(learnSteps(l, steps, groupOf(id)), guesses, ms, first, steps.length)
+      if (isLearning) l = learnPlan(learnSteps(l, steps, groupOf(id)), guesses, ms, first, steps.length)
       first = 0
       guesses = []
     }
   }
-  for (const line of text.split('\n')) {
-    if (!line.includes('"timestamp"')) continue
+  const feed = (line: string) => {
+    if (!line.includes('"timestamp"')) return
     let e: any
     try {
       e = JSON.parse(line)
     } catch {
-      continue
+      return
     }
     const t = Date.parse(e.timestamp)
-    if (e.isSidechain || !Number.isFinite(t) || (e.type !== 'user' && e.type !== 'assistant')) continue
-    const blocks: any[] = Array.isArray(e.message?.content) ? e.message.content : []
+    if (e.isSidechain || !Number.isFinite(t) || (e.type !== 'user' && e.type !== 'assistant')) return
+    const said = e.message?.content
+    const blocks: any[] = Array.isArray(said) ? said : []
     const results = blocks.filter(b => b?.type === 'tool_result')
     const isPerson = e.type === 'user' && results.length === 0 && !e.isMeta
     const isWait = results.some(b => WAITS.has(calls.get(b.tool_use_id)?.name ?? ''))
     if (last > 0 && t > last && !isPerson && !isWait) ms += Math.min(t - last, GAP)
     if (isPerson) {
-      if (ms > turn) l = learnTurn(l, ms - turn)
+      if (isLearning && ms > turn) l = learnTurn(l, ms - turn, asked)
       turn = ms
+      asked = (typeof said === 'string' ? said : blocks.map(b => b?.text ?? '').join(' ')).slice(0, 400)
     }
     last = Math.max(last, t)
     for (const b of blocks) if (b?.type === 'tool_use') calls.set(b.id, { name: String(b.name), input: b.input ?? {} })
@@ -57,12 +64,19 @@ export function replayFile(l: Learned, text: string, id: string): Learned {
       steps = applyTool(steps, c.name, c.input, text, ms)
       if (steps === before) continue
       if (first === 0 || steps.every(s => s.status === 'todo')) first = steps.length
+      if (!isLearning) continue
       const g = estimate(steps, ms, l)
       if (g.total && g.raw) guesses.push({ at: ms, raw: g.raw, shown: g.total })
       close()
     }
   }
-  return l
+  return { feed, learned: () => l, standing: (): Standing => ({ steps, first: first || steps.length, ms, turn, asked, at: last }) }
+}
+
+export function replayFile(l: Learned, text: string, id: string): Learned {
+  const r = replayer(l, id)
+  for (const line of text.split('\n')) r.feed(line)
+  return r.learned()
 }
 
 /** `files` oldest first, so each one is predicted only from what came before it. */

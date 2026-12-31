@@ -11,6 +11,8 @@ export type Beat = {
   lid?: string
   title: string
   folder: string
+  /** The whole folder path, to find the session in the app's list before its id there is known. */
+  cwd?: string
   model?: string
   state: 'work' | 'ask' | 'rest' | 'done' | 'hold'
   hold?: Hold
@@ -36,6 +38,12 @@ export type Beat = {
   first: number
   doing?: { what: string; since: number }
   helpers: number
+  /** What the present reply is about, for its length: words as numbers, never as text. */
+  asked?: { k: number; w: number[] }
+  /** Runs without this mod, and its steps come from its own file. */
+  isRead?: boolean
+  /** Commands and watches still running in the background, in a few words each. */
+  jobs?: string[]
   ctx?: number
   limits?: { kind: string; pct: number }[]
 }

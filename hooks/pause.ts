@@ -51,5 +51,9 @@ export function resumeText(b: Beat, wasClosed: boolean): string {
   return out.join('\n')
 }
 
+/** Sent through the app to a session that cannot hear the button itself. */
+export const handoffText = (name: string) =>
+  `The person at this computer pressed handoff for this session in the Lanterns panel. Stop the present work and run the /${name} command now: load it with the Skill tool (skill "${name}") and follow it in full.`
+
 /** A task that cannot be stopped because it is already over counts as stopped. */
 export const isOver = (reason: string) => /not (found|running)|no (such |running )?task|already|completed|finished|does(n't| not) exist/i.test(reason)

@@ -3,9 +3,12 @@ import { emptyLearned, estimate, estimateTurn, lastOf } from '../hooks/estimate'
 import { replayAll } from '../hooks/history'
 import { applyTool } from '../hooks/plan'
 
-test('no evidence, no number', async () => {
-  expect(estimate([{ id: 1, text: 'Build', status: 'now', a: 0 }], 60_000, emptyLearned()).basis).toBe('none')
-  expect(estimateTurn(60_000, emptyLearned()).total).toBeUndefined()
+test('no evidence: a number at once, marked as a first guess', async () => {
+  const e = estimate([{ id: 1, text: 'Build', status: 'now', a: 0 }, { id: 2, text: 'Test', status: 'todo' }], 60_000, emptyLearned())
+  expect(e.basis).toBe('guess'); expect(e.isRough).toBe(true); expect(e.total!.mid).toBeGreaterThan(60_000); expect(Object.keys(e.steps).length).toBe(2)
+  for (const spent of [0, 60_000, 3_600_000, 40 * 3_600_000]) expect(estimateTurn(spent, emptyLearned()).total!.mid).toBeGreaterThan(20_000)
+  for (const m of [5, 60, 600]) expect(estimate([{ id: 1, text: 'Build', status: 'now', a: 0 }], m * 60_000, emptyLearned()).total!.mid).toBeGreaterThan(60_000)
+  expect(estimateTurn(60_000, emptyLearned()).basis).toBe("guess")
 })
 test('less is left as steps finish, and a range is in order', async () => {
   let s = applyTool([], 'TodoWrite', { todos: ['Read a', 'Fix b', 'Test c', 'Test d'].map((content, i) => ({ content, status: i ? 'pending' : 'in_progress' })) }, '', 0)

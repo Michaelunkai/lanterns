@@ -1,0 +1,138 @@
+// Who belongs on the panel: sessions that run, wait for you, or that you paused. Plain functions.
+import type { Beat } from './beat'
+import type { Order } from './pause'
+import { STALE } from './view'
+
+/** One line of the desktop app's own list of open sessions. */
+export type Row = { lid: string; title: string; label: string; cwd: string; state: string; isRunning: boolean; at: number }
+/** What the app says of one session that its list left out. */
+export type Verdict = 'open' | 'gone' | 'unknown'
+/** A pause of a session that runs without this mod, kept under the app's id. */
+export type AppHold = { at: number; title: string; tries: number }
+
+export const appId = (lid: string) => 'app:' + lid
+export const isApp = (b: { id: string }) => b.id.startsWith('app:')
+const flat = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+export const isAtWork = (r: Row) => r.isRunning || r.state === 'working' || r.state === 'needs_input'
+
+/** The app answers with a list, or in words when no other session is open. Anything else is no answer. */
+export function rowsOf(text: string): Row[] | undefined {
+  const i = text.indexOf('[')
+  if (i < 0) return /\bno\b[^.]*\bsessions?\b/i.test(text) ? [] : undefined
+  try {
+    const list = JSON.parse(text.slice(i, text.lastIndexOf(']') + 1))
+    if (!Array.isArray(list)) return undefined
+    return list.filter(r => r?.sessionId && r.isArchived !== true && r.sideChat !== true).map((r): Row => ({
+      lid: String(r.sessionId), title: String(r.title ?? 'Session'), label: String(r.label ?? r.title ?? 'Session'), cwd: String(r.cwd ?? ''),
+      state: String(r.state ?? ''), isRunning: r.isRunning === true, at: Date.parse(r.lastActivityAt) || 0,
+    }))
+  } catch {
+    return undefined
+  }
+}
+
+/** The app's word on one session: archived, deleted, or still there. */
+export function verdictOf(text: string): Verdict {
+  const i = text.indexOf('{')
+  if (i >= 0) {
+    try {
+      const s = JSON.parse(text.slice(i, text.lastIndexOf('}') + 1))
+      if (s?.sessionId) return s.isArchived === true ? 'gone' : 'open'
+    } catch {
+      // not the session itself
+    }
+  }
+  return /not found|no (such )?session|does(n't| not) exist|unknown session|deleted|archived/i.test(text) ? 'gone' : 'unknown'
+}
+
+export type World = {
+  now: number
+  self: string
+  beats: Beat[]
+  /** The app's open sessions, or undefined while it gives no answer. The asking session is never in it. */
+  rows: Row[] | undefined
+  /** Since when the app has called a session idle. */
+  idle: Map<string, number>
+  /** Since when the app has shown a session at work. */
+  busy: Map<string, number>
+  verdicts: Map<string, Verdict>
+  orders: Map<string, Order>
+  holds: Map<string, AppHold>
+}
+
+const KEEP = 24 * 3_600_000
+/** At work, waiting for you, or with helpers or background work. One that has handed off is over. */
+const isBusy = (b: Beat) => b.state === 'work' || (b.handoff?.state !== 'done' && (b.state === 'ask' || b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running'))
+const isNews = (b: Beat, now: number) => (b.handoff?.state === 'failed' || b.handoff?.state === 'missing') && now - b.moved < 60_000
+
+/** The cards to draw, and the sessions the app has to be asked about one by one. */
+export function roster(w: World): { show: Beat[]; ask: string[] } {
+  const show: Beat[] = []
+  const ask: string[] = []
+  const rows = new Map((w.rows ?? []).map(r => [r.lid, r]))
+  const taken = new Set<string>()
+  // A session that does not know its own id in the app yet is found by its folder.
+  const lids = new Set(w.beats.map(b => b.lid).filter(Boolean))
+  const rowFor = (b: Beat): Row | undefined => {
+    if (b.lid) return rows.get(b.lid)
+    if (b.id === w.self || w.now - b.at > STALE || !b.cwd) return undefined
+    const near = [...rows.values()].filter(r => !lids.has(r.lid) && !taken.has(r.lid) && flat(r.cwd) === flat(b.cwd!))
+    return near.length === 1 ? near[0] : near.find(r => isAtWork(r) === isBusy(b))
+  }
+  for (const b0 of w.beats) {
+    const isSelf = b0.id === w.self
+    const row = isSelf ? undefined : rowFor(b0)
+    if (b0.lid) taken.add(b0.lid)
+    if (row) taken.add(row.lid)
+    let b: Beat = row ? { ...b0, lid: row.lid, title: row.title || b0.title } : b0
+    const isGone = !isSelf && w.now - b.at > STALE
+    const app = row !== undefined && isAtWork(row)
+    // Where the app gave a list and this session is not in it, only the app's word on it counts.
+    const word: Verdict | 'asking' = isSelf || row ? 'open' : !w.rows || !b.lid ? 'unknown' : w.verdicts.get(b.lid) ?? 'asking'
+    const order = w.orders.get(b.id)
+    const held = b.lid && b.ver === undefined ? w.holds.get(b.lid) : undefined
+    if (held) b = { ...b, state: 'hold', hold: { at: held.at, isStopped: !app, isMidway: true, jobs: [], held: 0 } }
+    // It did not answer the pause itself, but the app has stopped it.
+    else if (order?.want === 'pause' && !b.hold && row && !app && w.now - order.at > 8000 && w.now - (w.idle.get(row.lid) ?? w.now) > 1000) b = { ...b, state: 'hold', helpers: 0, doing: undefined, since: undefined, hold: { at: order.at, isStopped: true, isMidway: true, jobs: [], held: 0 } }
+    const isCut = b.isCut === true || (isGone && b.isMid === true)
+    const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b)) || (!isGone && isNews(b, w.now)) || app
+    if (!isWanted) continue
+    if (b.lid && word !== 'open' && !isSelf && w.rows) ask.push(b.lid)
+    if (word === 'gone' || word === 'asking') continue
+    if (b.hold) show.push(b)
+    else if (isCut && !app) {
+      // Cut off by a crash or a restart: Resume still works, as long as the app has the session.
+      if (word === 'open' && !b.handoff && w.now - b.moved < KEEP) show.push(isSelf || !isGone ? b : { ...b, isCut: true })
+    } else if (!isGone && isBusy(b)) {
+      // The app has called it idle for a while and nothing in it moves: it has finished.
+      const isOver = row && !app && b.state === 'work' && b.helpers === 0 && !b.jobs?.length && w.now - b.moved > 45_000 && w.now - (w.idle.get(row.lid) ?? w.now) > 10_000
+      if (!isOver) show.push(b)
+    } else if (!isGone && isNews(b, w.now)) show.push(b)
+    else if (app && (isGone || w.now - b.moved > 8000)) show.push({ ...b, at: w.now, moved: Math.max(b.moved, row!.at), state: row!.state === 'needs_input' ? 'ask' : 'work', ask: row!.state === 'needs_input' ? 'It asked you something. Open it to answer.' : undefined, handoff: undefined, isCut: undefined, ...(isGone ? { ver: undefined } : {}) })
+  }
+  // Sessions the app runs that have written nothing here: the mod is not loaded in them.
+  for (const r of rows.values()) {
+    if (taken.has(r.lid)) continue
+    const held = w.holds.get(r.lid)
+    if (!held && !isAtWork(r)) continue
+    show.push(plainBeat(r, held, w.now, w.busy.get(r.lid)))
+  }
+  for (const [lid, held] of w.holds) {
+    if (rows.has(lid) || taken.has(lid)) continue
+    const word = w.rows ? w.verdicts.get(lid) ?? 'asking' : 'unknown'
+    if (w.rows && word !== 'open') ask.push(lid)
+    if (word === 'gone' || word === 'asking') continue
+    show.push(plainBeat({ lid, title: held.title, label: held.title, cwd: '', state: 'idle', isRunning: false, at: held.at }, held, w.now))
+  }
+  return { show, ask: [...new Set(ask)] }
+}
+
+function plainBeat(r: Row, held: AppHold | undefined, now: number, since?: number): Beat {
+  const isAsk = r.state === 'needs_input'
+  return {
+    v: 1, id: appId(r.lid), lid: r.lid, title: r.title, folder: r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? '', at: now, moved: r.at || now, startedAt: r.at || now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0,
+    since: held || isAsk ? undefined : since, isMid: isAtWork(r),
+    state: held ? 'hold' : isAsk ? 'ask' : 'work', ask: isAsk && !held ? 'It asked you something. Open it to answer.' : undefined,
+    ...(held ? { hold: { at: held.at, isStopped: !isAtWork(r), isMidway: true, jobs: [], held: 0 } } : {}),
+  }
+}

@@ -10,6 +10,8 @@ export function span(ms: number): string {
   const r = Math.round(m / 5) * 5 - h * 60
   return r === 0 ? `${h} h` : `${h} h ${r} min`
 }
+/** About how long, as shown on a card. */
+export const about = (ms: number): string => (ms / MIN < 0.75 ? 'under 1 min' : '~' + span(ms))
 export function range(r: Range): string {
   const lo = Math.max(1, Math.round(r.lo / MIN))
   const hi = Math.max(lo, Math.round(r.hi / MIN))

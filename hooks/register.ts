@@ -5,14 +5,16 @@
 // Nothing is added to what Claude reads and no model is called, so it costs no tokens.
 import type { Register } from 'claude-code'
 import type { Beat } from './beat'
-import { emptyLearned, estimate, learnPlan, learnSteps, learnTurn, type Guess, type Learned } from './estimate'
+import { emptyLearned, estimate, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned } from './estimate'
 import { applyTool, isPlanTool } from './plan'
 import { doing } from './words'
-import { draw, STALE, working, type Listed, type Model } from './view'
-import { groupOf, replayAll } from './history'
+import { draw, STALE, working, type Model } from './view'
+import { groupOf, replayer, type Standing } from './history'
+import { appId, isApp, roster, rowsOf, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned } from './demo'
-import { findCommand, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
+import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
+const VERSION = '0.3.0'
 const PANE = 'lanterns'
 const APP = 'mcp__ccd_session_mgmt__'
 const HUMAN = new Set(['AskUserQuestion', 'ExitPlanMode'])
@@ -22,12 +24,20 @@ const KEEP = 24 * HOUR
 let me: Beat | undefined
 let learned: Learned = emptyLearned()
 let beats: Beat[] = []
-let listed: Listed[] = []
-let titles = new Map<string, string>()
-let archived = new Set<string>()
+// What the app says: its open sessions, and its word on the ones its list left out.
+let rows: Row[] | undefined
+let rowsAt = 0
+let isAsking = false
+let verdicts = new Map<string, { word: Verdict; at: number }>()
+const idle = new Map<string, number>()
+/** Since when the app has shown a session at work, for the ones that keep no clock of their own. */
+const busy = new Map<string, number>()
+let holds = new Map<string, AppHold>()
+/** Steps and times of sessions that do not run this mod, read from their own files. */
+const standings = new Map<string, { at: number; s?: Standing }>()
+let lastAnswer = 'not asked yet'
 let look: 'dark' | 'light' = 'dark'
 let open = ''
-let showDone = false
 let demoSince = 0
 let isShown = false
 let isAuto = true
@@ -49,6 +59,8 @@ let turnId: string | undefined
 let tries = 0
 let isStopping = false
 let carry = ''
+/** What the present reply was asked, kept here only; its record holds word numbers. */
+let asked = ''
 let carryTries = 0
 let orders = new Map<string, Order>()
 const jobs = new Map<string, Job>()
@@ -82,6 +94,7 @@ async function save($: any, isUrgent = true) {
   wroteAt = now
   me.at = now
   me.isMid = turnId !== undefined
+  me.jobs = jobs.size > 0 ? [...jobs.values()].slice(0, 3).map(j => j.what.replace(/\s+/g, ' ').slice(0, 60)) : undefined
   try {
     await $.store.set('s:' + me.id, me)
   } catch (err) {
@@ -353,10 +366,60 @@ async function press($: any, list: Beat[], want: 'pause' | 'run') {
   quickUntil = at + 20_000
   for (const b of list) orders.set(b.id, { want, at })
   $.ui.invalidate('ui.render')
-  await Promise.all(list.map(b => $.store.set('p:' + b.id, { want, at })))
-  if (me && list.some(b => b.id === me!.id)) await obey($)
-  if (want === 'run') for (const b of list) if (b.id !== me?.id) $.clock.after(at - b.at > STALE ? 100 : 5000, () => void wake($, b, at).catch((err: unknown) => log($, String(err))))
+  // Sessions without this mod cannot hear a button. The app stops them and sets them going.
+  const far = list.filter(b => b.ver === undefined)
+  const near = list.filter(b => b.ver !== undefined)
+  await Promise.all(near.map(b => $.store.set('p:' + b.id, { want, at })))
+  if (me && near.some(b => b.id === me!.id)) await obey($)
+  for (const b of near) {
+    if (b.id === me?.id) continue
+    if (want === 'run') $.clock.after(at - b.at > STALE ? 100 : 5000, () => void wake($, b, at).catch((err: unknown) => log($, String(err))))
+    else $.clock.after(6000, () => void insist($, b, at).catch((err: unknown) => log($, String(err))))
+  }
+  await Promise.all(far.map(b => (want === 'pause' ? holdFar($, b, at) : runFar($, b))))
+  void readApp($)
   $.ui.invalidate('ui.render')
+}
+
+const tell = async ($: any, text: string, isBad = false) => { note = { text, isBad, at: await $.clock.now() } }
+
+/** Stops a session through the app. Returns why not, or undefined once the app has done it. */
+async function stopFar($: any, lid: string, title: string): Promise<string | undefined> {
+  const label = rows?.find(r => r.lid === lid)?.label ?? title
+  const r = await $.tool.call({ tool: APP + 'stop_session', session_id: lid, label }).catch((err: unknown) => ({ deny: String(err) }))
+  const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
+  return no === undefined || isOver(String(no)) ? undefined : String(no).slice(0, 140)
+}
+async function holdFar($: any, b: Beat, at: number) {
+  const no = b.lid ? await stopFar($, b.lid, b.title) : 'the app has no link to it yet'
+  orders.delete(b.id)
+  if (no !== undefined) return tell($, `"${b.title}" was not paused: ${no}. Open it and press Stop.`, true)
+  const held: AppHold = { at, title: b.title, tries: 0 }
+  holds.set(b.lid!, held)
+  await $.store.set('l:' + b.lid, held)
+}
+async function runFar($: any, b: Beat) {
+  const old = b.lid ? holds.get(b.lid) : undefined
+  // Taken off first: the message may start the session with this mod in it, which would pause itself again.
+  if (b.lid) await $.store.delete('l:' + b.lid)
+  const no = await message($, b, resumeText({ ...b, hold: b.hold && { ...b.hold, jobs: [] } }, false))
+  if (no === undefined) {
+    if (b.lid) holds.delete(b.lid)
+    orders.delete(b.id)
+    return
+  }
+  if (b.lid && old) await $.store.set('l:' + b.lid, old)
+  orders.delete(b.id)
+  await tell($, `"${b.title}" was not resumed: ${no}. Open it and write "continue".`, true)
+}
+/** A session that has not answered the pause by itself: the app stops it. */
+async function insist($: any, old: Beat, at: number) {
+  const order = (await $.store.get('p:' + old.id)) as Order | undefined
+  const b = (await $.store.get('s:' + old.id)) as Beat | undefined
+  if (order?.want !== 'pause' || order.at !== at || b?.hold || !old.lid) return
+  const no = await stopFar($, old.lid, old.title)
+  if (no !== undefined) await tell($, `"${old.title}" does not answer, and the app did not stop it: ${no}. Open it and press Stop.`, true)
+  else void readApp($)
 }
 
 async function pressHandoff($: any, b: Beat) {
@@ -364,8 +427,38 @@ async function pressHandoff($: any, b: Beat) {
   const ask: Ask = { cmd: 'handoff', at: await $.clock.now() }
   asks.set(b.id, ask)
   quickUntil = ask.at + 20_000
+  if (b.ver === undefined) return handFar($, b)
   await $.store.set('c:' + b.id, ask)
-  if (b.id === me?.id) await obey($)
+  if (b.id === me?.id) return obey($)
+  // Closed, or not answering: the app hands it the same request.
+  $.clock.after(ask.at - b.at > STALE ? 100 : 8000, () => void (async () => {
+    const c = await $.store.get('c:' + b.id, { isVersioned: true })
+    const mine = c?.value as Ask | undefined
+    if (!mine || mine.isTaken || mine.at !== ask.at) return
+    // A closed session loads this mod as it opens and takes the request itself.
+    if (ask.at - b.at > STALE) return handFar($, b, true)
+    if ((await $.store.set('c:' + b.id, { ...mine, isTaken: true }, { ifVersion: c.version }))?.isSet !== false) await handFar($, b)
+  })().catch((err: unknown) => log($, String(err))))
+}
+async function handFar($: any, b: Beat, isClosed = false) {
+  const name = await locate($, 'handoff')
+  if (!name) {
+    asks.delete(b.id)
+    return tell($, 'There is no /handoff command on this computer, so nothing was sent.', true)
+  }
+  const isBusyNow = rows?.some(r => r.lid === b.lid && (r.isRunning || r.state === 'working'))
+  if (b.lid && isBusyNow && !isClosed) await stopFar($, b.lid, b.title)
+  const no = await message($, b, handoffText(name))
+  if (no === undefined) {
+    if (b.lid) {
+      holds.delete(b.lid)
+      await $.store.delete('l:' + b.lid)
+    }
+    if (!isClosed) asks.delete(b.id)
+    return tell($, `/${name} was sent to "${b.title}".`)
+  }
+  asks.delete(b.id)
+  await tell($, `"${b.title}" did not take /${name}: ${no}. Open it and type /${name}.`, true)
 }
 
 /** A session that did not answer is closed: the app opens it again with a message. */
@@ -471,7 +564,7 @@ async function readBeats($: any) {
     else out.push(b)
   }
   beats = out
-  asks = new Map()
+  asks = new Map([...asks].filter(([id, a]) => isApp({ id }) && now - a.at < 20_000))
   for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('c:'))) {
     const ask = (await $.store.get(k)) as Ask | undefined
     if (ask && now - ask.at < 600_000) asks.set(k.slice(2), ask)
@@ -479,40 +572,127 @@ async function readBeats($: any) {
   }
   const said = ((await $.store.keys()) as string[]).filter(k => k.startsWith('p:'))
   const all2 = await Promise.all(said.map(k => $.store.get(k) as Promise<Order | undefined>))
-  orders = new Map()
+  orders = new Map([...orders].filter(([id, o]) => (isApp({ id }) || !said.includes('p:' + id)) && now - o.at < 30_000))
   for (let i = 0; i < said.length; i++) {
     const id = said[i]!.slice(2)
     if (all2[i] && out.some(b => b.id === id)) orders.set(id, all2[i]!)
     else if (id !== me?.id) await $.store.delete(said[i])
   }
+  const far = ((await $.store.keys()) as string[]).filter(k => k.startsWith('l:'))
+  const all3 = await Promise.all(far.map(k => $.store.get(k) as Promise<AppHold | undefined>))
+  holds = new Map(far.flatMap((k, i) => (all3[i] ? [[k.slice(2), all3[i]!] as [string, AppHold]] : [])))
   learned = ((await $.store.get('learned')) as Learned | undefined) ?? learned
   look = (await $.store.get('look')) === 'light' ? 'light' : 'dark'
 }
 
-/** Names and states from the desktop app itself. Its list leaves out the session that asks. */
+/** Asks the app which sessions are open. An archived or deleted one is not in that list, and its record here goes. */
 async function readApp($: any) {
+  if (isAsking) return
+  isAsking = true
   askedAt = await $.clock.now()
   try {
-    const rows = jsonIn(await $.tool.call({ tool: APP + 'list_sessions', include_archived: true, limit: 60 }), '[')
-    if (Array.isArray(rows)) {
-      titles = new Map(rows.map((r: any) => [String(r.sessionId), String(r.title ?? '')]))
-      archived = new Set(rows.filter((r: any) => r.isArchived).map((r: any) => String(r.sessionId)))
-      listed = rows
-        .filter((r: any) => !r.isArchived && (r.isRunning || r.state === 'working' || r.state === 'needs_input'))
-        .map((r: any): Listed => ({ lid: String(r.sessionId), title: String(r.title ?? 'Session'), link: String(r.link ?? ''), state: String(r.state ?? (r.isRunning ? 'working' : '')), at: Date.parse(r.lastActivityAt) || 0 }))
+    if (me) await readSelf($).catch((err: unknown) => log($, 'own session: ' + String(err)))
+    const text = await $.tool.call({ tool: APP + 'list_sessions', include_archived: false, limit: 500 }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err))
+    const got = rowsOf(text)
+    const now = await $.clock.now()
+    lastAnswer = got ? `${got.length} open` : text.slice(0, 80)
+    if (!got) return
+    rows = got
+    rowsAt = now
+    for (const r of got) {
+      verdicts.delete(r.lid)
+      if (r.isRunning || r.state === 'working' || r.state === 'needs_input') {
+        idle.delete(r.lid)
+        if (!busy.has(r.lid)) busy.set(r.lid, now)
+      } else {
+        busy.delete(r.lid)
+        if (!idle.has(r.lid)) idle.set(r.lid, now)
+      }
     }
-    if (me) {
-      const own = jsonIn(await $.tool.call({ tool: APP + 'get_session', session_id: 'self' }), '{')
-      const lid = String(own?.sessionId ?? own?.id ?? '')
-      const isFresh = (/^local_/.test(lid) && lid !== me.lid) || (own?.title && own.title !== me.title)
-      if (/^local_/.test(lid)) me.lid = lid
-      if (own?.title) me.title = String(own.title)
-      if (isFresh) await save($)
-      if (!me.lid) await findOwnFile($)
-      await adopt($)
+    for (const lid of roster(world(now)).ask) {
+      const old = verdicts.get(lid)
+      if (old && old.word !== 'unknown' && now - old.at < 60_000) continue
+      const word = verdictOf(await $.tool.call({ tool: APP + 'get_session', session_id: lid }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err)))
+      verdicts.set(lid, { word, at: now })
+      if (word === 'gone') await forget($, lid)
     }
-  } catch (err) {
-    log($, 'the app gave no session list: ' + String(err))
+    await readStandings($, now)
+  } finally {
+    isAsking = false
+    $.ui.invalidate('ui.render')
+  }
+}
+/** An archived or deleted session leaves nothing here that could bring its card back. */
+async function forget($: any, lid: string) {
+  for (const b of beats.filter(b => b.lid === lid && b.id !== me?.id)) for (const k of ['s:', 'p:', 'c:']) await $.store.delete(k + b.id)
+  await $.store.delete('l:' + lid)
+  beats = beats.filter(b => b.lid !== lid || b.id === me?.id)
+  holds.delete(lid)
+}
+async function readSelf($: any) {
+  if (!me) return
+  const own = jsonIn(await $.tool.call({ tool: APP + 'get_session', session_id: 'self' }), '{')
+  const lid = String(own?.sessionId ?? own?.id ?? '')
+  const isFresh = (/^local_/.test(lid) && lid !== me.lid) || (own?.title && own.title !== me.title)
+  if (/^local_/.test(lid)) me.lid = lid
+  if (own?.title) me.title = String(own.title)
+  if (isFresh) await save($)
+  if (!me.lid) await findOwnFile($)
+  if (!me.lid) return
+  await adopt($)
+  // Paused through the app before this mod ran here: from now on it keeps the pause itself.
+  const held = (await $.store.get('l:' + me.lid)) as AppHold | undefined
+  if (held) {
+    await $.store.delete('l:' + me.lid)
+    await $.store.set('p:' + me.id, { want: 'pause', at: held.at })
+  }
+}
+const world = (now: number) => ({
+  now, self: me?.id ?? '', beats: me ? [me, ...beats.filter(b => b.id !== me!.id)] : beats, rows: rows && now - rowsAt < 60_000 ? rows : undefined,
+  idle, busy, verdicts: new Map([...verdicts].map(([k, v]) => [k, v.word] as [string, Verdict])), orders, holds,
+})
+
+/** The session's own file names its transcript; the transcript tells its steps and how long they took. */
+async function standingOf($: any, lid: string, cwd: string): Promise<Standing | undefined> {
+  const root = slash(String((await $.session.info()).configRoot ?? '')) + '/projects'
+  for (const dir of await metaDirs($)) {
+    if (!(await $.fs.exists(`${dir}/${lid}.json`))) continue
+    const j = JSON.parse(String(await $.fs.read(`${dir}/${lid}.json`)))
+    const cli = String(j.cliSessionId ?? j.lastAssistantCliSessionId ?? '')
+    const path = `${root}/${String(j.cwd ?? cwd).replace(/[^A-Za-z0-9]/g, '-')}/${cli}.jsonl`
+    if (!/^[\w-]+$/.test(cli) || !(await $.fs.exists(path))) return undefined
+    return standIn($, path, cli)
+  }
+}
+async function standIn($: any, path: string, id: string): Promise<Standing | undefined> {
+  if (((await $.fs.stat(path)).size ?? 0) > 20_000_000) return undefined
+  const r = replayer(emptyLearned(), id, false)
+  await inPortions($, String(await $.fs.read(path)), r.feed)
+  return r.standing()
+}
+/** Reads a long text a little at a time, so the session it runs in stays quick. */
+async function inPortions($: any, text: string, feed: (line: string) => void) {
+  let i = 0
+  let n = 0
+  while (i < text.length) {
+    const j = text.indexOf('\n', i)
+    const end = j < 0 ? text.length : j
+    feed(text.slice(i, end))
+    n += end - i
+    i = end + 1
+    if (n > 400_000) {
+      n = 0
+      await new Promise<void>(done => $.clock.after(5, done))
+    }
+  }
+}
+async function readStandings($: any, now: number) {
+  if (!isShown) return
+  for (const b of roster(world(now)).show.filter(b => b.ver === undefined && b.lid).slice(0, 12)) {
+    const old = standings.get(b.lid!)
+    if (old && now - old.at < 20_000) continue
+    const s = await standingOf($, b.lid!, rows?.find(r => r.lid === b.lid)?.cwd ?? '').catch((err: unknown) => void log($, 'no file for a session: ' + String(err)))
+    standings.set(b.lid!, { at: now, s: s ?? old?.s })
   }
 }
 
@@ -538,40 +718,51 @@ async function adopt($: any) {
   }
 }
 
-let looked = 0
-/** Without an answer from the app, its own small file for this session names it (idea from Gearshift, MIT). */
-async function findOwnFile($: any) {
-  if (!me || looked++ > 3) return
+let dirs: string[] | undefined
+/** Where the app keeps one small file per session (idea from Gearshift, MIT). */
+async function metaDirs($: any): Promise<string[]> {
+  if (dirs) return dirs
+  const out: string[] = []
   const home = slash(String((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''))
   const local = slash(String((await $.env.get('LOCALAPPDATA')) ?? home + '/AppData/Local'))
-  for (const base of [local + '/Claude-Data', home + '/Library/Application Support/Claude']) {
+  const roaming = slash(String((await $.env.get('APPDATA')) ?? home + '/AppData/Roaming'))
+  for (const base of platform === 'windows' ? [local + '/Claude-Data', roaming + '/Claude'] : [home + '/Library/Application Support/Claude-Data', home + '/Library/Application Support/Claude']) {
     if (!(await $.fs.exists(base))) continue
-    const roots = [base, ...(await $.fs.list(base)).filter((d: any) => d.kind === 'dir' && d.name.startsWith('claude_')).map((d: any) => `${base}/${d.name}`)]
-    for (const r of roots) {
+    for (const r of [base, ...(await $.fs.list(base)).filter((d: any) => d.kind === 'dir' && d.name.startsWith('claude_')).map((d: any) => `${base}/${d.name}`)]) {
       const top = r + '/claude-code-sessions'
       if (!(await $.fs.exists(top))) continue
-      for (const a of await $.fs.list(top)) for (const b of a.kind === 'dir' ? await $.fs.list(`${top}/${a.name}`) : [])
-        for (const f of b.kind === 'dir' ? await $.fs.list(`${top}/${a.name}/${b.name}`) : []) {
-          if (!/^local_[\w-]+\.json$/.test(f.name)) continue
-          const text = String(await $.fs.read(`${top}/${a.name}/${b.name}/${f.name}`))
-          if (!text.includes(`"${me.id}"`)) continue
-          const j = JSON.parse(text)
-          me.lid = String(j.sessionId ?? f.name.slice(0, -5))
-          if (j.title) me.title = String(j.title)
-          return save($)
-        }
+      for (const a of await $.fs.list(top)) if (a.kind === 'dir') for (const b of await $.fs.list(`${top}/${a.name}`)) if (b.kind === 'dir') out.push(`${top}/${a.name}/${b.name}`)
+    }
+  }
+  return (dirs = out)
+}
+let looked = 0
+/** Without an answer from the app, its own small file for this session names it. */
+async function findOwnFile($: any) {
+  if (!me || looked++ > 1) return
+  for (const dir of await metaDirs($)) {
+    for (const f of (await $.fs.list(dir)).slice(-300)) {
+      if (!/^local_[\w-]+\.json$/.test(f.name)) continue
+      const text = String(await $.fs.read(`${dir}/${f.name}`))
+      if (!text.includes(`"${me.id}"`)) continue
+      const j = JSON.parse(text)
+      me.lid = String(j.sessionId ?? f.name.slice(0, -5))
+      if (j.title) me.title = String(j.title)
+      return save($)
     }
   }
 }
 
-/** Once per computer: learn from the sessions you already ran, so the first number means something. */
+/** Once per computer, at once: learn from the sessions you already ran, so the first numbers mean something. */
 async function readHistory($: any) {
-  const claim = await $.store.set('history', { at: await $.clock.now() }, { ifVersion: 0 })
-  if (claim?.isSet === false) return
+  const now = await $.clock.now()
+  const was = await $.store.get('history2', { isVersioned: true })
+  const old = was?.value as { at: number; isDone?: boolean } | undefined
+  if (old?.isDone || (old && now - old.at < 10 * 60_000)) return
+  if ((await $.store.set('history2', { at: now }, { ifVersion: was?.version ?? 0 }))?.isSet === false) return
   const root = slash(String((await $.session.info()).configRoot ?? '')) + '/projects'
-  if (!(await $.fs.exists(root))) return
   const files: { path: string; id: string; at: number; size: number }[] = []
-  for (const d of await $.fs.list(root)) {
+  if (await $.fs.exists(root)) for (const d of await $.fs.list(root)) {
     if (d.kind !== 'dir') continue
     for (const f of await $.fs.list(`${root}/${d.name}`)) {
       if (!f.name.endsWith('.jsonl')) continue
@@ -579,17 +770,32 @@ async function readHistory($: any) {
       files.push({ path: `${root}/${d.name}/${f.name}`, id: f.name.slice(0, -6), at: s.mtimeMs, size: s.size ?? 0 })
     }
   }
-  const newest = files.filter(f => f.id !== me?.id && f.size < 4_000_000).sort((a, b) => b.at - a.at).slice(0, 80).reverse()
-  let l = emptyLearned()
-  for (const f of newest) {
-    try {
-      l = replayAll([{ id: f.id, text: String(await $.fs.read(f.path)) }], l)
-    } catch {
-      // one unreadable file is no reason to stop
+  const newest = files.filter(f => f.id !== me?.id && f.size < 12_000_000).sort((a, b) => b.at - a.at).slice(0, 80)
+  // The latest few first, for a number within moments; then all of them, oldest first, as they happened.
+  const key = (x: { y: number; g: number }) => x.g + ':' + x.y
+  const start = ((await $.store.get('learned')) as Learned | undefined) ?? emptyLearned()
+  const known = new Set([...start.steps, ...(start.replies ?? [])].map(key))
+  for (const batch of newest.length > 12 ? [newest.slice(0, 8), newest] : [newest]) {
+    let l = emptyLearned()
+    for (const f of [...batch].reverse()) {
+      try {
+        const r = replayer(l, f.id)
+        await inPortions($, String(await $.fs.read(f.path)), r.feed)
+        l = r.learned()
+      } catch {
+        // one unreadable file is no reason to stop
+      }
     }
+    if (l.steps.length + l.turns.length === 0) continue
+    // These files hold what earlier versions had learned too, so they take its place. What was finished meanwhile stays.
+    await change($, had => {
+      const replies = [...(l.replies ?? []), ...(had.replies ?? []).filter(x => !known.has(key(x)))].slice(-300)
+      return { v: 1, steps: [...l.steps, ...had.steps.filter(x => !known.has(key(x)))].slice(-500), replies, turns: replies.map(x => x.y), scores: [...l.scores, ...had.scores].slice(-200), first: l.first, added: l.added }
+    })
+    for (const x of [...l.steps, ...(l.replies ?? [])]) known.add(key(x))
   }
-  await change($, now => ({ ...l, steps: [...l.steps, ...now.steps].slice(-500), turns: [...l.turns, ...now.turns].slice(-300), scores: [...l.scores, ...now.scores].slice(-200), first: l.first + now.first, added: l.added + now.added }))
-  log($, `learned from ${newest.length} past sessions: ${l.steps.length} steps`)
+  await $.store.set('history2', { at: now, isDone: true })
+  log($, `learned from ${newest.length} past sessions`)
 }
 
 // ---------- what a press does ----------
@@ -632,20 +838,39 @@ async function show($: any) {
 }
 
 function modelNow(now: number): Model {
-  if (demoSince > 0) return { now, orders: new Map(), asks: new Map(), armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, beats: demoBeats(now, demoSince, demoHeld), listed: [], learned: demoLearned(), look, open, self: '', showDone, isDemo: true, canOpen: true }
-  const mine = beats.filter(b => b.id !== me?.id && !(b.lid && archived.has(b.lid))).map(b => (b.lid && titles.get(b.lid) ? { ...b, title: titles.get(b.lid)! } : b))
-  const known = new Set([...mine, ...(me ? [me] : [])].map(b => b.lid))
-  return {
-    now, orders, asks, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, beats: me ? [me, ...mine] : mine, listed: listed.filter(l => !known.has(l.lid)), learned, look, open, self: me?.id ?? '', showDone, isDemo: false,
-    canOpen: platform === 'windows' || platform === 'macos',
-  }
+  const base = { now, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open }
+  if (demoSince > 0) return { ...base, orders: new Map(), asks: new Map(), beats: demoBeats(now, demoSince, demoHeld), learned: demoLearned(), self: '', isDemo: true, canOpen: true }
+  const show = roster(world(now)).show.map(b => {
+    const s = b.ver === undefined && b.lid ? standings.get(b.lid)?.s : undefined
+    if (!s) return b
+    // Its own file says where it stands; the clock runs on from the last line while it works.
+    const steps = b.steps.length > 0 && !isApp(b) ? b.steps : s.steps
+    return { ...b, isRead: true, steps, first: s.first, ms: s.ms, turn: s.turn, since: b.state === 'work' ? Math.min(now, s.at) : undefined, asked: { k: kindOf(s.asked), w: wordsOf(s.asked) } }
+  })
+  return { ...base, orders, asks, beats: show, learned, self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos' }
+}
+
+async function catchUp($: any, cwd: string) {
+  if (!me) return
+  const path = `${slash(String((await $.session.info()).configRoot ?? ''))}/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/${me.id}.jsonl`
+  if (!(await $.fs.exists(path))) return
+  const s = await standIn($, path, me.id)
+  if (!s || !me || me.steps.length > 0) return
+  const isMidTurn = turnId !== undefined
+  const isListOver = s.steps.every(x => x.status === 'done' || x.status === 'skip')
+  if (!(isMidTurn && isListOver)) Object.assign(me, { steps: s.steps, first: s.first })
+  me.ms = s.ms
+  me.turn = isMidTurn ? s.turn : s.ms
+  if (me.since !== undefined) me.since = await $.clock.now()
+  counted = new Set(me.steps.filter(x => x.status === 'done').map(x => x.id))
+  await save($)
 }
 
 async function setUp($: any) {
   if (isSetUp) return
   isSetUp = true
   try {
-    await $.command.register({ name: 'lanterns', description: 'Show every session and its time left', argumentHint: '[demo | auto on | auto off | forget]', immediate: true })
+    await $.command.register({ name: 'lanterns', description: 'Show every session and its time left', argumentHint: '[demo | check | auto on | auto off | forget]', immediate: true })
   } catch (err) {
     log($, String(err))
   }
@@ -657,6 +882,7 @@ async function setUp($: any) {
   me = old?.v === 1
     ? { ...old, ver: 2, since: undefined, helpers: 0, doing: undefined, state: old.state === 'done' || old.hold ? old.state : 'rest', isCut: old.isCut || (old.isMid && !old.hold && !old.handoff) || undefined, handoff: old.handoff && { ...old.handoff, state: old.handoff.state === 'running' ? 'done' : old.handoff.state }, ask: undefined, at: now }
     : { v: 1, ver: 2, id, title: folder || 'New session', folder, state: 'rest', at: now, moved: now, startedAt: now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0 }
+  me.cwd = cwd
   counted = new Set(me.steps.filter(s => s.status === 'done').map(s => s.id))
   // A pause outlives a restart: nothing runs in a session that has just opened, so it is stopped.
   const order = (await $.store.get('p:' + id)) as Order | undefined
@@ -680,16 +906,19 @@ async function setUp($: any) {
   // Sign of life, so a session that was closed mid-step does not look alive.
   $.clock.every(20_000, () => void save($))
   $.clock.every(500, () => obey($).catch((err: unknown) => log($, 'pause: ' + String(err))))
-  $.clock.after(1500, () => void readApp($))
+  $.clock.after(300, () => void readApp($).catch((err: unknown) => log($, String(err))))
+  // A list the store does not hold yet, such as one begun before this mod ran, is read from the session's own file.
+  if (me.steps.length === 0) $.clock.after(100, () => void catchUp($, cwd).catch((err: unknown) => log($, String(err))))
   $.clock.every(1000, async () => {
     if (dirty) await save($, false)
-    if (!isShown) return
     const t = await $.clock.now()
-    if (demoSince === 0 && t - readAt >= (t < quickUntil ? 900 : 3000)) await readBeats($)
-    if (demoSince === 0 && t - askedAt > 20_000) void readApp($)
+    if (me && !me.lid && t - askedAt > 5000) void readApp($).catch((err: unknown) => log($, String(err)))
+    if (!isShown) return
+    if (demoSince === 0 && t - readAt >= 900) await readBeats($)
+    if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))
     $.ui.invalidate('ui.render')
   })
-  $.clock.after(8000, () => void readHistory($).catch(err => log($, 'history: ' + String(err))))
+  $.clock.after(500, () => void readHistory($).catch(err => log($, 'history: ' + String(err))))
 }
 
 export const register: Register = (on: any) => {
@@ -762,6 +991,8 @@ export const register: Register = (on: any) => {
       me.moved = now
       clockOff(now)
       me.turn = me.ms
+      asked = String(e.text ?? '').slice(0, 400)
+      me.asked = { k: kindOf(asked), w: wordsOf(asked) }
       clockOn(now)
       // Until the app names it, a session goes by what you first asked of it.
       if (!me.lid && me.ms === 0 && String(e.text ?? '').trim()) me.title = String(e.text).trim().replace(/\s+/g, ' ').slice(0, 60)
@@ -890,7 +1121,7 @@ export const register: Register = (on: any) => {
       }
       await save($)
       const spent = me.ms - me.turn
-      if (e.reason === 'answer') await change($, l => learnTurn(l, spent)).catch((err: unknown) => log($, String(err)))
+      if (e.reason === 'answer') await change($, l => learnTurn(l, spent, asked)).catch((err: unknown) => log($, String(err)))
     }
     return next(e)
   })
@@ -923,6 +1154,22 @@ export const register: Register = (on: any) => {
       $.ui.toast('Everything it had learned about your pace is gone.')
       return {}
     }
+    if (a === 'check') {
+      await readApp($)
+      const now = await $.clock.now()
+      const w = world(now)
+      const shown = new Set(roster(w).show.map(b => b.id))
+      // States and counts only: no names, no folders, no text of yours.
+      const lines = [
+        `Lanterns ${VERSION}, ${platform}, app list: ${lastAnswer.replace(/[^\w ,.:()'-]/g, ' ')}, own id ${me?.lid ? 'known' : 'missing'}`,
+        ...(w.rows ?? []).map((r, i) => `app ${i + 1}: ${r.state || '-'}${r.isRunning ? ' running' : ''}, record ${w.beats.some(b => b.lid === r.lid) ? 'yes' : 'no'}`),
+        ...w.beats.map((b, i) => `record ${i + 1}: v${b.ver ?? 1} ${b.state}, seen ${Math.round((now - b.at) / 1000)}s ago, ${b.lid ? (w.rows?.some(r => r.lid === b.lid) ? 'in list' : verdicts.get(b.lid)?.word ?? 'not in list') : 'no app id'}, ${b.steps.length} steps, ${shown.has(b.id) ? 'shown' : 'hidden'}${b.id === me?.id ? ', this one' : ''}`),
+        `learned: ${learned.steps.length} steps, ${learned.turns.length} replies`,
+      ].slice(0, 80)
+      const did = await $.ui.copy({ text: lines.join('\n') }).catch(() => undefined)
+      $.ui.toast(did?.isCopied === false || did === undefined ? 'It could not reach the clipboard.' : 'Copied a short check of the panel. Paste it to Claude.')
+      return {}
+    }
     demoSince = a === 'demo' ? await $.clock.now() : 0
     readAt = 0
     await show($)
@@ -944,7 +1191,6 @@ export const register: Register = (on: any) => {
       jump: b => void jump($, b),
       say: (b, text) => void say($, b, text),
       look: () => { look = look === 'dark' ? 'light' : 'dark'; void $.store.set('look', look); redraw() },
-      done: () => { showDone = !showDone; redraw() },
       hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
       run: list => { void press($, list, 'run').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
       handoff: b => void pressHandoff($, b).then(redraw).catch((err: unknown) => log($, String(err))),

@@ -109,12 +109,11 @@ test('sessions from every folder show, with time left, and a press opens one', a
   expect(w.sent[0].session_id).toBe('local_a')
 })
 
-test('no number without anything to go on', async ($, on) => {
+test('without anything to go on it shows a number and calls it a first guess', async ($, on) => {
   world(on, { saved: { 's:a': beat('a', { steps: [{ id: 1, text: 'Read it', status: 'now', a: 0 }, { id: 2, text: 'Build', status: 'todo' }] }) } })
   await start($)
   const t = textIn(await (await $.ui.mount(PANE(60))).drawn())
-  expect(t).toContain('Timing…')
-  expect(t).not.toMatch(/~\d+ min/)
+  expect(t).toContain('first guess'); expect(t).toContain('~4 min')
 })
 
 test('it draws at every size, with none and with many', async ($, on) => {

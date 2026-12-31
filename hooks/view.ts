@@ -1,16 +1,14 @@
 // What the panel shows. Takes plain data, returns a tree; every press is handed in.
 import type { Beat } from './beat'
-import { estimate, estimateTurn, lastOf, record, type Estimate, type Learned, type Range } from './estimate'
+import { estimate, estimateTail, estimateTurn, kindOf, lastOf, wordsOf, record, type Estimate, type Learned, type Range } from './estimate'
 import { figure, gauge, glyph, horizon, segments, SPIRITS, unlit, type Look, type Mood } from './figures'
 import type { Ask, Order } from './pause'
-import { clock, modelName, range, span, ticking } from './words'
+import { isApp } from './roster'
+import { about, clock, modelName, range, span, ticking } from './words'
 
-/** A session the app lists but that runs without this mod (opened before it was installed). */
-export type Listed = { lid: string; title: string; link: string; state: string; at: number }
 export type Model = {
   now: number
   beats: Beat[]
-  listed: Listed[]
   /** What you last asked of each session: pause or run. */
   orders: Map<string, Order>
   asks: Map<string, Ask>
@@ -21,7 +19,6 @@ export type Model = {
   look: Look
   open: string
   self: string
-  showDone: boolean
   isDemo: boolean
   canOpen: boolean
 }
@@ -30,7 +27,6 @@ export type Acts = {
   jump: (b: { lid?: string; title: string }) => void
   say: (b: Beat, text: string) => void
   look: () => void
-  done: () => void
   leaveDemo: () => void
   hold: (list: Beat[]) => void
   run: (list: Beat[]) => void
@@ -51,19 +47,15 @@ export const working = (b: Beat, now: number) => b.ms + (b.since === undefined ?
 
 type Seen = { b: Beat; mood: Mood; est: Estimate; press: Press; kind: number; pct: number; done: number; total: number; isGone: boolean }
 
-/** Which button a card carries: pause it, resume it, or a wait for one of those. */
-export type Press = 'pause' | 'run' | 'pausing' | 'resuming' | 'old' | 'none'
+/** What the left button of a card does now: pause it, resume it, or wait for one of those. Every card has one. */
+export type Press = 'pause' | 'run' | 'pausing' | 'resuming'
 export function pressOf(b: Beat, now: number, order: Order | undefined): Press {
   const isGone = now - b.at > STALE
-  const isBusy = b.state === 'work' || b.state === 'ask' || b.helpers > 0
   // Fresh orders show at once; the session's own word decides after that.
   if (order?.want === 'run' && (b.hold || b.isCut) && now - order.at < 20_000) return 'resuming'
-  if (order?.want === 'pause' && !b.hold && !isGone && b.ver) return 'pausing'
+  if (order?.want === 'pause' && !b.hold && !isGone) return 'pausing'
   if (b.hold) return b.hold.isStopped || isGone ? 'run' : 'pausing'
-  if (b.handoff?.state === 'done' || (isGone && b.handoff)) return 'none'
-  if (b.isCut || (isGone && b.isMid)) return 'run'
-  if (isGone || !isBusy) return 'none'
-  return b.ver ? 'pause' : 'old'
+  return b.isCut || (isGone && b.isMid) ? 'run' : 'pause'
 }
 
 export function moodOf(b: Beat, now: number): { mood: Mood; isGone: boolean } {
@@ -72,7 +64,7 @@ export function moodOf(b: Beat, now: number): { mood: Mood; isGone: boolean } {
   if (b.state === 'done') return { mood: 'done', isGone }
   if (isGone) return { mood: 'rest', isGone }
   if (b.state === 'ask') return { mood: 'ask', isGone }
-  if (b.state === 'rest') return { mood: 'rest', isGone }
+  if (b.state === 'rest') return { mood: b.jobs?.length || b.helpers > 0 ? 'plain' : 'rest', isGone }
   return { mood: now - b.moved > QUIET ? 'quiet' : 'work', isGone }
 }
 
@@ -80,11 +72,18 @@ const cache = new Map<string, { key: string; est: Estimate }>()
 /** The estimate moves with the working clock; five seconds is finer than anything shown. */
 function estOf(b: Beat, now: number, l: Learned): Estimate {
   const t = working(b, now)
-  const key = [Math.floor(t / 5000), b.steps.map(s => s.id + s.status[0]! + (s.b ?? '')).join(), l.steps.length, l.scores.length, l.turns.length, b.turn].join('|')
+  const key = [Math.floor((b.jobs ? now - b.moved : t) / 5000), b.state, b.isMid, b.steps.map(s => s.id + s.status[0]! + s.text.length + (s.b ?? '')).join(), l.steps.length, l.scores.length, l.turns.length, b.turn, b.jobs?.length].join('|')
   const hit = cache.get(b.id)
   if (hit?.key === key) return hit.est
   const hasOpen = b.steps.some(s => s.status === 'now' || s.status === 'todo')
-  const est = hasOpen ? estimate(b.steps, t, l) : estimateTurn(t - b.turn, l)
+  const lastEnd = Math.max(0, ...b.steps.map(s => s.b ?? 0))
+  // Every session that runs gets a number. What little is behind it shows in `isRough`.
+  const est: Estimate =
+    hasOpen ? estimate(b.steps, t, l)
+    : b.state === 'rest' && b.jobs?.length ? { ...estimateTurn(Math.max(0, now - b.moved), l, { k: kindOf(b.jobs[0]!), w: wordsOf(b.jobs[0]!) }), isRough: true }
+    : b.state === 'ask' && !b.isMid ? { ...estimateTail(0, 0), basis: 'none', total: undefined }
+    : b.steps.length > 0 ? estimateTail(Math.max(0, t - lastEnd), b.steps.length)
+    : estimateTurn(t - b.turn, l, b.asked)
   cache.set(b.id, { key, est })
   return est
 }
@@ -142,7 +141,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const helds = seen.filter(s => s.mood === 'hold').length
   const canHold = seen.filter(s => s.press === 'pause').map(s => s.b)
   const canRun = seen.filter(s => s.press === 'run').map(s => s.b)
-  const dones = seen.filter(s => s.mood === 'done')
 
   // ---- the small form of a minimized pane ----
   if (placement === 'widget') {
@@ -161,19 +159,18 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     : all ? `${timed.length} of ${busy.length} done around ${clock(m.now + all.mid)}`
     : busy.length ? `${busy.length} ${busy.length === 1 ? 'session' : 'sessions'} at work`
     : helds ? `${helds} ${helds === 1 ? 'session' : 'sessions'} paused`
-    : dones.length ? 'Everything is done'
-    : seen.length + m.listed.length ? 'All quiet' : 'No sessions yet'
+    : seen.length ? 'Only background work' : 'Nothing is running'
   const sub = all
     ? `between ${clock(m.now + all.lo)} and ${clock(m.now + all.hi)}${asks ? ', once you answer' : ''}`
-    : busy.length ? 'Time left appears after the first finished step'
-    : helds ? 'Nothing runs until you press Resume' : 'Start a session and its lantern lights up here'
+    : busy.length ? 'Waiting for you'
+    : helds ? 'Nothing runs until you press Resume' : seen.length ? 'No session is on a reply right now' : 'A session shows here while it works, waits for you or is paused'
   const chip = (text: string, color: string) => row([T('●', { color, size: 'caption' }), T(text, { color: c.soft, size: 'footnote' })], { columnGap: 'xs' })
   const top = row(
     [
       col([
         T(headline, { color: c.text, size: 'title', weight: 'bold', tabular: true }),
         T(sub, { size: 'footnote', tabular: true }),
-        row([asks > 0 && chip(`${asks} ${asks === 1 ? 'needs' : 'need'} you`, '#FFB224'), works > 0 && chip(`${works} working`, SPIRITS[0]!.b), helds > 0 && chip(`${helds} paused`, '#8C9BFF'), dones.length > 0 && chip(`${dones.length} done`, '#3FCF8E')], { columnGap: 'md', flexWrap: 'wrap', marginTop: 'xs' }),
+        row([asks > 0 && chip(`${asks} ${asks === 1 ? 'needs' : 'need'} you`, '#FFB224'), works > 0 && chip(`${works} working`, SPIRITS[0]!.b), helds > 0 && chip(`${helds} paused`, '#8C9BFF')], { columnGap: 'md', flexWrap: 'wrap', marginTop: 'xs' }),
       ], { flexGrow: 1, flexShrink: 1 }),
       pill('look', m.look === 'dark' ? 'Light' : 'Dark', acts.look),
     ],
@@ -201,7 +198,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: 12, height: 12 }), Text({ color: isArmed ? ink : c.text, size: 'footnote', weight: 'semibold', wrap: 'truncate-end', children: [isArmed ? (isNarrow ? 'Press again' : `Press again: ${cmd}`) : cmd] })].filter(Boolean) })],
     })] })
   }
-  const commands = seen.length > 0 && Box({ flexDirection: 'row', columnGap: 'sm', children: [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')] })
+  const commands = Box({ flexDirection: 'row', columnGap: 'sm', children: [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')] })
   const said = m.note && T(m.note.text, { size: 'footnote', color: m.note.isBad ? c.slow : c.soft })
 
   // ---- the horizon ----
@@ -232,9 +229,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const hand = b.handoff
     const unheard = m.asks.get(b.id)
     const isAsked = unheard !== undefined && !unheard.isTaken && !hand
-    const big = hand?.state === 'done' && !isHeld ? 'Handed off' : s.press === 'pausing' ? 'Pausing…' : s.press === 'resuming' ? 'Resuming…' : isHeld ? 'Paused' : mood === 'done' ? 'Done' : left && (isBusy || s.total > s.done) ? `~${span(left.mid)}` : isBusy ? (b.steps.length ? 'Timing…' : 'No list yet') : 'Resting'
+    const big = hand?.state === 'done' && !isHeld ? 'Handed off' : s.press === 'pausing' ? 'Pausing…' : s.press === 'resuming' ? 'Resuming…' : isHeld ? 'Paused' : mood === 'done' ? 'Done' : left ? about(left.mid) : isAsk ? 'Needs you' : 'Stopped'
     const small =
-      isHeld ? (left ? `~${span(left.mid)} left` : '')
+      isHeld ? (left ? `${about(left.mid)} left` : '')
       : mood === 'done' ? `took ${span(working(b, m.now))}`
       : left ? range(left)
       : isBusy ? `${ticking(working(b, m.now) - b.turn)} so far` : ''
@@ -248,6 +245,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : hand?.state === 'done' && !isHeld ? (s.total > s.done ? `Handed off with ${s.total - s.done} steps left` : 'Handed off')
       : s.press === 'pausing' && !isHeld ? (askedFor > 15_000 ? 'It does not answer. Open it and press Stop.' : 'Asking it to stop')
       : isAsk ? (b.ask ?? 'Waiting for your answer')
+      : mood === 'plain' ? `In the background: ${b.jobs?.[0] ?? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'}`}`
+      : isBusy && b.ver === undefined && b.steps.length === 0 ? 'Its steps show here once the panel has loaded in it'
       : isHeld && s.press === 'pausing' ? (b.hold?.stuck ? `Still stopping: ${b.hold.stuck}` : 'Stopping its work and helpers')
       : now ? `${isHeld ? 'Stopped at step' : 'Step'} ${s.done + 1} of ${s.total}: ${now.text}`
       : isHeld ? 'Nothing runs until you resume'
@@ -260,7 +259,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
       : b.isCut ? 'Cut off in the middle. Resume picks it up.'
       : mood === 'quiet' ? `No sign of life for ${ticking(m.now - b.moved)}`
-      : isBusy && now ? [nowLeft ? (est.isLong ? 'this step runs longer than usual' : `this step ~${span(nowLeft.mid)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
+      : isBusy && now ? [nowLeft ? (est.isLong ? 'this step runs longer than usual' : `this step ${about(nowLeft.mid)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
+      : isBusy && est.basis === 'tail' ? 'Every step is ticked; finishing the reply'
+      : isBusy && b.steps.length === 0 && left ? 'No step list, so this is for the whole reply'
       : ''
     const marks = b.steps.filter(x => x.status !== 'skip').map(x => x.status as 'done' | 'now' | 'todo')
     const part = nowLeft ? (working(b, m.now) - (now!.a ?? 0)) / (working(b, m.now) - (now!.a ?? 0) + nowLeft.mid) : 0.1
@@ -284,6 +285,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
             ], { flexGrow: 1, flexShrink: 1, minWidth: 0, rowGap: 0 }),
             col([
               T(big, { color: isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : mood === 'rest' ? c.faint : m.look === 'dark' ? c.text : c.text, size: isNarrow ? 'body' : 'heading', weight: 'bold', tabular: true, wrap: 'truncate-end' }),
+              est.isRough && left && !isHeld && T('first guess', { size: 'caption', color: c.slow, wrap: 'truncate-end' }),
               small !== '' && T(small, { size: 'caption', color: c.faint, tabular: true, wrap: 'truncate-end' }),
             ], { alignItems: 'flex-end', flexShrink: 0 }),
           ], { columnGap: 'md' }),
@@ -293,44 +295,48 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       ],
     })
 
-    const toggle = s.press === 'pause' || s.press === 'run'
-      ? (() => {
-          const isRun = s.press === 'run'
-          const ink = isRun ? (m.look === 'dark' ? '#06331F' : '#FFFFFF') : c.text
-          return Button({
-            key: `hold-${b.id}`, label: `${isRun ? 'Resume' : 'Pause'} ${b.title}`, plain: true, onPress: () => (isRun ? acts.run([b]) : acts.hold([b])),
-            children: [Box({ flexDirection: 'row', alignItems: 'center', columnGap: 'xs', backgroundColor: isRun ? (m.look === 'dark' ? '#4FDDA0' : '#0E7A4B') : c.lift, borderStyle: 'round', borderColor: isRun ? (m.look === 'dark' ? '#7CF0BE' : '#0E7A4B') : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(isRun ? 'run' : 'pause', isRun ? ink : m.look === 'dark' ? '#AAB5FF' : '#3F4DB8'), alt: '', width: 12, height: 12 }), Text({ color: ink, size: 'footnote', weight: 'semibold', children: [isRun ? 'Resume' : 'Pause'] })].filter(Boolean) })],
-          })
-        })()
-      : undefined
-
-    const canHand = !s.isGone && b.ver !== undefined && (s.press === 'pause' || s.press === 'run') && !isAsked && hand?.state !== 'waiting' && hand?.state !== 'running'
-    const handoff = canHand && Button({
-      key: `hand-${b.id}`, label: `handoff ${b.title}`, plain: true, onPress: () => acts.handoff(b),
-      children: [Box({ flexDirection: 'row', alignItems: 'center', columnGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph('hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), alt: '', width: 12, height: 12 }), Text({ color: c.text, size: 'footnote', weight: 'semibold', children: ['handoff'] })].filter(Boolean) })],
-    })
+    // Both buttons, on every card, in every state and at every width. While one is being carried out it says so.
+    const action = (key: string, label: string, kind: 'pause' | 'run' | 'hand', text: string, press: (() => void) | undefined) => {
+      const isRun = kind === 'run' && press !== undefined
+      const ink = press === undefined ? c.faint : isRun ? (m.look === 'dark' ? '#06331F' : '#FFFFFF') : c.text
+      const mark = press === undefined ? c.faint : isRun ? ink : kind === 'hand' ? (m.look === 'dark' ? '#6FE3E1' : '#0C7C80') : m.look === 'dark' ? '#AAB5FF' : '#3F4DB8'
+      return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
+        key, label, plain: true, onPress: press ?? (() => {}),
+        children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isRun ? (m.look === 'dark' ? '#4FDDA0' : '#0E7A4B') : c.lift, borderStyle: 'round', borderColor: isRun ? (m.look === 'dark' ? '#7CF0BE' : '#0E7A4B') : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, mark), alt: '', width: 12, height: 12 }), Text({ color: ink, size: 'footnote', weight: 'semibold', wrap: 'truncate-end', children: [text] })].filter(Boolean) })],
+      })] })
+    }
+    const isHanding = isAsked ? m.now - unheard!.at <= 15_000 : hand?.state === 'waiting' || hand?.state === 'running'
+    const toggle =
+      s.press === 'pausing' ? action(`hold-${b.id}`, `Pausing ${b.title}`, 'pause', 'Pausing…', undefined)
+      : s.press === 'resuming' ? action(`hold-${b.id}`, `Resuming ${b.title}`, 'run', 'Resuming…', undefined)
+      : s.press === 'run' ? action(`hold-${b.id}`, `Resume ${b.title}`, 'run', 'Resume', () => acts.run([b]))
+      : action(`hold-${b.id}`, `Pause ${b.title}`, 'pause', 'Pause', () => acts.hold([b]))
+    const handoff = isHanding ? action(`hand-${b.id}`, `Handing off ${b.title}`, 'hand', 'Handing off…', undefined) : action(`hand-${b.id}`, `handoff ${b.title}`, 'hand', 'handoff', () => acts.handoff(b))
 
     const list = () => {
       const t = working(b, m.now)
       const mark = { done: '✓', now: '●', todo: '○', skip: '–' }
-      return b.steps.map(x => {
+      const next = b.steps.filter(x => x.status === 'todo')
+      const shown = isOpen ? b.steps : next.slice(0, 3)
+      const more = isOpen ? [] : next.slice(3)
+      return [...shown.map(x => {
         const e = est.steps[x.id]
         const time =
           x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? `${x.isBatch ? '~' : ''}${span(x.b - x.a)}` : '')
-          : x.status === 'now' ? (e ? `~${span(e.mid)} left` : ticking(t - (x.a ?? t)))
-          : x.status === 'todo' && e ? `~${span(e.mid)}` : ''
+          : x.status === 'now' ? (e ? `${about(e.mid)} left` : ticking(t - (x.a ?? t)))
+          : x.status === 'todo' && e ? about(e.mid) : ''
         return row([
           T(mark[x.status], { color: x.status === 'done' ? c.ok : x.status === 'now' ? tint(s.kind, m.look) : c.faint, size: 'footnote' }),
           Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(x.text, { color: x.status === 'now' ? c.text : x.status === 'done' ? c.faint : c.soft, size: 'footnote', weight: x.status === 'now' ? 'semibold' : 'regular', maxLines: 2 })] }),
-          T(time, { color: x.status === 'now' ? c.text : c.faint, size: 'footnote', tabular: true, wrap: 'truncate-end' }),
+          Box({ flexShrink: 0, children: [T(time, { color: x.status === 'now' ? c.text : c.faint, size: 'footnote', tabular: true })] }),
         ], { key: `s-${x.id}` } as any)
-      })
+      }), more.length > 0 && T(`and ${more.length} more, ${about(more.reduce((sum, x) => sum + (est.steps[x.id]?.mid ?? 0), 0))}`, { size: 'caption', color: c.faint })]
     }
     const why =
       est.basis === 'session' ? `From ${est.finished} finished ${est.finished === 1 ? 'step' : 'steps'} here and ${est.history} from before.`
       : est.basis === 'history' ? `From ${est.history} steps in past sessions. It sharpens as steps finish here.`
       : est.basis === 'turns' ? `No step list, so this goes by ${est.history} past replies.`
-      : isBusy ? 'Nothing to go on yet. A number appears after the first finished step.' : ''
+      : est.basis === 'guess' ? 'A first guess from a common length for such work. It turns into your own pace as steps and replies finish.' : ''
     const facts = [b.folder, modelName(b.model), b.ctx !== undefined ? `context ${Math.round(b.ctx)}% full` : '', b.helpers > 0 ? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'} running` : ''].filter(Boolean).join(' · ')
     const isSelf = b.id === m.self
     return Box({
@@ -338,34 +344,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       flexDirection: 'column', backgroundColor: isAsk ? c.askCard : isHeld ? c.holdCard : c.card, borderStyle: 'round', borderColor: isAsk ? c.askLine : isHeld ? c.holdLine : c.line, paddingX: 'md', paddingY: 'sm', rowGap: 'sm',
       children: [
         head,
-        isOpen && b.steps.length > 0 && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
+        (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo')) && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
-        (toggle || isOpen || isAsk || s.press === 'old') && row([
-          Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [
-            isSelf ? T('You are in this session.', { size: 'caption', color: c.faint })
-            : (isOpen || isAsk) && m.canOpen ? pill(`go-${b.id}`, isAsk ? 'Answer it' : 'Open session', () => acts.jump(b), isAsk)
-            : s.press === 'old' ? T('Restart this session to get Pause.', { size: 'caption', color: c.faint })
-            : T('', {}),
-          ] }),
-          handoff,
-          toggle,
-        ], { justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 'xs' }),
+        Box({ flexDirection: 'row', columnGap: 'sm', children: [handoff, toggle] }),
+        isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && m.canOpen && row([pill(`go-${b.id}`, isAsk ? 'Answer it' : 'Open session', () => acts.jump(b), isAsk)]),
         isOpen && !isSelf && !s.isGone && b.lid !== undefined && Input({ key: `say-${b.id}`, label: 'Message', placeholder: 'Write to this session and press Enter', value: '', submitLabel: 'Send', onSubmit: (text: string) => acts.say(b, text) }),
       ].filter(Boolean),
     })
   }
-
-  const main = seen.filter(s => s.mood !== 'done')
-  const shownDone = m.showDone ? dones : dones.slice(0, 1)
-  const others = m.listed.map(l =>
-    Box({
-      key: `box-${l.lid}`, flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm',
-      children: [row([
-        canSvg ? Svg({ source: figure(7, l.state === 'needs_input' ? 'ask' : 'plain', undefined, m.look, 44), alt: '', width: 44, height: 44 }) : T('◌'),
-        col([T(l.title, { color: c.text, weight: 'semibold', wrap: 'truncate-end' }), T(l.state === 'needs_input' ? 'Needs you' : l.state === 'working' ? 'Working. Restart it to see its steps and time.' : 'Opened before the panel was installed', { size: 'footnote', color: l.state === 'needs_input' ? c.ask : c.faint })], { flexGrow: 1, flexShrink: 1, minWidth: 0 }),
-        m.canOpen && pill(`go-${l.lid}`, 'Open', () => acts.jump(l)),
-      ], { columnGap: 'md' })],
-    }))
 
   // ---- bottom ----
   const limits = [...m.beats].filter(b => b.limits?.length).sort((x, y) => y.at - x.at)[0]?.limits ?? []
@@ -389,11 +375,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       commands,
       said,
       sky,
-      seen.length + m.listed.length === 0 && col([canSvg && Svg({ source: unlit(m.look), alt: 'An unlit lantern', width: 120, height: 120 }), T('Every session you start in the Code tab shows up here by itself.', { size: 'footnote' })], { alignItems: 'center', rowGap: 'sm', paddingY: 'lg' }),
-      ...main.map(card),
-      ...others,
-      ...shownDone.map(card),
-      dones.length > 1 && row([pill('done', m.showDone ? 'Show fewer' : `Show ${dones.length - 1} more finished`, acts.done)], { justifyContent: 'center' }),
+      seen.length === 0 && col([canSvg && Svg({ source: unlit(m.look), alt: 'An unlit lantern', width: 120, height: 120 }), T('Sessions show here by themselves while they run.', { size: 'footnote' })], { alignItems: 'center', rowGap: 'sm', paddingY: 'lg' }),
+      ...seen.map(card),
       gauges.length > 0 && Box({ flexDirection: 'row', columnGap: 'lg', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', children: gauges }),
       T(proof, { size: 'caption', color: c.faint }),
     ].filter(Boolean),

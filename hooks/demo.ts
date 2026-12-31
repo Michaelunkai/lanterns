@@ -24,7 +24,8 @@ export function demoBeats(now: number, start: number, held: Set<string>): Beat[]
     make(2, 'Weather app: installer and updates', 'weather-app', 'claude-sonnet-5-6', 'ask', steps([['Read the current installer script', 4], ['Write the update check', 12], ['Sign the installer', 5], ['Test an update from the old version', 8]], 2, 1.2), { ask: 'Asks: which certificate should sign the installer?' }),
     make(3, 'Photo album: smart covers', 'photo-album', 'claude-opus-5-6', 'work', steps([['Investigate albums with no cover', 5], ['Implement the cover picker', 16], ['Fix wrong picks for old photos', 11], ['Add a cache for covers', 8], ['Test with 200 albums', 7], ['Update the docs', 3], ['Commit and push', 1]], 1, 9), { doing: { what: 'Editing cover-picker.ts', since: start - 12_000 } }),
     make(4, 'Backup script: restore test', 'backup', 'claude-sonnet-5-6', 'work', steps([['Read the backup manifest format', 2], ['Implement the restore order', 9], ['Test restore in a virtual machine', 12]], 2, 6.5), { doing: { what: 'Reading manifest.json', since: start - 5_000 } }),
-    make(5, 'Blog: dark theme', 'blog', 'claude-haiku-5-5', 'done', steps([['Read the current styles', 1], ['Add the dark colours', 6], ['Check contrast on every page', 4]], 3, 0)),
+    // One that runs without the panel in it: known from the app alone.
+    make(5, 'Blog: dark theme', 'blog', 'claude-haiku-5-5', 'work', { steps: [], ms: 2.5 * MIN }, { id: 'app:local_demo5', ver: undefined, isMid: true }),
   ]
   return all.map(b => (held.has(b.id) ? { ...b, state: 'hold' as const, ms: b.ms - (b.state === 'work' ? live : 0), doing: undefined, hold: { at: start, isStopped: true, isMidway: true, jobs: b.id === 'demo-3' ? [{ kind: 'command' as const, what: 'npm run dev' }] : [], held: 0 } } : b))
 }
