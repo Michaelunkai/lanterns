@@ -1,0 +1,53 @@
+import { expect, test } from 'claude-code/testing'
+import { emptyLearned, estimate, estimateTurn, lastOf } from '../hooks/estimate'
+import { replayAll } from '../hooks/history'
+import { applyTool } from '../hooks/plan'
+
+test('no evidence, no number', async () => {
+  expect(estimate([{ id: 1, text: 'Build', status: 'now', a: 0 }], 60_000, emptyLearned()).basis).toBe('none')
+  expect(estimateTurn(60_000, emptyLearned()).total).toBeUndefined()
+})
+test('less is left as steps finish, and a range is in order', async () => {
+  let s = applyTool([], 'TodoWrite', { todos: ['Read a', 'Fix b', 'Test c', 'Test d'].map((content, i) => ({ content, status: i ? 'pending' : 'in_progress' })) }, '', 0)
+  let last = Infinity
+  for (let i = 1; i < 4; i++) {
+    s = applyTool(s, 'mcp__ccd_turn__update_plan', { advance: true }, '', i * 300_000)
+    const t = estimate(s, i * 300_000, emptyLearned()).total!
+    expect(t.lo <= t.mid && t.mid <= t.hi).toBe(true)
+    expect(t.mid).toBeLessThan(last)
+    last = t.mid
+  }
+})
+test('steps ticked off together share their time and are not learned from', async () => {
+  let s = applyTool([], 'TodoWrite', { todos: [{ content: 'A1', status: 'in_progress' }, { content: 'B2', status: 'pending' }] }, '', 0)
+  s = applyTool(s, 'TodoWrite', { todos: [{ content: 'A1', status: 'completed' }, { content: 'B2', status: 'completed' }] }, '', 100_000)
+  expect(s.map(x => x.b! - x.a!)).toEqual([50_000, 50_000])
+  expect(s.every(x => x.isBatch)).toBe(true)
+})
+test('tasks made one by one become a list', async () => {
+  let s = applyTool([], 'TaskCreate', { subject: 'First' }, 'Task #1 created successfully: First', 0)
+  s = applyTool(s, 'TaskCreate', { subject: 'Second' }, { task: { id: '2' } }, 0)
+  s = applyTool(s, 'TaskUpdate', { taskId: '2', status: 'in_progress' }, '', 10)
+  expect(s.map(x => x.status)).toEqual(['todo', 'now'])
+})
+test('past sessions are read with the waiting left out', async () => {
+  const T0 = Date.parse('2026-12-01T10:00:00Z')
+  const line = (sec: number, type: string, content: unknown) => JSON.stringify({ type, timestamp: new Date(T0 + sec * 1000).toISOString(), message: { role: type, content } })
+  const plan = (id: string, ...st: string[]) => [{ type: 'tool_use', id, name: 'TodoWrite', input: { todos: st.map((status, i) => ({ content: 'Step ' + i, status })) } }]
+  const ok = (id: string) => [{ type: 'tool_result', tool_use_id: id, content: 'ok' }]
+  const text = [
+    line(0, 'user', 'go'), line(1, 'assistant', plan('a', 'in_progress', 'pending')), line(1, 'user', ok('a')),
+    line(120, 'assistant', [{ type: 'tool_use', id: 'q', name: 'AskUserQuestion', input: {} }]), line(4000, 'user', [{ type: 'tool_result', tool_use_id: 'q', content: 'yes' }]),
+    line(4061, 'assistant', plan('b', 'completed', 'in_progress')), line(4061, 'user', ok('b')),
+    'not json "timestamp"',
+    line(4200, 'assistant', plan('c', 'completed', 'completed')), line(4200, 'user', ok('c')),
+  ].join('\n')
+  const l = replayAll([{ id: 'x', text }])
+  expect(l.steps.length).toBe(2)
+  expect(Math.round(Math.exp(l.steps[0]!.y) / 1000)).toBe(180)
+  expect(l.first).toBe(2)
+})
+test('the last of several is never earlier than the longest one alone', async () => {
+  const a = { lo: 5, mid: 10, hi: 20 }
+  expect(lastOf([a, a, a])!.mid).toBeGreaterThan(lastOf([a])!.mid)
+})

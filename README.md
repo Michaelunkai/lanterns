@@ -1,0 +1,52 @@
+# Lanterns
+
+A side panel for the Code tab of the Claude desktop app on Windows. Every session you run, in any folder, is a small lantern spirit with a ring of progress. You see what it is doing, whether it needs you, and how long is left: for the step it is on, for each step to come, for the whole list, and until all your sessions are done.
+
+Watching costs nothing: it calls no model and adds nothing to what Claude reads. Only what you press can use tokens: Resume, a message you type into a session, or one of your own commands.
+
+![Lanterns with five sample sessions](docs/lanterns.png)
+
+## Install or update
+
+You need Claude Code 2.1.335 or newer (type `/status` in the Code tab to see it). Open PowerShell in any folder and paste the line in [`install.ps1.txt`](install.ps1.txt). It downloads the panel into that folder, checks every file, replaces an older copy, and removes what it downloaded. What the panel learned about your pace stays.
+
+Start a new session in the Code tab and the panel opens by itself, in every session from then on. Sessions that were already open pick it up after a restart of the app. Try `/lanterns demo` to see it with five sample sessions.
+
+## Uninstall
+
+```powershell
+Remove-Item "$HOME\.claude\skills\lanterns" -Recurse
+```
+
+## Buttons
+
+- **Pause** on a session ends the reply under way, its helpers and its background commands within about a second, and lets no request reach the model until you press **Resume**. The panel says "Paused" only once everything has really stopped. A message, a schedule or a finished job that turns up meanwhile waits, unread.
+- **Resume** sends the session one message: carry on, at which step, what the pause ended. After a restart it reopens the closed session first. A session that a crash or reboot cut off gets Resume too.
+- **Pause all / Resume all** is one button that changes with the state.
+- **handoff**, **handall** and **alloff** run your own slash commands of those names, if you have them. `handoff` runs in that one session and ends its present reply first. `handall` and `alloff` run once, in the session you click in, and need a second press.
+
+What a pause cannot do: freeze a command halfway. A running command is ended, and Resume names it so the session can check and start it again. A scheduled run that falls inside a pause is not made up later. Resuming, `handoff`, `handall` and `alloff` use tokens; pausing does not.
+
+## Commands
+
+- `/lanterns`: open the panel
+- `/lanterns demo`: sample sessions
+- `/lanterns auto off` / `auto on`: stop or start opening by itself
+- `/lanterns forget`: erase what it learned about your pace
+
+## How the time left works
+
+Each step's length is predicted from similar steps you finished before, corrected by how this session's own steps are going and by the time already spent on the current one. The rest of the list is simulated 300 times: the middle outcome is the number you see and 8 in 10 outcomes give the range. Time spent waiting for you does not count. After each finished list it scores its own predictions and corrects the next ones. That score is shown at the bottom of the panel.
+
+With nothing to go on, it shows no number. On first start it reads up to 80 of the session files Claude Code keeps on this computer, once, to learn your pace.
+
+Back-test: `bun bench/backtest.ts`. Pause and resume: `bun test ./bench/pause.sim.ts` runs several sessions side by side in a stand-in for the app. The data is **synthetic**; `bench/RESULTS.txt` holds the result. For typical work the middle estimate was off by 1.63 times, against 1.93 for "average finished step times steps left", and the range held the real finish 78% of the time. Real accuracy on your work is what the panel shows you.
+
+## What it reads and writes
+
+- Reads: this session's own events, the desktop app's session list, and once the past session files. Step wordings are stored as numbers, not text, in what it learns.
+- Writes: only its own store in `~/.claude/plugins/store`. A session's record there (name, steps, state) goes after 24 hours, or once you resume it.
+- Acts only when you press a button.
+- Sends nothing over the internet itself.
+
+Not made or endorsed by Anthropic. MIT license; see `LICENSE` and `NOTICES`.

@@ -1,0 +1,6 @@
+steady work                ours x1.50 | median step x1.81 | average step x1.76 | history median x1.97 | range held 78% | hi/lo x4.6 | n 34664 | no number 0%
+typical work               ours x1.63 | median step x1.94 | average step x1.93 | history median x2.06 | range held 78% | hi/lo x6.0 | n 34664 | no number 0%
+  first 5 sessions         ours x1.75 | median step x1.94 | average step x1.94 | history median x2.39 | range held 75% | hi/lo x7.1 | n 3198 | no number 3%
+  after 20 sessions        ours x1.61 | median step x1.94 | average step x1.93 | history median x2.02 | range held 78% | hi/lo x5.7 | n 19550 | no number 0%
+  last third of the work   ours x1.68 | median step x1.98 | average step x2.14 | history median x2.11 | range held 84% | hi/lo x8.5 | n 13233 | no number 0%
+erratic work               ours x1.83 | median step x2.29 | average step x2.28 | history median x2.30 | range held 78% | hi/lo x9.1 | n 34664 | no number 0%

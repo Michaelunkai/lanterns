@@ -1,0 +1,359 @@
+// The time-left engine. Pure functions over plain data: no model calls, no network.
+//
+// How long a step takes is modelled in log-time, on three levels:
+//   1. the kind of work and its words, learned from your own finished steps
+//   2. this session's own pace: how its finished steps compared with (1)
+//   3. the step itself, given the time it has already taken
+// The levels are combined by simulating the rest of the list a few hundred times,
+// so a range is a real spread of outcomes and not a fixed percentage around a guess.
+// Past predictions are scored against what really happened, and that score widens,
+// narrows or shifts the next ones.
+
+export type Step = {
+  id: number
+  text: string
+  status: 'todo' | 'now' | 'done' | 'skip'
+  /** Active ms on the session's working clock when it began and ended. */
+  a?: number
+  b?: number
+  /** Ticked off together with others: its time is a share, not a measurement. */
+  isBatch?: boolean
+}
+/** One finished step to learn from. Words are kept as numbers, never as text. */
+export type Sample = { k: number; w: number[]; y: number; g: number }
+/** One scored prediction. `c`, `s`: log error and spread before correction, which the next
+ * corrections are built from. `e`, `h`: log error and "range held" of what was on screen. */
+export type Score = { c: number; s: number; e: number; h: 0 | 1 }
+export type Learned = {
+  v: 1
+  steps: Sample[]
+  /** Log active ms of whole turns, for sessions without a step list. */
+  turns: number[]
+  /** Past predictions, scored once their list was finished. */
+  scores: Score[]
+  /** Steps lists had at first, and steps added to them later. */
+  first: number
+  added: number
+}
+export const emptyLearned = (): Learned => ({ v: 1, steps: [], turns: [], scores: [], first: 0, added: 0 })
+
+export type Range = { lo: number; mid: number; hi: number }
+/** What an estimate rests on. `none` is shown as words, never as a number. */
+export type Basis = 'session' | 'history' | 'turns' | 'none'
+export type Estimate = {
+  basis: Basis
+  total?: Range
+  /** The total before past errors corrected it. */
+  raw?: Range
+  /** By step id: time left for the current step, whole time for the coming ones. */
+  steps: Record<number, Range>
+  finished: number
+  history: number
+  /** The current step has run past what 9 in 10 like it take. */
+  isLong: boolean
+}
+
+const MIN = 60_000
+const MU0 = Math.log(4 * MIN)
+const KEEP = 500
+
+// ---- small maths ----
+
+function phi(x: number): number {
+  const t = 1 / (1 + 0.2316419 * Math.abs(x))
+  const d = 0.3989423 * Math.exp((-x * x) / 2)
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))))
+  return x > 0 ? 1 - p : p
+}
+/** Inverse of the normal curve (Acklam). */
+function probit(p: number): number {
+  p = Math.min(1 - 1e-9, Math.max(1e-9, p))
+  const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239]
+  const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572]
+  const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783]
+  const d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416]
+  const tail = (q: number) =>
+    (((((c[0]! * q + c[1]!) * q + c[2]!) * q + c[3]!) * q + c[4]!) * q + c[5]!) / ((((d[0]! * q + d[1]!) * q + d[2]!) * q + d[3]!) * q + 1)
+  if (p < 0.02425) return tail(Math.sqrt(-2 * Math.log(p)))
+  if (p > 0.97575) return -tail(Math.sqrt(-2 * Math.log(1 - p)))
+  const q = p - 0.5
+  const r = q * q
+  return (((((a[0]! * r + a[1]!) * r + a[2]!) * r + a[3]!) * r + a[4]!) * r + a[5]!) * q / (((((b[0]! * r + b[1]!) * r + b[2]!) * r + b[3]!) * r + b[4]!) * r + 1)
+}
+/** A fixed stream of numbers, so the same facts always give the same estimate. */
+function stream(seed: number): () => number {
+  let s = seed >>> 0
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0
+    let t = Math.imul(s ^ (s >>> 15), 1 | s)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+const at = (sorted: number[], q: number) => {
+  const i = q * (sorted.length - 1)
+  const l = Math.floor(i)
+  return sorted[l]! + (sorted[Math.min(l + 1, sorted.length - 1)]! - sorted[l]!) * (i - l)
+}
+const up = (v: number[]) => [...v].sort((x, y) => x - y)
+
+// ---- words and kinds ----
+
+const KINDS: RegExp[] = [
+  /\b(tests?|spec|verify|validate|qa|check|confirm|prove)\b/i,
+  /\b(build|compile|bundle|package|install|render)\b/i,
+  /\b(commit|push|pr|pull request|merge|release|publish|deploy|ship)\b/i,
+  /\b(read|research|explore|investigate|survey|look|find|understand|inspect|audit|review)\b/i,
+  /\b(design|plan|outline|decide|sketch)\b/i,
+  /\b(fix|debug|repair|resolve|patch|solve)\b/i,
+  /\b(docs?|readme|document|changelog|report|summar\w+)\b/i,
+  /\b(write|implement|add|create|refactor|update|change|wire|make)\b/i,
+]
+export function kindOf(text: string): number {
+  const i = KINDS.findIndex(r => r.test(text))
+  return i < 0 ? KINDS.length : i
+}
+const DROP = new Set('a an the and or to of for in on with it its this that all every each from into by is are be'.split(' '))
+export function wordsOf(text: string): number[] {
+  const out = new Set<number>()
+  for (let w of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (w.length < 2 || DROP.has(w)) continue
+    w = w.replace(/(ing|ed|es|s)$/, '')
+    let h = 2166136261
+    for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w.charCodeAt(i), 16777619)
+    out.add((h >>> 0) % 1_000_003)
+    if (out.size >= 10) break
+  }
+  return [...out]
+}
+
+// ---- what past steps say ----
+
+type Prior = { mean: (k: number, w: number[]) => number; between: number; within: number; n: number }
+
+const cache = new WeakMap<Learned, Prior>()
+export function priorOf(l: Learned): Prior {
+  const hit = cache.get(l)
+  if (hit) return hit
+  const all = l.steps
+  const n = all.length
+  const mu = (4 * MU0 + all.reduce((s, x) => s + x.y, 0)) / (4 + n)
+  const kinds = new Map<number, { n: number; sum: number }>()
+  for (const x of all) {
+    const g = kinds.get(x.k) ?? { n: 0, sum: 0 }
+    g.n++
+    g.sum += x.y
+    kinds.set(x.k, g)
+  }
+  const kindMean = (k: number) => {
+    const g = kinds.get(k)
+    return g ? (g.sum + 5 * mu) / (g.n + 5) : mu
+  }
+  const index = new Map<number, number[]>()
+  all.forEach((x, i) => x.w.forEach(w => (index.get(w) ?? index.set(w, []).get(w)!).push(i)))
+  const mean = (k: number, w: number[]) => {
+    const share = new Map<number, number>()
+    for (const one of w) {
+      const list = index.get(one) ?? []
+      // A word found in many steps says less than a rare one.
+      const weight = 1 / Math.sqrt(list.length)
+      for (const i of list) share.set(i, (share.get(i) ?? 0) + weight)
+    }
+    let top = 2 * kindMean(k)
+    let low = 2
+    for (const [i, v] of share) {
+      const g = Math.min(1, v / Math.max(1, w.length) * 2)
+      top += g * all[i]!.y
+      low += g
+    }
+    return top / low
+  }
+  // How much sessions differ from each other, and steps within one session.
+  const groups = new Map<number, number[]>()
+  for (const x of all) (groups.get(x.g) ?? groups.set(x.g, []).get(x.g)!).push(x.y - kindMean(x.k))
+  let sw = 0, dw = 0, sb = 0, nb = 0
+  for (const g of groups.values()) {
+    const m = g.reduce((s, v) => s + v, 0) / g.length
+    if (g.length > 1) {
+      for (const v of g) sw += (v - m) ** 2
+      dw += g.length - 1
+      sb += m * m - 0
+      nb++
+    }
+  }
+  const within2 = (sw + 12 * 0.85 ** 2) / (dw + 12)
+  const size = nb > 0 ? [...groups.values()].filter(g => g.length > 1).reduce((s, g) => s + g.length, 0) / nb : 1
+  const between2 = (Math.max(0.04 * nb, sb - (nb * within2) / size) + 4 * 0.6 ** 2) / (nb + 4)
+  const p = { mean, between: Math.sqrt(between2), within: Math.sqrt(within2), n }
+  cache.set(l, p)
+  return p
+}
+
+/** Ranges start this much wider, until enough of them have been checked. */
+const UNPROVEN = 1.35
+
+/** How past predictions did: a shift for the middle and a factor for the spread. */
+export function calibration(l: Learned): { shift: number; stretch: number; n: number } {
+  const n = l.scores.length
+  if (n < 8) return { shift: 0, stretch: UNPROVEN, n }
+  const trust = n / (n + 25)
+  const shift = trust * at(up(l.scores.map(x => x.c)), 0.5)
+  const z = up(l.scores.map(x => Math.abs(x.c - shift) / Math.max(0.05, x.s)))
+  const stretch = Math.exp((1 - trust) * Math.log(UNPROVEN) + trust * Math.log(Math.min(2.5, Math.max(0.55, at(z, 0.8) / 1.2816))))
+  return { shift, stretch, n }
+}
+
+const DRAWS = 300
+const spreadOf = (v: number[]): Range => {
+  const s = up(v)
+  return { lo: at(s, 0.1), mid: at(s, 0.5), hi: at(s, 0.9) }
+}
+function adjust(r: Range, c: { shift: number; stretch: number }, gain = 1): Range {
+  const m = Math.log(Math.max(1000, r.mid))
+  const mid = m + c.shift * gain
+  return {
+    lo: Math.exp(mid - (m - Math.log(Math.max(500, r.lo))) * c.stretch),
+    mid: Math.exp(mid),
+    hi: Math.exp(mid + (Math.log(Math.max(1000, r.hi)) - m) * c.stretch),
+  }
+}
+
+/** A finished step whose own time is known: long enough to be work, not ticked in a batch. */
+export const isMeasured = (s: Step) => s.status === 'done' && !s.isBatch && s.a !== undefined && s.b !== undefined && s.b - s.a >= 3000
+
+/**
+ * Time left for a list of steps at `now` on the session's working clock.
+ * Gives no number until there is a finished step here or three in your history.
+ */
+export function estimate(steps: Step[], now: number, l: Learned): Estimate {
+  const p = priorOf(l)
+  const done = steps.filter(isMeasured)
+  const open = steps.filter(s => s.status === 'now' || s.status === 'todo')
+  const none: Estimate = { basis: 'none', steps: {}, finished: done.length, history: p.n, isLong: false }
+  if (open.length === 0 || (done.length === 0 && p.n < 3)) return none
+
+  // This session's pace, from its own finished steps. Later ones count a little more,
+  // and one extreme step cannot drag it far.
+  const vw = p.within ** 2
+  const vb = p.between ** 2
+  let sum = 0
+  let weight = 0
+  done.forEach((s, i) => {
+    const r = Math.log(s.b! - s.a!) - p.mean(kindOf(s.text), wordsOf(s.text))
+    const w = 0.93 ** (done.length - 1 - i)
+    const held = Math.max(-2 * p.within - 1, Math.min(2 * p.within + 1, r))
+    sum += w * held
+    weight += w
+  })
+  const paceVar = 1 / (weight / vw + 1 / vb)
+  const pace = (sum / vw) * paceVar
+  const paceSd = Math.sqrt(paceVar)
+
+  const mean = open.map(s => p.mean(kindOf(s.text), wordsOf(s.text)))
+  const typical = mean.reduce((s, v) => s + v, 0) / mean.length
+  const growth = (l.added + 1) / (l.first + 12)
+  const rnd = stream(steps.length * 7919 + open.length * 104729 + 17)
+  const each: number[][] = open.map(() => [])
+  const totals: number[] = []
+  let longP = 0
+  for (let d = 0; d < DRAWS; d++) {
+    const u = pace + paceSd * probit((d + 0.5) / DRAWS)
+    let t = 0
+    open.forEach((s, i) => {
+      const m = mean[i]! + u
+      const spent = s.status === 'now' ? Math.max(0, now - (s.a ?? now)) : 0
+      let left: number
+      if (spent > 1000) {
+        const passed = phi((Math.log(spent) - m) / p.within)
+        longP += passed / DRAWS
+        left = Math.exp(m + p.within * probit(Math.min(0.9999, passed + (1 - passed) * rnd()))) - spent
+        left = Math.max(left, 1000)
+      } else left = Math.exp(m + p.within * probit(rnd()))
+      each[i]!.push(left)
+      t += left
+    })
+    // Lists tend to grow while they are worked on.
+    for (let k = open.length * growth; k > 0; k--) if (rnd() < k) t += Math.exp(typical + u + p.within * probit(rnd()))
+    totals.push(t)
+  }
+  const c = calibration(l)
+  const out: Record<number, Range> = {}
+  open.forEach((s, i) => (out[s.id] = adjust(spreadOf(each[i]!), { shift: c.shift, stretch: 1 }, 0.5)))
+  const raw = spreadOf(totals)
+  return {
+    basis: done.length > 0 ? 'session' : 'history',
+    total: adjust(raw, c),
+    raw,
+    steps: out,
+    finished: done.length,
+    history: p.n,
+    isLong: open.some(s => s.status === 'now') && longP > 0.9,
+  }
+}
+
+/** Time left in a turn with no step list: how much longer turns that lasted this long went on. */
+export function estimateTurn(spent: number, l: Learned): Estimate {
+  const none: Estimate = { basis: 'none', steps: {}, finished: 0, history: l.turns.length, isLong: false }
+  const rest = up(l.turns.map(Math.exp).filter(t => t > spent).map(t => t - spent))
+  if (l.turns.length < 12 || rest.length < 5) return none
+  return { ...none, basis: 'turns', total: { lo: at(rest, 0.1), mid: at(rest, 0.5), hi: at(rest, 0.9) } }
+}
+
+// ---- learning ----
+
+/** Adds a session's newly finished steps. */
+export function learnSteps(l: Learned, steps: Step[], group: number): Learned {
+  const fresh = steps.filter(isMeasured).map(s => ({ k: kindOf(s.text), w: wordsOf(s.text), y: Math.log(s.b! - s.a!), g: group }))
+  return fresh.length === 0 ? l : { ...l, steps: [...l.steps, ...fresh].slice(-KEEP) }
+}
+export function learnTurn(l: Learned, ms: number): Learned {
+  return ms < 3000 ? l : { ...l, turns: [...l.turns, Math.log(ms)].slice(-300) }
+}
+export type Guess = { at: number; raw: Range; shown: Range }
+/** Scores the predictions made along the way, once the whole list is finished. */
+export function learnPlan(l: Learned, guesses: Guess[], end: number, first: number, count: number): Learned {
+  const scores = guesses
+    .filter(g => end - g.at > 5000)
+    .map((g): Score => {
+      const real = end - g.at
+      return {
+        c: Math.log(real / g.raw.mid),
+        s: Math.max(0.05, Math.log(g.raw.hi / g.raw.lo) / 2 / 1.2816),
+        e: Math.log(real / g.shown.mid),
+        h: real >= g.shown.lo && real <= g.shown.hi ? 1 : 0,
+      }
+    })
+  return {
+    ...l,
+    scores: [...l.scores, ...scores].slice(-200),
+    first: l.first + first,
+    added: l.added + Math.max(0, count - first),
+  }
+}
+/** Measured on your own finished lists: typical error as a factor, and how often the range held. */
+export function record(l: Learned): { factor: number; held: number; n: number } | undefined {
+  const n = l.scores.length
+  if (n < 8) return undefined
+  return {
+    n,
+    factor: Math.exp(at(up(l.scores.map(x => Math.abs(x.e))), 0.5)),
+    held: l.scores.reduce((a, x) => a + x.h, 0) / n,
+  }
+}
+
+/** When the last of several sessions running side by side finishes. */
+export function lastOf(all: Range[]): Range | undefined {
+  if (all.length === 0) return undefined
+  const rnd = stream(all.length * 31 + 5)
+  const v: number[] = []
+  for (let d = 0; d < DRAWS; d++) {
+    let m = 0
+    for (const r of all) {
+      const z = probit(rnd())
+      const side = z < 0 ? Math.log(r.mid / r.lo) : Math.log(r.hi / r.mid)
+      m = Math.max(m, r.mid * Math.exp((z / 1.2816) * side))
+    }
+    v.push(m)
+  }
+  return spreadOf(v)
+}

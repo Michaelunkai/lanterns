@@ -1,0 +1,39 @@
+// Five made-up sessions, for `/lanterns demo` and for the tests.
+import type { Beat } from './beat'
+import { emptyLearned, learnSteps, type Learned, type Step } from './estimate'
+const MIN = 60_000
+
+function steps(list: [string, number][], done: number, spent: number): { steps: Step[]; ms: number } {
+  let t = 0
+  const out = list.map(([text, m], i): Step => {
+    const a = t
+    if (i < done) t += m * MIN
+    return i < done ? { id: i + 1, text, status: 'done', a, b: t } : i === done ? { id: i + 1, text, status: 'now', a } : { id: i + 1, text, status: 'todo' }
+  })
+  return { steps: out, ms: t + (done < list.length ? spent * MIN : 0) }
+}
+
+export function demoBeats(now: number, start: number, held: Set<string>): Beat[] {
+  const live = now - start
+  const make = (i: number, title: string, folder: string, model: string, state: Beat['state'], s: { steps: Step[]; ms: number }, more: Partial<Beat> = {}): Beat => ({
+    v: 1, ver: 2, id: `demo-${i}`, lid: `local_demo${i}`, title, folder, model, state, at: now, moved: now - 3000, startedAt: start - (60 - i) * MIN, ms: s.ms + (state === 'work' ? live : 0), turn: 0,
+    steps: s.steps, first: s.steps.length, helpers: 0, ctx: 20 + i * 11, ...more,
+  })
+  const all = [
+    make(1, 'Recipe site: faster search', 'recipe-site', 'claude-opus-5-6', 'work', steps([['Read how the search works', 3], ['Find what makes it slow', 7], ['Keep recent results ready', 14], ['Run the search tests', 6], ['Build and check the new version', 9]], 3, 2.4), { doing: { what: 'Running npm test', since: start - 40_000 }, helpers: 2, limits: [{ kind: 'five_hour', pct: 42 }, { kind: 'seven_day', pct: 31 }] }),
+    make(2, 'Weather app: installer and updates', 'weather-app', 'claude-sonnet-5-6', 'ask', steps([['Read the current installer script', 4], ['Write the update check', 12], ['Sign the installer', 5], ['Test an update from the old version', 8]], 2, 1.2), { ask: 'Asks: which certificate should sign the installer?' }),
+    make(3, 'Photo album: smart covers', 'photo-album', 'claude-opus-5-6', 'work', steps([['Investigate albums with no cover', 5], ['Implement the cover picker', 16], ['Fix wrong picks for old photos', 11], ['Add a cache for covers', 8], ['Test with 200 albums', 7], ['Update the docs', 3], ['Commit and push', 1]], 1, 9), { doing: { what: 'Editing cover-picker.ts', since: start - 12_000 } }),
+    make(4, 'Backup script: restore test', 'backup', 'claude-sonnet-5-6', 'work', steps([['Read the backup manifest format', 2], ['Implement the restore order', 9], ['Test restore in a virtual machine', 12]], 2, 6.5), { doing: { what: 'Reading manifest.json', since: start - 5_000 } }),
+    make(5, 'Blog: dark theme', 'blog', 'claude-haiku-5-5', 'done', steps([['Read the current styles', 1], ['Add the dark colours', 6], ['Check contrast on every page', 4]], 3, 0)),
+  ]
+  return all.map(b => (held.has(b.id) ? { ...b, state: 'hold' as const, ms: b.ms - (b.state === 'work' ? live : 0), doing: undefined, hold: { at: start, isStopped: true, isMidway: true, jobs: b.id === 'demo-3' ? [{ kind: 'command' as const, what: 'npm run dev' }] : [], held: 0 } } : b))
+}
+export function demoLearned(): Learned {
+  let l = emptyLearned()
+  const past: [string, number][] = [['Read the queue code', 3], ['Implement the queue retry', 13], ['Test the queue', 8], ['Fix the menu icon', 9], ['Commit and push', 1.2], ['Investigate the slow start', 6], ['Update the docs', 3.5], ['Add a cache for pictures', 10], ['Build the installer', 7], ['Test the installer', 9]]
+  for (let g = 0; g < 3; g++) {
+    let t = 0
+    l = learnSteps(l, past.map(([text, m], i): Step => { const a = t; t += m * MIN * (0.8 + 0.2 * g); return { id: i, text, status: 'done', a, b: t } }), g)
+  }
+  return l
+}
