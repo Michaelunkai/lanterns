@@ -34,7 +34,7 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.2'
+const VERSION = '0.12.3'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -157,7 +157,7 @@ let armed: { name: string; at: number } | undefined
 let note: { text: string; isBad: boolean; at: number } | undefined
 let demoHeld = new Set(['demo-3'])
 /** The command an "all" button is running here. `isPlain`: by the ordinary route, after the first one did not load it. */
-let errand: { name: string; cmd: string; isSeen: boolean; isPlain: boolean; /** Sent into a reply and not taken in yet: it arrives by itself. */ isOnWay?: boolean } | undefined
+let errand: { name: string; cmd: string; isSeen: boolean; isPlain: boolean; /** When you pressed it. */ at?: number; /** Sent into a reply and not taken in yet: it arrives by itself. */ isOnWay?: boolean } | undefined
 /** What the engine meant to run the last step on, before a change of yours. */
 let base: { model?: string; effort?: string } = {}
 let appSaid: { model?: string; effort?: string } = {}
@@ -1042,7 +1042,7 @@ async function runHere($: any, cmd: string) {
   const name = await locate($, cmd)
   if (!name) return say(`There is no /${cmd} command on this computer, so nothing was sent.`, true)
   const wasBusy = turnId !== undefined && !isHeld
-  errand = { name, cmd, isSeen: false, isPlain: false }
+  errand = { name, cmd, isSeen: false, isPlain: false, at: now }
   // /handall starts sessions, which the app allows only in a turn of yours. A command after a reply that was
   // cut short is not one, so a running reply is never ended for it: the command goes into that reply.
   if (cmd === 'handall' && wasBusy) {
@@ -2964,6 +2964,17 @@ export const register: Register = (on: any) => {
     if (me) await settleNeeds($, () => true)
     const added = (demands.get(me?.id ?? '') ?? []).find(d => isOpenDemand(d) && String(e.text ?? '').includes(markOf(d)))
     if (added) takenIn.set(added.id, e.turnId)
+    // A press runs at once or not at all. One that only reaches the session long after the press (it stood in line
+    // behind a long reply) is not your wish of this moment any more: it is ended before it does anything, and said so.
+    if (errand !== undefined && errand.at !== undefined && now - errand.at > 20_000 && String(e.text ?? '').startsWith('/' + errand.name)) {
+      const late = errand
+      errand = undefined
+      commandTurn = undefined
+      note = { text: `/${late.cmd} was pressed ${Math.round((now - late.at!) / 1000)} s ago and only reached this session now, so it was not run. Press it again if you still want it.`, isBad: true, at: now }
+      const r0 = await next(e)
+      void $.turn.abort({ turnId: e.turnId }).catch((err: unknown) => log($, 'late press: ' + String(err)))
+      return r0
+    }
     const isErrand = errand !== undefined && !errand.isPlain && commandTurn === undefined && String(e.text ?? '').startsWith('/' + errand.name)
     if (isErrand) isLet = isHeld
     const isHanding = now - handingAt < 60_000 && (!isHeld || isLet)

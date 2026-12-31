@@ -59,7 +59,7 @@ export type State = {
   /** In this process a reply has come to its end, or a step was finished. */
   isAlive: boolean
 }
-export const newState = (): State => ({ isOn: false, acts: 0, stoppedAt: 0, isQuietCut: false, idleSince: 0, lookedAt: 0, agentsAt: 0, missing: new Map(), visible: new Set(), flying: 0, isAlive: false })
+export const newState = (): State => ({ isOn: true, acts: 0, stoppedAt: 0, isQuietCut: false, idleSince: 0, lookedAt: 0, agentsAt: 0, missing: new Map(), visible: new Set(), flying: 0, isAlive: false })
 
 /**
  * On once you turn it on. Until then it runs only in a session named for a trial (`isTrial`), which
@@ -67,8 +67,10 @@ export const newState = (): State => ({ isOn: false, acts: 0, stoppedAt: 0, isQu
  */
 export async function readSwitch($: any, k: State, isTrial = false) {
   const v = await take($, 'goon')
-  k.isTrial = v !== true && v !== false && isTrial
-  k.isOn = v === true || k.isTrial
+  // On by the owner's order of 31 Dec: a session goes on until every step is done, unless he stops it or turns this off.
+  k.isTrial = false
+  void isTrial
+  k.isOn = v !== false
   k.cost = ((await take($, 'goes')) as Cost | undefined) ?? k.cost
 }
 export async function flip($: any, k: State) {
