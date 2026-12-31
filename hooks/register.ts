@@ -15,7 +15,7 @@ import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, 
 import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
 import { easel, faceKey, FRESH, hang, isOwn, LOOKED, touchKey, wishKey, type Face, type Touch, type Wish } from './relay'
 import { after, fromAnswer, fromApp, isOvertaken, isTurned, merged, TURN, type Asking, type Limit } from './limits'
-import { counted as countReply, waitsForYou, WHOLE } from './going'
+import { counted as countReply, isGoText, waitsForYou, WHOLE } from './going'
 import { asksLeave, missing, putBack, track, untold, wordsOf as missedAs } from './pace'
 import { acted, apiFailed, costs, flip, forgetTerms, go as goNow, idleOver, isIdle, keepGoing, newState, readSwitch, reopened, requestBegins, requestEnds, requestMoves, reviveOthers, stepDone, stopPressed, turnBegins, turnEnds, type Revival, type Seat } from './keeper'
 import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
@@ -3419,7 +3419,8 @@ export const register: Register = (on: any) => {
       clockOn(now)
       // Until the app names it, a session goes by what you first asked of it.
       if (!me.lid && me.ms === 0 && String(e.text ?? '').trim()) me.title = plainTitle(added?.text ?? String(e.text))
-      if (me.steps.length > 0 && me.steps.every(s => s.status === 'done' || s.status === 'skip') && !(me.go?.isOn && me.dropped?.length)) {
+      // A new request from someone starts a new list. Our own "go on" message is none: the finished list stays.
+      if (!isGoText(e.text) && me.steps.length > 0 && me.steps.every(s => s.status === 'done' || s.status === 'skip') && !(me.go?.isOn && me.dropped?.length)) {
         me.steps = []
         me.first = 0
         me.dropped = me.droppedTold = undefined

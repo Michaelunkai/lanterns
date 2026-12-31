@@ -349,6 +349,8 @@ async function own($: any, d: Desk, l: Line, me: Beat, isLined: boolean) {
     return
   }
   if (p.state === 'wait') return d.isHeld() ? undefined : d.hold()
+  // Set aside because it could not be opened, and here it is, opened some other way and waiting: back in the line.
+  if (p.state === 'away' && isLined && /^The app (could not open it|does not say)/.test(p.no ?? '')) return void (await change($, d, setTo(me.id, 'wait')))
   if (p.state === 'away') return d.turnId() !== undefined && d.waits() === 0 && !d.isHeld() ? enter($, d) : undefined
   // It has its turn.
   if (isLined) {
