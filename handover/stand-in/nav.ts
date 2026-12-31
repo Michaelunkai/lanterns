@@ -1,4 +1,5 @@
 // Pictures of the panel with any number of made-up sessions, steps and helpers. It calls the drawing itself:
+import { movesNow, newMoves } from '../../hooks/moverun'
 //   bun handover/stand-in/nav.ts <out folder> <name:columns:sessions:steps[:open|kids|family|look=light|find=x|fold]...> ...
 // Each picture is written as HTML and then as PNG with the installed Chrome (playwright from the global folder).
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -72,6 +73,7 @@ export function made(i: number, n: number, more: Partial<Beat> = {}): Beat {
 const JOBS = ['Panel layout', 'Live limits', 'Queue order', 'Estimates from history', 'Icons', 'Test world', 'Scroll jump', 'Names', 'Store traffic', 'Release check']
 export const agents = (n: number): Kid[] => Array.from({ length: n }, (_, i): Kid => ({ id: 'ag' + i, kind: 'agent', name: `Helper ${i + 1}: ${JOBS[i % 10]!.toLowerCase()}`, state: i === 4 ? 'failed' : i % 4 === 3 ? 'done' : 'work', model: i % 2 ? 'claude-sonnet-5-6' : 'claude-opus-5-6', since: NOW - (i * 3 + 2) * MIN, doing: i % 4 === 3 ? 'Finished: 12 tests pass' : ['Editing groups.ts', 'Running bun test ./bench/nav.sim.ts', 'Reading the design notes'][i % 3], ...(i % 3 === 0 ? { done: 3 + (i % 7), of: 12 } : i % 3 === 1 ? { pct: 0.2 + i * 0.07 } : {}) }))
 export const model = (beats: Beat[], more: Partial<Model> = {}): Model => ({
+  moves: movesNow(newMoves(), beats, NOW),
   now: NOW, beats, orders: new Map(), asks: new Map(), armed: '', learned, limits: [{ kind: 'five_hour', pct: 38, resets: NOW + 7_500_000, at: NOW }, { kind: 'seven_day', pct: 26, resets: NOW + 260_000_000, at: NOW }],
   needs: new Map(beats.filter(b => b.state === 'ask').map(b => [b.id, [{ id: 'n' + b.id, sid: b.id, use: 'u', kind: 'question', head: 'It asks', body: '', at: NOW, questions: [{ q: 'Which certificate should sign the installer?', isMany: false, options: [{ label: 'The new one', note: 'Valid for two years' }, { label: 'The old one', note: 'Runs out in March' }] }] } as any]])),
   sent: new Set(), picks: new Map(), archiving: new Set(), idle: 6, demands: new Map(), unsaved: [], version: '0.12.7', newer: '', isUpdating: true, news: '', broken: [], lost: [], choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []), levels: () => ['low', 'medium', 'high'],

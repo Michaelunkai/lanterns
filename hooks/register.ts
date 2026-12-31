@@ -3932,7 +3932,7 @@ export const register: Register = (on: any) => {
       if (drawn === undefined) throw err
     }
     // A drawing that lost cards for a moment is not shown: the panel would shrink, and the view would jump to the top.
-    const kept = still(heldDraw, drawn, await $.clock.now(), `${open}|${archiving.size}|${sweeping ? 1 : 0}|${demoSince}|${e.props.bodyColumns ?? 50}|${undo?.at ?? 0}|${nav.pressedAt}|${nav.find}|${nav.findNo}`)
+    const kept = still(heldDraw, drawn, await $.clock.now(), `${open}|${archiving.size}|${sweeping ? 1 : 0}|${demoSince}|${e.props.bodyColumns ?? 50}|${undo?.at ?? 0}|${nav.pressedAt}|${nav.find}|${nav.findNo}|${JSON.stringify(moves.view)}|${moves.n}`)
     heldDraw = kept.held
     return kept.draw
   })

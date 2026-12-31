@@ -155,6 +155,7 @@ test('under a slow store every press still shows at once', async () => {
 })
 test('sample data: every press says that nothing was done, and nothing is', async () => {
   const { w, panel } = await world('a'); const s = app(w); await panel.fire('command.run', { command: 'lanterns', args: 'demo' }, async () => ({})); await w.advance(1500); const id = (await order(panel))[0]!
+  await panel.press('card-' + id)
   await panel.press('mv-more-' + id); await panel.press('mv-pin-' + id); expect(await panel.text()).toContain('sample data, so nothing was done'); expect(s.calls).toEqual([])
 })
 test('no key of the keyboard stands for two buttons', async () => {

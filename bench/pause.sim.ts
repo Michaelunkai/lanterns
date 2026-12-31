@@ -596,7 +596,7 @@ test('the button at the top: every idle one of 700, in portions, and never one t
   const cron = await busy(w, 'cron'); cron.crons = [{ id: 'c' }]; await cron.finish('I look again in an hour.')
   const ask = await busy(w, 'ask'); ask.ask('Which?'); await busy(w, 'held'); await w.advance(3000); await look(w, panel); await look(w, panel); await panel.press('hold-held'); await w.advance(6000)
   const free = await busy(w, 'free'); await free.tool('TodoWrite', { todos: [{ content: 'Read it', status: 'completed' }] }); await free.finish('All done.'); const plain = w.plain('plain'); void plain.say('go'); const quiet = w.plain('quiet'); quiet.bg = new Map([['z', 'sleep']]); w.unread.add('local_o13'); await w.advance(8000)
-  expect(await panel.text()).toMatch(/Archive \d+ sessions that are not running/)
+  expect(await panel.text()).toMatch(/Archive \d+ not running/)
   // One starts in between: right after the app's word on it, before it is archived.
   const late = await w.boot('late'); await w.advance(3000); w.onRead = lid => { if (lid === 'local_late' && !late.turn) void late.say('Wake up') }
   await panel.press('sweep'); await w.advance(30_000)
