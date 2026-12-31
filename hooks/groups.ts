@@ -84,8 +84,8 @@ export const STILL = 8000
 type Item = { id: string; group: Group; startedAt: number }
 /** Gives each one its group and its place in it. Called at every drawing; changes `p`. */
 export function settle(p: Places, items: Item[], now: number, pressedAt = 0): Map<string, { group: Group; place: number }> {
-  // Another clock, or a panel nobody has looked at for long: all is put in order anew.
-  if (now < p.now || now - p.now > 60_000) { p.spots.clear(); p.next = 0; p.movedAt = 0 }
+  // Another clock: all is put in order anew.
+  if (now < p.now) { p.spots.clear(); p.next = 0; p.movedAt = 0 }
   p.now = now
   for (const x of [...items].sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : 1))) {
     const s = p.spots.get(x.id)

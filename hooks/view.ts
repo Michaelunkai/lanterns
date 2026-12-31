@@ -624,13 +624,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       ], { flexWrap: 'wrap', rowGap: 'xs' })
     }
     // What the session does and writes right now, newest first, in its own words and as plain text.
-    const live = () => {
+    const live = (isBeside: boolean) => {
       const says = [...(b.says ?? [])].reverse()
       const doing = b.doing && (isBusy || mood === 'plain') ? b.doing.what : ''
       const a = b.acts, x = b.steps.find(y => y.status === 'now')
       const has = isOpen && a && x && a.step === x.id && a.n > 0
       if (says.length === 0 && !has && doing === '') return undefined
-      const room = half - 32, side = 4 * letter
+      const room = (isBeside ? half : inner) - 32, side = 4 * letter
       const lh = Math.round(letter * 1.35)
       let used = 0
       const text = (t: string, width: number, most: number, p: Record<string, unknown>) => { if (isDrawn) used += lined(t, letter, width, most, 400).length * lh + 4; return L(t, { room: width, size: 'caption', maxLines: most, ...p }) }
@@ -645,14 +645,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         text(`Done in this step so far: ${a.n} ${a.n === 1 ? 'action' : 'actions'}${a.n > a.list.length ? `, the last ${a.list.length} here` : ''}. These are actions, not planned steps.`, room, 2, { color: c.faint }),
         ...a.list.map((y, i) => row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [text(`· ${y.what}${y.isNo ? ' (did not work)' : ''}`, room - 5 * letter, 2, { color: y.isNo ? c.slow : c.soft })] }), Box({ flexShrink: 0, children: [L(y.ms === undefined ? 'now' : ticking(y.ms), { end: true, size: 'caption', color: c.faint, tabular: true })] })], { key: `act-${i}`, alignItems: 'flex-start' } as any)),
       ] : []
-      const blank = isDrawn ? (isOpen ? 10 : 8) * (lh + 4) - used : 0
+      const blank = isDrawn && isBeside ? (isOpen ? 10 : 8) * (lh + 4) - used : 0
       return col([now, ...rows, ...did, blank > 8 && Svg({ source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 ${blank}" width="8" height="${blank}"></svg>`, alt: '', width: 8, height: blank })], { key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
     }
     /** The steps on the left, what it writes and does on the right. On a narrow panel one above the other. */
     const work = () => {
       const hasList = added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.length > 0)
       const l = hasList ? col([isOpen && tools(), ...list()], { key: `steps-${b.id}`, rowGap: 'xs' }) : undefined
-      const r = live()
+      const r = live(isSplit && hasList)
       if (!isSplit || !l || !r) return [r, l]
       return [Box({ key: `work-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-start', children: [l, r].map(x => Box({ width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })]
     }
