@@ -21,6 +21,8 @@ import { spentCard, spentTop } from './spent'
 import { trailBox } from './trail'
 import { dayBox, type Done } from './daylog'
 import { brief, clock, left, span, ticking } from './words'
+import type { Crew, CrewPress } from './agents'
+import { crewBar } from './agentsview'
 
 export type Model = {
   now: number
@@ -81,8 +83,12 @@ export type Model = {
   line?: Line
   /** What became of bringing back sessions that had closed. */
   revivals: Map<string, { n: number; no?: string }>
+  /** How many sub-agents you allow, for all sessions and for each. */
+  crew?: { all?: Crew; own: Map<string, Crew> }
 }
 export type Acts = {
+  /** More or fewer sub-agents, or none at once. No session: all of them. */
+  crew?: (b: Beat | undefined, list: Beat[], p: CrewPress) => void
   toggle: (id: string) => void
   jump: (b: { lid?: string; title: string }) => void
   add: (b: Beat, text: string) => void
@@ -383,6 +389,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // ---- who finishes when ----
   const sky = isMany ? undefined : race(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T: N, c, look: m.look, columns, now: m.now })
 
+  const crew = (b?: Beat) => crewBar(m.crew, b, seen.map(s => s.b), acts.crew, { Box, Button, Svg: canSvg ? Svg : undefined, L, row, c, look: m.look, now: m.now, stale: STALE, isNarrow, letter: isDrawn ? letter : 18 })
+
   // ---- one session ----
   const card = (s: Seen) => {
     const { b, mood, due, time } = s
@@ -675,7 +683,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         tone: staleFor(b, m.now) !== undefined ? c.faint : isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : c.text,
         step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${line}` : line, latest: said ? `${clock(said.at)}  ${said.text.replace(/\s+/g, ' ').slice(0, 300)}` : doing && doing !== line ? doing : third,
         press: () => acts.toggle(b.id),
-      }, [archive, handoff, toggle], isMine && visit, [...wanting.map(ask), again, isTrouble && demands()], { ui, T: N, L, c, look: m.look, columns, letter, canSvg })
+      }, [archive, handoff, toggle], isMine && visit, [crew(b), ...wanting.map(ask), again, isTrouble && demands()], { ui, T: N, L, c, look: m.look, columns, letter, canSvg })
     }
     return Box({
       key: `box-${b.id}`,
@@ -688,6 +696,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
         Box({ flexDirection: 'row', columnGap: 'sm', children: isNarrow ? [handoff, toggle] : [archive, handoff, toggle] }),
         isNarrow && Box({ flexDirection: 'row', children: [archive] }),
+        crew(b),
         engine(),
         demands(),
         again,
@@ -761,6 +770,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       top,
       spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now),
       ...(isDrawn ? [Box({ flexDirection: 'row', columnGap: 'sm', children: [allButton && Box({ flexGrow: 3, flexShrink: 1, width: '40%', minWidth: 0, flexDirection: 'column', children: [allButton] }), Box({ flexGrow: 2, flexShrink: 1, width: '25%', minWidth: 0, flexDirection: 'column', children: [commands] }), Box({ flexGrow: 2, flexShrink: 1, width: '30%', minWidth: 0, flexDirection: 'column', children: [Box({ flexDirection: 'row', columnGap: 'sm', children: [Box({ flexGrow: 1, flexShrink: 1, width: '50%', minWidth: 0, flexDirection: 'column', children: [clearing] }), Box({ flexGrow: 1, flexShrink: 1, width: '50%', minWidth: 0, flexDirection: 'column', children: [cleaning] })] })] })].filter(Boolean) })] : [meters, allButton, commands, clearing, cleaning]),
+      seen.length > 0 && crew(),
       said,
       lost,
       sky,
