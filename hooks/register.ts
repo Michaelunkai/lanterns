@@ -1363,7 +1363,8 @@ async function sweep($: any, isTrial = false) {
   try {
     // The app gives its list in portions of its own size. What is archived leaves it, so the next look shows what was behind.
     for (let look = 0; look < 200; look++) {
-      let got = rowsOf(await askApp($, 'list_sessions', { include_archived: false, limit: 500 }))
+      // The list the panel read a few seconds ago serves the first look: asking again would cost the press a second.
+      let got = look === 0 && rows && at - rowsAt < 6000 ? rows : rowsOf(await askApp($, 'list_sessions', { include_archived: false, limit: 500 }))
       // No list from the app this once: the one the panel read a moment ago serves, so the press never ends on nothing.
       // The app itself is asked about each session before it goes, and refuses one that still works.
       if (!got && look === 0 && rows && at - rowsAt < 20_000) got = rows
@@ -1384,9 +1385,8 @@ async function sweep($: any, isTrial = false) {
       const recs = await records($)
       const one = async (r: Row) => {
         if (isAtWork(r)) return void kept.set(r.lid, r.state === 'needs_input' && !r.isRunning ? 'asks' : 'running')
-        // Asked of the app for all of them at the same time, so the whole sweep takes about as long as one.
-        const word = readStand(await askApp($, 'get_session', { session_id: r.lid }))
-        if (word !== 'idle') return void kept.set(r.lid, word)
+        // The list says what the app knows of each one, and the app itself refuses to archive a session that still
+        // works or has work behind it (kept as running below). So none is asked about one by one: that took a second each.
         const mine = standOf(r.lid, r.cwd, recs, at)
         if (mine !== 'idle') return void kept.set(r.lid, mine)
         const t0 = await $.clock.now()
@@ -1813,9 +1813,9 @@ async function tryOut($: any, now: number) {
     const known = [...cards, ...allBeats.filter(b => !cards.some(c => c.id === b.id))].map(b => (b.lid ? b : { ...b, lid: rows?.find(r => r.title === b.title)?.lid }))
     const fromApp = (rows ?? []).filter(r => !known.some(b => b.lid === r.lid)).map((r): Beat => ({ v: 1, id: appId(r.lid), lid: r.lid, title: r.title, folder: '', state: 'rest', at: now, moved: now, startedAt: now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0 }))
     const list = [...known, ...fromApp].filter(b => TRIAL.test(b.title) && (!j.title || b.title === j.title))
-    let said = list.length > 0 ? 'pressed' : 'no such trial session on the panel'
+    let said = list.length > 0 || j.do === 'probe' ? 'pressed' : 'no such trial session on the panel'
     try {
-      if (list.length === 0) said = said + ''
+      if (list.length === 0 && j.do !== 'probe') said = said + ''
       else if (j.do === 'pause') await press($, list, 'pause')
       else if (j.do === 'resume') await press($, list, 'run')
       else if (j.do === 'archive') for (const b of list) await pressArchive($, b)
@@ -1832,6 +1832,8 @@ async function tryOut($: any, now: number) {
       // The all button, on test sessions only: your own sessions are never looked at.
       else if (j.do === 'sweep') { await sweep($, true); said = `pressed: ${JSON.stringify(sweptIn)}` }
       else if (j.do === 'undo') await pressUndo($)
+      // What the app answers this mod, as it arrives: for finding out why a list could not be read.
+      else if (j.do === 'probe') { const t0 = await $.clock.now(); const text = await askApp($, 'list_sessions', { include_archived: false, limit: Number(j.value ?? 500) }); said = `probe: ${(await $.clock.now()) - t0} ms, ${text.length} chars, rows ${rowsOf(text)?.length ?? 'none'}; start: ${text.slice(0, 300)} ... end: ${text.slice(-500)}` }
       else said = 'not a press that can be tried'
     } catch (err) {
       said = 'failed: ' + String(err).slice(0, 200)
