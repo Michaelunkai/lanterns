@@ -14,6 +14,12 @@ const covered = (text: string, bag: Set<string>) => {
 const bagOf = (texts: string[]) => new Set(texts.flatMap(words))
 const isOpen = (s: Step) => s.status === 'now' || s.status === 'todo'
 
+/** Most of its planned steps stand in the list. The closing check every plan ends with says nothing about which demand. */
+const planned = (d: Demand, bag: Set<string>) => {
+  const own = (d.steps ?? []).filter(s => !/^(?:check every part of this demand|prove it works) in a real test$/i.test(s.text.trim()))
+  return own.length > 0 && own.filter(s => covered(s.text, bag)).length * 2 > own.length
+}
+
 /**
  * What is missing from the list `after`: steps that were open in `before` and are neither there, nor marked,
  * nor said anew in new steps, and demands from the panel that reached the session and never got a step.
@@ -36,7 +42,7 @@ export function missing(before: Step[], after: Step[], demands: Demand[] = []): 
     return fresh < 2 * peers
   })
   const all = bagOf(after.map(s => s.text))
-  const unlisted = demands.filter(d => d.state === 'taken' && !covered(d.text, all) && !d.steps?.some(s => covered(s.text, all)))
+  const unlisted = demands.filter(d => d.state === 'taken' && !covered(d.text, all) && !planned(d, all))
   return [...gone.map(s => s.text), ...unlisted.map(wordsOf)]
 }
 /** A demand as it is named among the missing. */

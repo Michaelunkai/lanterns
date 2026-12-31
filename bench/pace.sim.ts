@@ -1,6 +1,6 @@
 // The quickest full way, nothing skipped, nothing stops by itself.
 import { expect, setDefaultTimeout, test } from 'bun:test'
-import { FINE_ALL, longStep, type Demand } from '../hooks/demand'
+import { FINE_ALL, longStep, ruleSteps, type Demand } from '../hooks/demand'
 import type { Step } from '../hooks/estimate'
 import { counted, decide, fresh, goText, isWanted, MOST, type Facts, type Going } from '../hooks/going'
 import { asksLeave, droppedLine, missing, putBack, track, untold } from '../hooks/pace'
@@ -37,6 +37,14 @@ test('dropped steps and unlisted demands are found; marked, renamed and split on
   expect(missing(before, before, [demand('Add a dark theme to settings')])).toEqual(['Add a dark theme to settings'])
   expect(missing(before, [...before, step(4, 'Dark theme in settings')], [demand('Add a dark theme to settings')])).toEqual([])
   expect(missing(before, before, [demand('Add a dark theme', 'listed')])).toEqual([])
+})
+
+test('a planned demand is not listed by a generic final check', () => {
+  const text = 'Add a dark theme to the settings page. Remember the choice after a restart.'
+  const d = { ...demand(text), steps: ruleSteps(text).map(t => ({ text: t, ms: 1 })) }
+  const other = [step(1, 'Alpha engine', 'done'), step(2, 'Test the parser in a real run', 'done'), step(3, 'Final check of every demand', 'done')]
+  expect(missing([], other, [d])).toEqual([text])
+  expect(missing([], [...other, step(4, 'Add a dark theme to the settings page'), step(5, 'Remember the choice after a restart')], [d])).toEqual([])
 })
 
 test('a dropped step stays noted until it is back, and is told once', () => {
@@ -89,9 +97,9 @@ const list = (p: any, items: [string, string][]) => p.tool('TodoWrite', { todos:
 const begin = async (w: World) => { await w.boot('panel'); const a = await w.boot('a'); void a.say('Do it', 1e9, undefined, true); await w.advance(2000); return a }
 
 test('in the app: "Shall I continue?" and "I will continue later" are sent on; a real question is left', async () => {
-  for (const [words, goes] of [['Shall I continue?', true], ['I will continue later.', true], ['Which of the two drives?', false]] as const) {
+  for (const [words, goes] of [['Shall I continue?', true], ['I will continue later.', true], ['Which of the two drives?', false], ['Shall I delete the old backup?', false], ['I will not erase the disk without your approval.', false], ['Please confirm which drive to use.', false], ['The old files stay until you say so.', false]] as const) {
     const a0 = on(new World()); const a = await begin(a0); await list(a, [['Alpha engine', 'in_progress'], ['Bravo mirror', 'pending']]); await a.finish(words); await a0.advance(5000)
-    expect([words, a.prompts.length > 1]).toEqual([words, goes])
+    expect([words, a.prompts.length > 1]).toEqual([words, goes]); if (!goes) expect([words, a0.val('s:a').state]).toEqual([words, 'ask'])
   }
 })
 test('in the app: it asks leave again and again and does nothing: not sent on in circles', async () => {

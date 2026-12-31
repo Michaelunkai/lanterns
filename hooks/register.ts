@@ -3033,7 +3033,7 @@ export const register: Register = (on: any) => {
       clockOff(await $.clock.now())
       if (turnId !== undefined && !me.hold && !me.handoff) me.isCut = true
       // A conversation you cleared is over, and nothing of it goes on in the next one.
-      if (e.reason === 'clear') Object.assign(me, { isCut: undefined, go: undefined, next: undefined, steps: [], first: 0, state: 'rest', dropped: undefined, droppedTold: undefined })
+      if (e.reason === 'clear') Object.assign(me, { isCut: undefined, go: undefined, next: undefined, steps: [], first: 0, state: 'rest', dropped: undefined, droppedTold: undefined, nudges: undefined })
       if (me.state !== 'done' && me.state !== 'hold') me.state = 'rest'
       me.helpers = 0
       await save($)
@@ -3133,6 +3133,7 @@ export const register: Register = (on: any) => {
         me.steps = []
         me.first = 0
         me.dropped = me.droppedTold = undefined
+        me.nudges = me.nudged = undefined
         counted = new Set()
         guesses = []
       }
