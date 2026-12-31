@@ -55,6 +55,7 @@ export const numberText = (n: number) => n === 0
   ? `${FROM}use no sub-agents from now on. Let any that still run finish, take in their results, and do the rest yourself.`
   : `${FROM}run up to ${n} sub-agent${n === 1 ? '' : 's'}${n === 1 ? '' : ' side by side'} so that your steps get done faster. This is not a stop: finish the action you are on first. Give each sub-agent exactly ONE open step of your list that does not depend on a step still open and touches no file that you or another sub-agent touches. Where they write code in one repository, give each its own git worktree. Start each in the background, with a complete brief: the goal, the files, the rules that hold, what is already known, and the check that proves it done. Begin its description with the step it works on, in a few plain words, because the user sees that as its name. Choose for each the cheapest model and effort that is good enough for its step: a small model at low effort for lookups, renames and edits in one file; a middle model for a bounded feature or fix; the strongest model at high effort only for design, concurrency, security and migrations. When one is finished, start the next open step that fits, up to ${n} at a time. While they run, work on a step of your own or wait, and look in on them only now and then, to help one that is stuck, without reading all they write. Merge and check each result yourself before you tick its step. Your own step list stays the truth. If no open step fits, run fewer.`
 export function stopText(ended: string[], n: number): string {
+  if (ended.length === 0 && n === 0) return `${FROM}the user stopped the use of sub-agents, here and now. None is running. This does not stop you: do every step yourself, and start no sub-agents until the user sets a number again.`
   const which = ended.length > 0 ? ` These were ended: ${ended.slice(0, 12).join('; ')}${ended.length > 12 ? `; and ${ended.length - 12} more` : ''}.` : ''
   return `${FROM}the user stopped your sub-agents. None is running now.${which} This does not stop you. Read what each one left, its output and its worktree or branch, keep what is good, and go on with their steps yourself from exactly where they stopped. Redo nothing that is done, and lose nothing.${n > 0 ? `\n\n${numberText(n)}` : ' Start no sub-agents until the user sets a number again.'}`
 }
@@ -96,13 +97,14 @@ export type Crewing = {
   listAt: number
   /** How many ran when the list was last read: a change is looked at once. */
   many: number
+  wroteAt: number
   isListed: boolean
   isBusy: boolean
   notBefore: number
   tries: number
   writing: Promise<unknown>
 }
-export const newCrew = (): Crewing => ({ own: new Map(), cut: new Set(), halted: new Set(), rows: new Map(), heard: new Map(), sig: '', readAt: 0, listAt: 0, many: 0, isListed: false, isBusy: false, notBefore: 0, tries: 0, writing: Promise.resolve() })
+export const newCrew = (): Crewing => ({ own: new Map(), cut: new Set(), halted: new Set(), rows: new Map(), heard: new Map(), sig: '', readAt: 0, listAt: 0, many: 0, wroteAt: 0, isListed: false, isBusy: false, notBefore: 0, tries: 0, writing: Promise.resolve() })
 export type CrewSeat = {
   k: Crewing
   me: () => Beat | undefined
@@ -222,7 +224,12 @@ async function listKids($: any, seat: CrewSeat, now: number) {
     .slice(0, MOST).map(r => r.kid).sort((a, b) => (a.since ?? 0) - (b.since ?? 0) || (a.id < b.id ? -1 : 1))
   const next = all.length > 0 ? all : undefined
   if (JSON.stringify(next) === JSON.stringify(me.kids)) return
+  // What each does changes all the time: on its own that is worth a write only now and then.
+  const bare = (l: Kid[] | undefined) => JSON.stringify(l?.map(({ doing: _, ...x }) => x))
+  const isSmall = bare(next) === bare(me.kids) && now - k.wroteAt < 10_000
   me.kids = next
+  if (isSmall) return
+  k.wroteAt = now
   seat.touch()
 }
 /** A tool a sub-agent uses: its latest action, and its own step list where it keeps one. */

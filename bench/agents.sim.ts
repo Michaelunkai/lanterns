@@ -11,8 +11,8 @@ const busy = async (w: World, id: string, o?: Opt) => { const p = await w.boot(i
 /** A sub-agent as the app starts it: the mod hears its turn begin. */
 const help = (p: any, id: string) => { p.helper(id); void p.fire('turn.start', { agentId: id, turnId: 'h' + id, text: '' }, async (e: any) => ({ turnId: e.turnId })) }
 /** What it was told about sub-agents, beside results, prompts, or as a message of its own. */
-const heard = (p: any, what = /run up to \d+ sub-agent|use no sub-agents|stopped your sub-agents/) => [...p.notes, ...p.submits].filter((x: string) => what.test(x))
-const NUMBER = /run up to (\d+) sub-agent/, STOP = /stopped your sub-agents/
+const heard = (p: any, what = /run up to \d+ sub-agent|use no sub-agents|stopped (your|the use of) sub-agents/) => [...p.notes, ...p.submits].filter((x: string) => what.test(x))
+const NUMBER = /run up to (\d+) sub-agent/, STOP = /stopped (your|the use of) sub-agents/
 
 test('plain: the newer of the two numbers holds, and the latest Stop of either', () => {
   expect(orderFor({ n: 2, at: 5, by: '' }, { n: 4, at: 9, by: '' })!.n).toBe(4)
@@ -136,6 +136,16 @@ test('for all at once: the number and the Stop reach every session; one without 
   expect(await panel.text()).toContain('it was skipped')
   // One that begins later has nothing to be told of that Stop.
   const late = await busy(w, 'late'); await w.advance(20_000); expect(heard(late)).toEqual([])
+})
+test('a number set on one card alone: Stop agents on top is there too, and ends it', async () => {
+  const w = world(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await busy(w, 'b'); await w.advance(3000)
+  expect(await panel.has('crew-stop-all')).toBe(false)
+  await panel.press('crew-more-a'); await w.advance(12_000); a.helper('h1'); await w.advance(3000)
+  expect(await panel.text()).toContain('1 session has a number of its own')
+  await panel.press('crew-stop-all'); await w.advance(1000)
+  expect(a.agents.size).toBe(0); expect(orderFor(w.val('ag:a'), w.val('ag:all'))!.n).toBe(0)
+  await w.advance(20_000); expect(heard(a, STOP).length).toBe(1)
+  expect(await panel.has('crew-stop-all')).toBe(false); expect(await panel.has('crew-stop-a')).toBe(false)
 })
 test('a paused session keeps still, and a store that is busy loses no press', async () => {
   const w = world(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(3000)

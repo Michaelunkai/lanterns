@@ -16,13 +16,16 @@ export function crewSays(b: Beat | undefined, list: Beat[], all: Crew | undefine
   const live = b ? runningOf(b, isGone(b)) : list.reduce((s, x) => s + runningOf(x, isGone(x)), 0)
   // Those that have not carried out your last Stop yet.
   const open = (b ? [b] : list).filter(x => { const y = orderFor(own.get(x.id), all); return x.agents !== undefined && !isGone(x) && y?.stopAt !== undefined && y.stopAt > Math.max(x.agents.stopped ?? 0, x.startedAt) })
+  // A number set on a card alone counts on top too: Stop agents there ends those as well.
+  const set = b ? 0 : list.filter(x => !isGone(x) && (orderFor(own.get(x.id), all)?.n ?? 0) !== n).length
   const running = live > 0 ? `${live} running` : ''
   const isLate = b?.ver !== undefined && o !== undefined && wordDue({ ...o, stopAt: undefined }, { n: b.agents?.n }, b.startedAt) !== undefined
   const words = open.length > 0 && o?.stopAt !== undefined && now - o.stopAt < 600_000 ? (now - o.stopAt > 20_000 ? 'Not all have stopped yet' : 'Stopping them…')
+    : set > 0 ? [running, `${set} ${set === 1 ? 'session has a number of its' : 'sessions have numbers of their'} own`].filter(Boolean).join(', ')
     : n === 0 ? running || (o?.stopAt !== undefined && now - o.stopAt < 60_000 ? 'Stopped. The work goes on without them' : 'None')
     : b ? [running, isLate ? 'it hears this at its next action' : `up to ${n} at once, a step each`].filter(Boolean).join(', ')
     : [running, `up to ${n} in each session`].filter(Boolean).join(', ')
-  return { n, live, words: words[0]!.toUpperCase() + words.slice(1), isStopping: open.length > 0 }
+  return { n, live, words: words[0]!.toUpperCase() + words.slice(1), isStopping: open.length > 0, isOn: n > 0 || live > 0 || set > 0 }
 }
 
 type Model = { all?: Crew; own: Map<string, Crew> }
@@ -36,7 +39,7 @@ export function crewBar(m: Model | undefined, b: Beat | undefined, list: Beat[],
   const tone = look === 'dark' ? '#C6A8FF' : '#6A3FC0', red = look === 'dark' ? '#FF9E9E' : '#B3353F'
   const key = (k: string, label: string, text: string, onPress: (() => void) | undefined, color = c.text, edge = c.line) =>
     Button({ key: `crew-${k}-${id}`, label, plain: true, onPress: onPress ?? (() => {}), children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: edge, paddingX: 'md', paddingY: 'xs', children: [L(text, { mid: true, color: onPress ? color : c.faint, size: 'body', weight: 'bold' })] })] })
-  const isOn = s.n > 0 || s.live > 0
+  const isOn = s.isOn
   return row([
     row([Svg && Svg({ source: icon(isOn ? tone : c.faint, letter), alt: '', width: letter, height: letter }), L(b ? 'Sub-agents' : 'Sub-agents, all sessions', { color: c.text, size: 'footnote', weight: 'semibold' })], { flexShrink: 0 }),
     row([

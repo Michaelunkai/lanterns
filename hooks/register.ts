@@ -814,7 +814,8 @@ const crewSeat = ($: any): CrewSeat => ({
   touch: () => { dirty = true }, save: () => save($), say: text => log($, text),
 })
 async function pressAgents($: any, b: Beat | undefined, list: Beat[], p: CrewPress) {
-  if (demoSince > 0) return void pressIn(demoCrew, b, p, await $.clock.now())
+  quickUntil = (await $.clock.now()) + 20_000
+  if (demoSince > 0) return void pressIn(demoCrew, b, p, quickUntil - 20_000)
   const said_ = await pressCrew($, crewSeat($), b, list, p)
   if (said_) await tell($, said_.text, said_.isBad)
 }
