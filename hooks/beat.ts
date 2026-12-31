@@ -15,6 +15,9 @@ export type Beat = {
   id: string
   /** The desktop app's id for the session, once known. */
   lid?: string
+  /** How many steps its list tool last held, and how many its own file: the longer one is its list. */
+  toolN?: number
+  fileN?: number
   /** The session whose command or helper started this run. While that one lives, this is part of it and has no card. */
   under?: string
   title: string

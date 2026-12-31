@@ -34,7 +34,7 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.7'
+const VERSION = '0.12.8'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -2112,7 +2112,12 @@ async function planTool($: any, tool: string, args: Record<string, unknown>, res
   if (!me) return
   // Its full list stands in its own file (a list tool may take 12 steps at most): while that file has open steps, it
   // is the list, and the tool's shorter one changes nothing here.
-  if (!isFromFile && me.filed !== undefined && me.steps.some(isOpen) && tool !== 'TodoWrite') return
+  // Only then: a session that keeps the same list in both (its file as long as its tool's) is followed by its tool,
+  // or its ticks there would be missed and it would be sent on after it had finished.
+  const given = Array.isArray(args.items) ? args.items.length : Array.isArray(args.todos) ? args.todos.length : undefined
+  if (!isFromFile && given !== undefined) me.toolN = given
+  if (isFromFile && given !== undefined) me.fileN = given
+  if (!isFromFile && me.filed !== undefined && (me.fileN ?? me.steps.length) > (me.toolN ?? 0) && me.steps.some(isOpen)) return
   const t = working(me, await $.clock.now())
   // The list taken from your own words gives way, whole, to the one the session writes.
   if (me.steps.length > 0 && me.steps.every(s => s.isGuess) && (Array.isArray(args.items) || Array.isArray(args.todos) || tool === 'TaskCreate')) me.steps = []
