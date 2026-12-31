@@ -28,7 +28,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.13'
+const VERSION = '0.10.14'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -589,6 +589,18 @@ async function lull($: any, isLong: boolean): Promise<boolean> {
 }
 /** Shows the ask on every panel and waits for your press, beside the app's own question. Whichever is answered first counts. */
 const ASK_HERE = 120_000
+/** Every open session does this, shown or not, so no session is left waiting on a card that nobody sees. */
+let freedAt = 0
+async function freeOverdue($: any, now: number) {
+  if (now - freedAt < 5000) return
+  freedAt = now
+  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('n:'))) {
+    const n = (await $.store.get(k)) as Need | undefined
+    if (!n || n.kind === 'reply' || n.kind === 'other' || n.use === 'note' || n.use === 'form' || now - n.at <= ASK_HERE + 15_000) continue
+    await drop($, k)
+    await drop($, replyKey(n.id))
+  }
+}
 async function askHere($: any, need: Need, e: any): Promise<Record<string, unknown> | undefined> {
   await put($, needKey(need.id), need)
   dirty = true
@@ -2702,6 +2714,7 @@ async function begin($: any) {
     if (me?.state === 'ask' && turnId === undefined) await answerReply($)
     await witness($, t)
     await tryOut($, t).catch((err: unknown) => log($, 'trial: ' + String(err)))
+    await freeOverdue($, t).catch((err: unknown) => log($, 'overdue: ' + String(err)))
     if (t - diskAt > 10_000) {
       diskAt = t
       const text = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).catch(() => '')
