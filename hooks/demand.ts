@@ -132,4 +132,8 @@ export function planIn(reply: string): string[] | undefined {
 }
 
 /** Asks a session, once, for a list fine enough to follow. About ninety tokens, counted once per session. */
+/** The same request, with the user's rule that no demand is left out and the list ends in a check. */
+export const FINE_ALL = `From the Lanterns panel, set by the user: keep a step list from your first action on, and keep it fine-grained. Cover every demand of the user, none skipped: break each into small concrete steps, each one action with the check that proves it, and name what it touches. End the list with one final check of every demand. If a list exists, split its coarse steps in place at your next update. Start a step before you work on it, tick it only once it is done, add steps as you find work, and never merge or drop one.`
+/** For a session without a task-list tool: the same list, kept in a file every panel reads. */
+export const fileSteps = (path: string) => `If this session has no task-list tool (update_plan, TodoWrite or TaskCreate), keep that same step list in the file ${path} instead. Write it with your file tool before other work, one line per step: "- [ ] step (~3 min)" with your own guess of its minutes, "- [~]" for the one under way, "- [x]" once done. Change the line the moment a step starts or ends. The panel shows this file to the user as your steps.`
 export const FINE_STEPS = `From the Lanterns panel, set by the user: keep your step list fine-grained. Break every demand into small concrete steps, each one action with the check that proves it, and name what it touches. If a list exists, split its coarse steps in place at your next update. Tick a step only once it is done, add steps as you find work, and never merge or drop one.`

@@ -62,6 +62,10 @@ export type Beat = {
   acts?: { step: number; n: number; list: Act[] }
   /** It has been asked for a finely cut step list, on this reading of the clock. */
   told?: number
+  /** It has been told where to keep its list when it has no task-list tool. */
+  toldFile?: number
+  /** Its list comes from that file: the file's time of change when it was last read. */
+  filed?: number
   /** The next steps it adds are old ones cut finer, not new work. */
   isCutting?: boolean
   /** The last messages it wrote in its own chat, oldest first. */

@@ -7,10 +7,10 @@
 import type { Register } from 'claude-code'
 import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due } from './due'
-import { again, byAge, demandText, FINE_STEPS, firstFigure, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
+import { again, byAge, demandText, fileSteps, FINE_ALL, firstFigure, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
-import { applyTool, isPlanTool } from './plan'
+import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
 import { easel, faceKey, FRESH, hang, isOwn, LOOKED, touchKey, wishKey, type Face, type Touch, type Wish } from './relay'
 import { after, fromAnswer, fromApp, isTurned, merged, TURN, type Asking, type Limit } from './limits'
 import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
@@ -23,7 +23,7 @@ import { appId, isApp, isAtWork, roster, rowsOf, STALE, verdictOf, type AppHold,
 import { demoBeats, demoLearned } from './demo'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.9.2'
+const VERSION = '0.10.2'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -674,7 +674,7 @@ async function goOn($: any) {
 async function locate($: any, name: string): Promise<string | undefined> {
   const listed = findCommand((await $.command.list().catch(() => [])) as { name: string }[], name)
   if (listed && !listed.includes(':')) return listed
-  const root = slash(String((await $.session.info().catch(() => undefined))?.configRoot ?? ''))
+  const root = await rootOfConfig($).catch(() => '')
   for (const f of [`${root}/skills/${name}/SKILL.md`, `${root}/commands/${name}.md`]) if (root && (await $.fs.exists(f).catch(() => false))) return name
   return listed
 }
@@ -1663,6 +1663,8 @@ async function jobOver($: any, id: string) {
 async function planTool($: any, tool: string, args: Record<string, unknown>, result: unknown) {
   if (!me) return
   const t = working(me, await $.clock.now())
+  // The list taken from your own words gives way, whole, to the one the session writes.
+  if (me.steps.length > 0 && me.steps.every(s => s.isGuess) && (Array.isArray(args.items) || Array.isArray(args.todos) || tool === 'TaskCreate')) me.steps = []
   const before = me.steps
   me.steps = applyTool(before, tool, args, result, t, sinceTick)
   if (me.steps === before) return
@@ -1700,6 +1702,83 @@ async function planTool($: any, tool: string, args: Record<string, unknown>, res
     return isOver ? learnPlan(a, mine, t, first, steps.length) : a
   })
   if (isOver) guesses = []
+}
+
+// ---------- a list kept in a file ----------
+
+// A session without a task-list tool keeps its steps in a small file of its own. The session reads its own
+// after each tool call; every panel reads all of them, so the list also shows for a session whose code is older.
+type Filed = { m: number; steps: Step[]; first: number }
+let filed = new Map<string, Filed>()
+let filedAt = 0
+let stepsDir = ''
+/**
+ * Claude Code's own folder. The session's info names it only in some versions, so it is read from
+ * where this session's transcript lies, then from the environment, then from the home folder.
+ */
+let configRoot_ = ''
+async function rootOfConfig($: any): Promise<string> {
+  if (configRoot_ !== '') return configRoot_
+  const info = (await $.session.info().catch(() => undefined)) as { configRoot?: string; transcriptPath?: string } | undefined
+  const given = slash(String(info?.configRoot ?? ''))
+  const m = /^(.*)\/projects\/[^/]+\/[^/]+\.jsonl$/.exec(slash(String(info?.transcriptPath ?? '')))
+  const set = slash(String((await $.env.get('CLAUDE_CONFIG_DIR').catch(() => '')) ?? ''))
+  const home = slash(String((await $.env.get('USERPROFILE').catch(() => '')) ?? '')) || slash(String((await $.env.get('HOME').catch(() => '')) ?? ''))
+  const root = given || (m ? m[1]! : '') || set || (home ? home + '/.claude' : '')
+  if (root !== '') configRoot_ = root.replace(/\/$/, '')
+  return configRoot_
+}
+async function dirOfSteps($: any): Promise<string> {
+  if (stepsDir !== '') return stepsDir
+  const root = await rootOfConfig($)
+  if (root === '') throw new Error('the folder of Claude Code was not found')
+  return (stepsDir = root + '/lanterns/steps')
+}
+/** What a session is asked for, once: fine steps for every demand, and the file where it has no list tool. */
+async function askText($: any): Promise<string> {
+  if (!me) return ''
+  const hasTool = me.filed === undefined && me.steps.some(s => !s.isGuess)
+  const path = hasTool ? '' : `${await dirOfSteps($).catch(() => '')}/${me.id}.md`
+  return [me.told === undefined ? FINE_ALL : '', path.length > 40 ? fileSteps(path) : ''].filter(Boolean).join(' ')
+}
+function noteAsked(t: number) {
+  if (!me) return
+  if (me.told === undefined) me.told = t
+  me.toldFile = t
+  if (me.steps.some(isOpen)) me.isCutting = true
+}
+/** This session's own file, read when it has changed. */
+async function ownFile($: any) {
+  if (!me) return
+  const path = `${await dirOfSteps($)}/${me.id}.md`
+  const st = (await $.fs.stat(path).catch(() => undefined)) as { kind?: string; mtimeMs?: number } | undefined
+  if (!st || st.kind !== 'file' || !st.mtimeMs || st.mtimeMs === me.filed) return
+  const items = fileItems(String(await $.fs.read(path).catch(() => '')))
+  if (!items) return
+  me.filed = st.mtimeMs
+  await planTool($, 'TodoWrite', { todos: items }, undefined)
+}
+/** Every session's file, for the cards of the others. */
+async function readFiled($: any, all: Beat[], now: number) {
+  if (now - filedAt < 2000) return
+  filedAt = now
+  const dir = await dirOfSteps($)
+  if (!(await $.fs.exists(dir).catch(() => false))) return
+  for (const f of ((await $.fs.list(dir).catch(() => [])) as { name: string; kind: string; mtimeMs: number }[])) {
+    if (f.kind !== 'file' || !f.name.endsWith('.md')) continue
+    const sid = f.name.slice(0, -3)
+    const b = all.find(x => x.id === sid)
+    if (!b || sid === me?.id) continue
+    const old = filed.get(sid) ?? ((await $.store.get('g:' + sid)) as Filed | undefined)
+    if (old && old.m === f.mtimeMs) { filed.set(sid, old); continue }
+    const items = fileItems(String(await $.fs.read(`${dir}/${f.name}`).catch(() => '')))
+    if (!items) continue
+    const steps = applyTool(old?.steps ?? [], 'TodoWrite', { todos: items }, undefined, working(b, now), 1)
+    const next: Filed = { m: f.mtimeMs, steps, first: steps.every(s => s.status !== 'done') ? steps.length : old?.first ?? steps.length }
+    filed.set(sid, next)
+    await $.store.set('g:' + sid, next)
+  }
+  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('g:') && !all.some(b => 'g:' + b.id === k))) { await $.store.delete(k); filed.delete(k.slice(2)) }
 }
 
 // ---------- the other sessions ----------
@@ -1769,6 +1848,7 @@ async function readBeats($: any) {
     const b = out.find(b => b.id === k.slice(2))
     if (!b || b.ver === undefined || now - b.at > STALE) await bringOver($, k.slice(2), k.slice(2), b?.lid ?? (isApp({ id: k.slice(2) }) ? k.slice(6) : undefined), b?.title ?? '')
   }
+  await readFiled($, out, now).catch((err: unknown) => log($, 'step files: ' + String(err)))
   const show = cardsNow(now)
   await keepClocks($, now, show)
   await feedFar($, show)
@@ -1855,7 +1935,7 @@ const world = (now: number) => ({
 
 /** The session's own file names its transcript; the transcript tells its steps and how long they took. */
 async function fileOf($: any, lid: string, cwd: string): Promise<{ path: string; cli: string } | undefined> {
-  const root = slash(String((await $.session.info()).configRoot ?? '')) + '/projects'
+  const root = (await rootOfConfig($)) + '/projects'
   for (const dir of await metaDirs($)) {
     if (!(await $.fs.exists(`${dir}/${lid}.json`))) continue
     const j = JSON.parse(String(await $.fs.read(`${dir}/${lid}.json`)))
@@ -2020,7 +2100,7 @@ async function readHistory($: any) {
   const old = was?.value as { at: number; isDone?: boolean } | undefined
   if (old?.isDone || (old && now - old.at < 10 * 60_000)) return
   if ((await $.store.set('history5', { at: now }, { ifVersion: was?.version ?? 0 }))?.isSet === false) return
-  const root = slash(String((await $.session.info()).configRoot ?? '')) + '/projects'
+  const root = (await rootOfConfig($)) + '/projects'
   const files: { path: string; id: string; at: number; size: number }[] = []
   if (await $.fs.exists(root)) for (const d of await $.fs.list(root)) {
     if (d.kind !== 'dir') continue
@@ -2109,6 +2189,9 @@ function cardsNow(now: number): Beat[] {
       if (s) b = { ...b, isRead: true, steps: b.steps.length > 0 && !isApp(b) ? b.steps : s.steps, first: s.first, ms: s.ms, turn: s.turn, since: b.state === 'work' ? Math.min(now, s.at) : undefined, asked: { k: kindOf(s.asked), w: wordsOf(s.asked) }, acts: s.acts, says: s.says }
       b.due = undefined
     }
+    // Its list stands in its own file, and its own record does not have it yet.
+    const f = b.id === me?.id ? undefined : filed.get(b.id)
+    if (f && f.steps.length > 0 && !b.steps.some(s => isOpen(s) && !s.isGuess) && (b.filed === undefined || b.filed < f.m)) b = { ...b, steps: f.steps, first: f.first, due: undefined }
     const p = picked.get(b.id)
     if (p && (now - p.at > 15_000 || (b.want?.at ?? 0) >= p.at)) picked.delete(b.id)
     else if (p) b = { ...b, want: { ...(b.want?.no ? {} : b.want), ...p } }
@@ -2136,7 +2219,7 @@ function modelNow(now: number): Model {
 
 async function catchUp($: any, cwd: string) {
   if (!me) return
-  const path = `${slash(String((await $.session.info()).configRoot ?? ''))}/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/${me.id}.jsonl`
+  const path = `${await rootOfConfig($)}/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/${me.id}.jsonl`
   if (!(await $.fs.exists(path))) return
   const s = await standIn($, path, me.id)
   if (!s || !me || me.steps.length > 0) return
@@ -2418,6 +2501,15 @@ export const register: Register = (on: any) => {
         guesses = []
       }
       if (me.steps.length > 0) isAdding = true
+      // Until the session writes its own list, the demands your prompt names stand in for it: there at once, at no cost.
+      if (me.steps.length === 0 && !added && commandTurn !== e.turnId) {
+        const g = wordSteps(String(e.text ?? ''))
+        if (g.length > 0) {
+          const t0 = working(me, now)
+          me.steps = g.map(s => (s.status === 'now' ? { ...s, a: t0 } : s))
+          me.first = g.length
+        }
+      }
       startClock(now, added !== undefined)
       await save($)
     }
@@ -2524,10 +2616,10 @@ export const register: Register = (on: any) => {
       let r = await next(e)
       if (act && (r?.deny || r?.isError)) act.isNo = true
       // Asked once, beside a result it reads anyway: it interrupts nothing.
-      if (isMain && isFine && me.told === undefined && commandTurn === undefined && !me.handoff && r && !r.deny) {
-        me.told = working(me, await $.clock.now())
-        if (me.steps.some(isOpen)) me.isCutting = true
-        r = { ...r, context: [...(r.context ?? []), FINE_STEPS] }
+      if (isMain && isFine && (me.told === undefined || me.toldFile === undefined) && commandTurn === undefined && !me.handoff && r && !r.deny) {
+        const text = await askText($)
+        noteAsked(working(me, await $.clock.now()))
+        if (text !== '') r = { ...r, context: [...(r.context ?? []), text] }
       }
       if (!r?.deny && !r?.isError) {
         noteJob(e, r?.result)
@@ -2538,6 +2630,7 @@ export const register: Register = (on: any) => {
     } finally {
       if (act) act.ms = (await $.clock.now()) - began
       await go($, id)
+      if (isMain) await ownFile($).catch((err: unknown) => log($, 'own step file: ' + String(err)))
       me.moved = await $.clock.now()
       dirty = true
     }
@@ -2547,13 +2640,11 @@ export const register: Register = (on: any) => {
   on('prompt.submit', async ($: any, e: any, next: any) => {
     await setUp($)
     const isYours = e.origin?.kind !== 'plugin' && !e.isMeta && !e.command
-    const isFirst = isYours && isFine && me !== undefined && me.told === undefined && !isHeld
-    const r = await next(isFirst ? { ...e, context: [...(e.context ?? []), FINE_STEPS] } : e)
+    const isFirst = isYours && isFine && me !== undefined && (me.told === undefined || me.toldFile === undefined) && !isHeld
+    const text = isFirst ? await askText($) : ''
+    const r = await next(text !== '' ? { ...e, context: [...(e.context ?? []), text] } : e)
     if (r?.drop !== undefined) return r
-    if (isFirst && me) {
-      me.told = working(me, await $.clock.now())
-      if (me.steps.some(isOpen)) me.isCutting = true
-    }
+    if (isFirst && me) noteAsked(working(me, await $.clock.now()))
     if (e.turnId !== undefined) {
       hasInput = true
       if (isYours) isAdding = true
@@ -2563,7 +2654,7 @@ export const register: Register = (on: any) => {
   // A summary of the conversation leaves the request out, so it is made once more.
   on('classic.PostCompact', async ($: any, e: any, next: any) => {
     if (e.agent_id === undefined) isSummed = true
-    if (me && e.agent_id === undefined) me.told = undefined
+    if (me && e.agent_id === undefined) { me.told = undefined; me.toldFile = undefined }
     return next(e)
   })
 
@@ -2611,6 +2702,9 @@ export const register: Register = (on: any) => {
       clockOff(now)
       me.moved = now
       me.doing = undefined
+      // A list that only your own words gave was never ticked: the reply that answered them is its end.
+      if (e.reason === 'answer' && me.steps.length > 0 && me.steps.every(s => s.isGuess)) { const t1 = working(me, now); me.steps = me.steps.map(s => (isOpen(s) ? { ...s, status: 'done' as const, a: s.a ?? t1, b: t1, isBatch: true } : s)) }
+      await ownFile($).catch((err: unknown) => log($, 'own step file: ' + String(err)))
       const isOver = me.steps.every(s => s.status === 'done' || s.status === 'skip')
       const lastLine = String(e.answer ?? '').trim().split('\n').pop() ?? ''
       // A turn that got nothing done after a handoff leaves the session handed off.

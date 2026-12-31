@@ -164,8 +164,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // A wide panel shows two cards side by side, in larger letters, instead of long empty rows.
   const isWide = columns >= 92
   const cardPx = isWide ? Math.floor(px / 2) - 6 : px
-  const UP: Record<string, string> = isWide ? { caption: 'body', footnote: 'heading', body: 'title', heading: 'title', title: 'title' } : { caption: 'footnote', footnote: 'body', body: 'heading', heading: 'title', title: 'title' }
-  const PRESS = isWide ? 'heading' : 'body'
+  // Every text is drawn large: the smallest on a wide panel is a heading, on a narrow one the body size.
+  const UP: Record<string, string> = isWide ? { caption: 'heading', footnote: 'heading', body: 'title', heading: 'title', title: 'title' } : { caption: 'body', footnote: 'body', body: 'heading', heading: 'title', title: 'title' }
+  const PRESS = isWide ? 'title' : 'heading'
   const T = (text: string, p: Record<string, unknown> = {}) => Text({ color: c.soft, ...p, size: UP[String(p.size ?? 'footnote')], children: [text] })
   const row = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', ...p, children: children.filter(Boolean) })
   const col = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'column', ...p, children: children.filter(Boolean) })

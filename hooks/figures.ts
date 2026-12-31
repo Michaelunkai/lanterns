@@ -129,17 +129,17 @@ export function segments(marks: ('done' | 'now' | 'todo')[], part: number, color
   const n = Math.max(1, marks.length)
   const gap = n > 24 ? 1 : 3
   const w = (width - gap * (n - 1)) / n
-  const hasTimes = w >= 34 && times.some(t => t !== '')
-  const H = hasTimes ? 24 : 6
+  const hasTimes = w >= 44 && times.some(t => t !== '')
+  const H = hasTimes ? 32 : 8
   const ink = (m: string) => (look === 'dark' ? (m === 'now' ? '#F3F4FB' : '#8A91AE') : m === 'now' ? '#1B1E2C' : '#676D85')
-  const label = (i: number, m: string) => (hasTimes && times[i] ? `<text x="${(i * (w + gap) + w / 2).toFixed(1)}" y="20" text-anchor="middle" font-size="12.5" font-weight="${m === 'now' ? 600 : 400}" fill="${ink(m)}">${esc(times[i]!)}</text>` : '')
+  const label = (i: number, m: string) => (hasTimes && times[i] ? `<text x="${(i * (w + gap) + w / 2).toFixed(1)}" y="27" text-anchor="middle" font-size="17" font-weight="${m === 'now' ? 600 : 400}" fill="${ink(m)}">${esc(times[i]!)}</text>` : '')
   const body = marks
     .map((m, i) => {
       const x = (i * (w + gap)).toFixed(1)
-      const base = `<rect x="${x}" y="0" width="${w.toFixed(1)}" height="6" rx="3" fill="${m === 'done' ? color : off}"${m === 'done' ? '' : ' fill-opacity=".13"'}/>${label(i, m)}`
+      const base = `<rect x="${x}" y="0" width="${w.toFixed(1)}" height="8" rx="4" fill="${m === 'done' ? color : off}"${m === 'done' ? '' : ' fill-opacity=".13"'}/>${label(i, m)}`
       if (m !== 'now') return base
       const in_ = Math.max(4, w * Math.min(0.94, Math.round(part * 20) / 20))
-      return `${base}<rect x="${x}" y="0" width="${in_.toFixed(1)}" height="6" rx="3" fill="${color}"><animate attributeName="opacity" dur="1.7s" repeatCount="indefinite" values="1;.45;1"/></rect>`
+      return `${base}<rect x="${x}" y="0" width="${in_.toFixed(1)}" height="8" rx="4" fill="${color}"><animate attributeName="opacity" dur="1.7s" repeatCount="indefinite" values="1;.45;1"/></rect>`
     })
     .join('')
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${H}" width="${width}" height="${H}" font-family="Segoe UI, Inter, system-ui, sans-serif">${body}</svg>`

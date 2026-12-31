@@ -102,3 +102,38 @@ export function applyTool(steps: Step[], tool: string, args: Record<string, unkn
 
 export const isPlanTool = (t: string) =>
   t === 'TodoWrite' || t === 'TaskCreate' || t === 'TaskUpdate' || t.endsWith('__update_plan') || t.endsWith('__wrap_up')
+
+/**
+ * A step list kept as a file, for a session without a task-list tool: one line per step,
+ * `- [ ]` to do, `- [~]` under way, `- [x]` done, `- [-]` dropped. Other lines are left out.
+ */
+export function fileItems(text: string): { content: string; status: string }[] | undefined {
+  const out: { content: string; status: string }[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(?:[-*+]|\d+[.)])\s*\[([ xX~>\/-])\]\s+(\S.*)$/.exec(line)
+    if (!m) continue
+    const c = m[1]!
+    out.push({ content: m[2]!.trim(), status: c === ' ' ? 'pending' : c === 'x' || c === 'X' ? 'completed' : c === '-' ? 'cancelled' : 'in_progress' })
+  }
+  if (out.length === 0) return undefined
+  // One step is under way while any is left, as in every list.
+  if (!out.some(x => x.status === 'in_progress')) { const first = out.find(x => x.status === 'pending'); if (first) first.status = 'in_progress' }
+  return out.slice(0, 200)
+}
+/**
+ * The demands a prompt names itself, as numbered or bulleted lines: a first list that is there the
+ * moment the prompt arrives, at no cost. Fewer than two such lines is no list.
+ */
+export function wordSteps(text: string): Step[] {
+  const out: Step[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s{0,6}(?:\d{1,3}[.):]?|[-*\u2022])\s+(\S.{3,})$/.exec(line)
+    if (!m) continue
+    const t = clean(m[1])
+    if (t !== '' && !out.some(s => norm(s.text) === norm(t))) out.push({ id: out.length + 1, text: t, status: 'todo', isGuess: true })
+    if (out.length >= 60) break
+  }
+  if (out.length < 2) return []
+  out[0] = { ...out[0]!, status: 'now' }
+  return out
+}

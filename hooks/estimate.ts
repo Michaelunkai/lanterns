@@ -22,6 +22,8 @@ export type Step = {
   g?: number
   /** How long the session itself expects it to take, where its list says so. */
   h?: number
+  /** Taken from the words of your prompt, until the session writes its own list. */
+  isGuess?: boolean
 }
 /** One finished step to learn from. Words are kept as numbers, never as text. */
 export type Sample = { k: number; w: number[]; y: number; g: number; /** 1 to 3: early, middle or late in its list. */ p?: number; /** How many steps its list had. */ n?: number; /** Log of the time the session gave it beforehand. */ h?: number }
