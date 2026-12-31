@@ -4,7 +4,7 @@ import { expect, setDefaultTimeout, test } from 'bun:test'
 import { World } from './world'
 import { leftOf } from '../hooks/due'
 import { reading } from '../hooks/beat'
-import { breadth, fit, letters } from '../hooks/letters'
+import { breadth, fit, letters, lined } from '../hooks/letters'
 setDefaultTimeout(60_000)
 
 const find = (x: any, key: string): any => (x?.props?.key === key ? x : (x?.children ?? []).map((y: any) => find(y, key)).find(Boolean))
@@ -126,4 +126,43 @@ test('large letters are cut to their room, and signs in a name stay signs', () =
   expect(cut).toEndWith('…'); expect(breadth(cut, 30)).toBeLessThanOrEqual(200)
   const drawn = letters('<b> & "x"', { size: 20, width: 400, color: '#fff' })
   expect(drawn.source).toContain('&lt;b&gt; &amp; &quot;x&quot;'); expect(drawn.alt).toBe('<b> & "x"')
+})
+
+test('the texts on the cards grow on a very wide panel, wrap inside the card and lose no word', async () => {
+  const { w, panel, a, id } = await begin(), long = 'Read every file that the scanner opens and write down which of them it reads more than once'
+  await todo(a, 0, [NAMES[0]!, long, ...NAMES.slice(1)]); await w.advance(2000)
+  for (const cols of [160, 240, 480]) {
+    const tree = await panel.tree(cols), text = svgs(tree).find(s => s.props.alt === long).props
+    expect(Number(/font-size="(\d+)"/.exec(text.source)![1])).toBeGreaterThanOrEqual(22)
+    expect(text.width).toBeLessThan(cols * 4 - 100)
+    expect(svgs(tree).some(s => /^Pause/.test(s.props.alt ?? ''))).toBe(true)
+  }
+  expect(lined(long, 30, 500, 60).join(' ')).toBe(long)
+  for (const l of lined(`${long} F:/a/very/long/path/without/any/space/in/it/at/all.txt`, 30, 300, 60)) expect(breadth(l, 30)).toBeLessThanOrEqual(300)
+  expect(lined(long, 30, 500, 2)).toHaveLength(2); expect(lined(long, 30, 500, 2)[1]).toEndWith('…')
+  expect(svgs(await panel.tree(60)).some(s => s.props.alt === long)).toBe(false)
+})
+
+test('many sessions: one line each, in a place that stays, with every button, and one opens at a time', async () => {
+  const w = new World(), panel = await w.boot('many'), ids = Array.from({ length: 11 }, (_, i) => 'm' + (i + 1))
+  for (const id of ids) { const p = await w.boot(id); void p.say('Build number ' + id); await w.advance(500); await todo(p, 1, NAMES) }
+  // As in the app, the panel is drawn again and again, and reads the records as it goes.
+  for (let i = 0; i < 6; i++) { await panel.tree(255); await w.advance(2000) }
+  const boxes = (x: any): string[] => (/^box-/.test(x?.props?.key ?? '') ? [x.props.key.slice(4)] : (x?.children ?? []).flatMap(boxes))
+  for (const cols of [30, 62, 160, 255, 480]) {
+    const tree = await panel.tree(cols)
+    expect(boxes(tree).sort()).toEqual([...ids].sort())
+    expect(find(tree, 'race')).toBeUndefined()
+    for (const id of ids) {
+      for (const key of ['hold-', 'hand-', 'arch-', 'card-']) expect(find(tree, key + id)).toBeDefined()
+      const text = says(find(tree, 'box-' + id)).join(' ')
+      expect(text).toContain('Step 2 of 6'); expect(text).toMatch(/\d+%/)
+    }
+  }
+  const before = boxes(await panel.tree(255)); await w.advance(240_000); expect(boxes(await panel.tree(255))).toEqual(before)
+  expect(says(await panel.tree(255)).join(' ')).not.toContain('Commit and push')
+  await panel.press('card-m3'); expect(says(find(await panel.tree(255), 'box-m3')).join(' ')).toContain('Commit and push')
+  await panel.press('card-m7')
+  expect(says(find(await panel.tree(255), 'box-m3')).join(' ')).not.toContain('Commit and push'); expect(says(find(await panel.tree(255), 'box-m7')).join(' ')).toContain('Commit and push')
+  await panel.press('shut-m7'); expect(find(await panel.tree(255), 'shut-m7')).toBeUndefined()
 })

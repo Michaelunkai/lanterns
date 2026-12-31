@@ -1,6 +1,6 @@
 // Every session of the mod writes to one store, and a write that meets another is refused at once
 // ("Lock file is already being held"). These try again a few times, a little later each time.
-const BUSY = /Lock file|already being held|EBUSY|EPERM/i
+const BUSY = /Lock file|already being held|EBUSY|EPERM|malformed|Unexpected EOF|JSON Parse/i
 /** When a write or read last met another session's. For ten minutes after, everything here goes slower. */
 export const jam = { at: 0 }
 export async function put($: any, key: string, value: unknown, options?: unknown): Promise<any> {

@@ -29,7 +29,8 @@ test('every session without the mod gets its model, also the thirteenth and late
   const w = new World(); const panel = await open(w)
   const all = Array.from({ length: 15 }, (_, i) => w.plain('p' + i)); for (const p of all) { p.set = { model: 'claude-sonnet-5-6', effort: 'high' }; void p.say('x') }
   await w.advance(60_000)
-  for (let i = 0; i < 15; i++) expect(await at(panel, 'model-app:local_p' + i)).toBe('Sonnet 5.6')
+  // With many sessions each stands in one line, and its model in its open card.
+  for (let i = 0; i < 15; i++) { await panel.press('card-app:local_p' + i); expect(await at(panel, 'model-app:local_p' + i)).toBe('Sonnet 5.6') }
 })
 
 test('a 1M context model is named as such', async () => {
