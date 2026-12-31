@@ -9,6 +9,9 @@
 // Past predictions are scored against what really happened, and that score widens,
 // narrows or shifts the next ones.
 
+import { statedIn } from './stated'
+import { talkPrior, type Asked, type Talk } from './talks'
+
 export type Step = {
   id: number
   text: string
@@ -46,6 +49,8 @@ export type Learned = {
   asks?: number[]
   /** Finished background jobs: what they were, as numbers, and their log length. */
   jobs?: Sample[]
+  /** Finished replies with what was known when each was asked for. */
+  talks?: Talk[]
 }
 export const emptyLearned = (): Learned => ({ v: 1, steps: [], turns: [], scores: [], first: 0, added: 0 })
 
@@ -150,8 +155,8 @@ export function wordsOf(text: string): number[] {
 export const placeOf = (i: number, n: number) => (n < 4 ? 2 : i < n / 3 ? 1 : i < (2 * n) / 3 ? 2 : 3)
 /** What is assumed of early, middle and late steps before your own have shown it. */
 const PLACE0 = [0, -0.45, 0.2, 0.2]
-/** A list cut finer has shorter steps: half again as many take about a sixth less each. */
-const FINE = 0.4
+/** A list cut finer has shorter steps: half again as many take about a twelfth less each. */
+const FINE = 0.2
 const fineness = (n: number | undefined) => -FINE * Math.log(Math.min(80, Math.max(3, n ?? 8)) / 8)
 
 type Prior = { mean: (k: number, w: number[]) => number; place: (p: number) => number; between: number; within: number; n: number }
@@ -243,7 +248,8 @@ export function calibration(l: Learned): { shift: number; stretch: number; n: nu
   const n = l.scores.length
   if (n < 8) return { shift: 0, stretch: UNPROVEN, n }
   const trust = n / (n + 25)
-  const shift = trust * at(up(l.scores.map(x => x.c)), 0.5)
+  // Only finished lists are scored, and those are the short ones. So they can show that figures are too low, never that they are too high.
+  const shift = Math.max(0, trust * at(up(l.scores.map(x => x.c)), 0.5))
   const z = up(l.scores.map(x => Math.abs(x.c - shift) / Math.max(0.05, x.s)))
   const stretch = Math.exp((1 - trust) * Math.log(UNPROVEN) + trust * Math.log(Math.min(2.5, Math.max(0.55, at(z, 0.8) / 1.2816))))
   return { shift, stretch, n }
@@ -331,6 +337,8 @@ function estimate0(steps: Step[], now: number, l: Learned): Estimate {
 
   const mean = open.map(expect)
   const own = open.map(blend)
+  // A length the step states is the least it takes. The rest of it is small beside that.
+  const stated = open.map(s => statedIn(s.text) * 1.05)
   const rnd = stream(steps.length * 7919 + open.length * 104729 + 17)
   const each: number[][] = open.map(() => [])
   const totals: number[] = []
@@ -352,7 +360,11 @@ function estimate0(steps: Step[], now: number, l: Learned): Estimate {
       const m = (1 - k) * (mean[i]! + u) + k * own[i]!.m
       const spent = s.status === 'now' ? Math.max(0, now - (s.a ?? now)) : 0
       let left: number
-      if (spent > 1000) {
+      const least = stated[i]!
+      if (least > 0) {
+        const more = Math.exp(m + sd * probit(rnd()))
+        left = Math.max(1000, k > 0 && Math.exp(own[i]!.m) > least ? more - spent : 0, least + 0.25 * more - spent)
+      } else if (spent > 1000) {
         const passed = phi((Math.log(spent) - m) / sd)
         longP += passed / DRAWS
         left = Math.exp(m + sd * probit(Math.min(0.9999, passed + (1 - passed) * rnd()))) - spent
@@ -416,10 +428,13 @@ function replyPrior(l: Learned) {
 }
 
 /** Time left in a reply with no step list, from how long replies to similar requests ran. */
-export function estimateTurn(spent: number, l: Learned, asked: { k: number; w: number[] } = { k: -1, w: [] }): Estimate {
-  const p = replyPrior(l)
-  const { within, ...total } = rest(spent, p.mean(asked.k, asked.w), p.sd)
-  return { basis: p.n >= 3 ? 'turns' : 'guess', steps: {}, finished: 0, history: p.n, isRough: p.n < 12, isLong: false, total, within }
+export function estimateTurn(spent: number, l: Learned, asked: Asked = { k: -1, w: [] }): Estimate {
+  // A message whose length was not noted is timed by its words alone.
+  const t = asked.n === undefined ? undefined : talkPrior(l, REPLY0)
+  const own = replyPrior(l)
+  const n = t?.n ?? own.n
+  const { within, ...total } = rest(spent, t ? t.mean(asked) : own.mean(asked.k, asked.w), t?.sd ?? own.sd)
+  return { basis: n >= 3 ? 'turns' : 'guess', steps: {}, finished: 0, history: n, isRough: n < 12, isLong: false, total, within }
 }
 
 /** Every step is ticked and the reply still runs: the checks and the last words. */

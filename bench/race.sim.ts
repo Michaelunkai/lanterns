@@ -87,7 +87,7 @@ test('it moves by itself between two steps, and stands still while paused or wai
 
 test('added steps take it back once, and it goes on from there', async () => {
   const { w, panel, a, id } = await begin(), names = NAMES.slice(0, 3)
-  await todo(a, 0, names); await w.advance(60_000); await todo(a, 1, names); await w.advance(60_000); await todo(a, 2, names); await w.advance(125_000)
+  await todo(a, 0, names); await w.advance(60_000); await todo(a, 1, names); await w.advance(60_000); await todo(a, 2, names); await w.advance(25_000)
   const before = (await look(w, panel, id))!
   await todo(a, 2, [...names, 'Build the second scanner', 'Test the second scanner', 'Write its docs']); await w.advance(1000)
   const after = (await look(w, panel, id))!

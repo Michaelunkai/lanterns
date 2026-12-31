@@ -31,14 +31,8 @@ export const findCommand = (list: { name: string }[], name: string) =>
   (list.find(c => c.name === name) ?? list.find(c => bare(c.name) === bare(name)) ?? list.find(c => bare(c.name).endsWith(':' + bare(name))))?.name.trim().replace(/^\//, '')
 /** Whether a skill or command name is this one, with or without a plugin's name in front. */
 export const isNamed = (said: unknown, name: string) => typeof said === 'string' && (bare(said) === bare(name) || bare(said).split(':').pop() === bare(name).split(':').pop())
-/** What the button says in your name. Claude loads the command itself, so it runs as your turn. */
-export const pressText = (name: string) =>
-  `/${name}
-
-I pressed ${name} in the Lanterns panel. Run my own /${name} command in this session now: load it with the Skill tool (skill "${name}") and follow it in full. It has no arguments.`
-
 /** Nothing was under way and nothing arrived: lifting the pause is all there is to do. */
-export const needsWord = (b: Beat) => !(b.handoff?.state === 'done' && !b.hold) && (b.isCut === true || (!b.hold && b.isMid === true) || (b.hold !== undefined && (b.hold.isMidway || b.hold.held > 0 || b.hold.jobs.length > 0)))
+export const needsWord = (b: Beat) => !(b.handoff?.state === 'done' && !b.hold) && (b.isCut === true || (!b.hold && b.isMid === true) || (b.hold !== undefined && (b.hold.by === 'line' || b.hold.isMidway || b.hold.held > 0 || b.hold.jobs.length > 0)))
 
 export function resumeText(b: Beat, wasClosed: boolean): string {
   const h = b.hold
@@ -54,10 +48,6 @@ export function resumeText(b: Beat, wasClosed: boolean): string {
   if (h?.held) out.push(`Messages that arrived during the ${h.by === 'line' ? 'wait' : 'pause'} are above, still unanswered.${h.by === 'line' ? ' Answer them now.' : ''}`)
   return out.join('\n')
 }
-
-/** Sent through the app to a session that cannot hear the button itself. */
-export const handoffText = (name: string) =>
-  `The person at this computer pressed handoff for this session in the Lanterns panel. Stop the present work and run the /${name} command now: load it with the Skill tool (skill "${name}") and follow it in full.`
 
 /** A task that cannot be stopped because it is already over counts as stopped. */
 export const isOver = (reason: string) => /not (found|running)|no (such |running )?task|already|completed|finished|does(n't| not) exist/i.test(reason)

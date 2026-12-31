@@ -201,7 +201,7 @@ async function tellNext(seat: Seat, n: Next | undefined) {
   me.next = n
   await seat.save()
 }
-async function go($: any, seat: Seat, now: number) {
+export async function go($: any, seat: Seat, now: number) {
   const k = seat.k
   const me = seat.me()!
   const g = me.go!

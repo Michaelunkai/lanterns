@@ -1,46 +1,9 @@
 // The queue, over whole sessions: never more at work than the number, none left out, none started twice, no standstill.
 import { expect, setDefaultTimeout, test } from 'bun:test'
-import { deal, empty, move, setMost, spotOf, type Line, type Place } from '../hooks/line'
-import { World } from './world'
+import { rowsOf } from '../hooks/lineview'
+import { deal, empty, move, planned, put, setMost, spotOf, type Line, type Place } from '../hooks/line'
+import { FILE, line, start, states, until, watched, works, type Log } from './row'
 setDefaultTimeout(60_000)
-const names = (n: number) => Array.from({ length: n }, (_, i) => `Part ${i + 1}`)
-const list = (p: any, n: number, done: number) => p.tool('TodoWrite', { todos: names(n).map((content, i) => ({ content, status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' })) })
-/** Works through its steps like a model does, two actions a step, and may end its reply early. */
-function works(p: any, steps: number, perTurn = 1000) {
-  let acts = 0, inTurn = 0
-  p.done ??= 0
-  p.brain = async () => {
-    if (!p.isListed) { p.isListed = true; await list(p, steps, p.done) }
-    acts++; inTurn++
-    if (acts >= 2 && p.done < steps) { acts = 0; p.done++; await list(p, steps, p.done) }
-    if (p.done >= steps || inTurn >= perTurn) { inTurn = 0; p.isEnding = true; p.saying = p.done >= steps ? 'All of it is done.' : 'Some parts are done.' }
-  }
-}
-type Log = { id: string; at: number; n: number }
-/** A world that notes at every request how many sessions are in a reply that has reached the model. */
-function watched(most: () => number) {
-  const w = new World(), log: Log[] = [], over: Log[] = []
-  const boot = w.boot.bind(w)
-  const eye = (p: any) => {
-    let n = p.requests
-    Object.defineProperty(p, 'requests', { get: () => n, set: (v: number) => {
-      n = v
-      if (p.turn) p.turn.isIn = true
-      const at = [...w.procs.values()].filter(q => q.alive && q.turn?.isIn && !q.turn.isAborted && !q.isAsked).length
-      log.push({ id: p.id, at: w.now, n: at }); if (at > most()) over.push({ id: p.id, at: w.now, n: at })
-    } })
-  }
-  w.boot = async (id: any, o: any) => {
-    const old = w.procs.get(id); const p: any = await boot(id, o); eye(p)
-    if (old?.plan) { p.plan = old.plan; p.done = old.done; p.isListed = old.isListed; works(p, p.plan[0], p.plan[1]) }
-    return p
-  }
-  return { w, log, over }
-}
-const start = async (w: World, id: string, steps = 4, perTurn = 1000) => { const p = await w.boot(id); p.plan = [steps, perTurn]; works(p, steps, perTurn); void p.say('Do ' + id, 1e9, undefined, true); await w.advance(50); return p }
-const line = (w: World): Line => w.val('line')
-const states = (w: World) => Object.fromEntries((line(w)?.list ?? []).map((p: Place) => [p.id, p.state]))
-const until = async (w: World, f: () => boolean, ms: number) => { const end = w.now + ms; while (!f() && w.now < end) await w.advance(1000); return f() }
 const firsts = (log: Log[]) => [...new Set(log.map(x => x.id))]
 const on = async (panel: any, w: World, more = 0) => { await panel.press('line'); await w.advance(200); for (let i = 0; i < more; i++) { await panel.press('line-more'); await w.advance(200) } }
 
@@ -51,16 +14,39 @@ test('the record: places in order, a smaller number stops the last ones first, a
   deal(l, 1); expect(l.list.map(p => p.state)).toEqual(['run', 'run', 'wait', 'wait'])
   setMost(l, 1, 2); expect(l.list.map(p => p.state)).toEqual(['run', 'stop', 'wait', 'wait'])
   deal(l, 3); expect(l.list.map(p => p.state)).toEqual(['run', 'stop', 'wait', 'wait'])
-  move(l, 'd', 'up'); expect(l.list.map(p => p.id)).toEqual(['a', 'b', 'd', 'c']); expect(spotOf(l, 'c')).toBe(2)
-  move(l, 'c', 'first'); expect(l.list.map(p => p.id)).toEqual(['a', 'b', 'c', 'd']); move(l, 'a', 'down'); expect(l.list[0]!.id).toBe('a')
+  move(l, 'd', 'up', 3); expect(l.list.map(p => p.id)).toEqual(['a', 'b', 'd', 'c']); expect(spotOf(l, 'c')).toBe(2)
+  move(l, 'c', 'first', 3); expect(l.list.map(p => p.id)).toEqual(['a', 'b', 'c', 'd']); move(l, 'a', 'up', 3); expect(l.list[0]!.id).toBe('a')
+  // Above a running one it takes that one's place, once that has stopped.
+  move(l, 'b', 'down', 3); move(l, 'c', 'up', 3); expect(l.list.map(p => p.id + p.state)).toEqual(['cwait', 'astop', 'bstop', 'dwait']); put(l.list[1]!, 'wait', 4); put(l.list[2]!, 'wait', 4); deal(l, 4); expect(l.list.map(p => p.state)).toEqual(['run', 'wait', 'wait', 'wait'])
   setMost(l, 0, 4); expect(l.most).toBe(1)
+})
+test('times: each starts when a place is free, and after one of unknown length none is given', () => {
+  const s = (id: string, ms?: number, state = 'work') => ({ b: { id, title: id, state, startedAt: id.charCodeAt(0), helpers: 0 } as any, kind: 0, mood: 'work' as const, pct: 0, ms })
+  expect(rowsOf(undefined, [s('b', 20), s('a', 10), s('c', 5), s('d', 1)]).map(r => [r.id, r.state, r.from])).toEqual([['a', 'run', 0], ['b', 'wait', 10], ['c', 'wait', 30], ['d', 'wait', 35]])
+  expect(rowsOf({ ...empty(), most: 2 }, [s('a', 10), s('b', 20), s('c', 5), s('d', 1)]).map(r => r.from)).toEqual([0, 0, 10, 15])
+  expect(rowsOf(undefined, [s('a', 10), s('b'), s('c', 5)]).map(r => r.from)).toEqual([0, 10, undefined]); expect(rowsOf(undefined, []).length).toBe(0)
+  expect(planned({ ...empty(), order: ['c', 'a'] }, [s('a').b, s('b').b, s('c', 1, 'ask').b, s('z', 1, 'rest').b], 1).map(p => p.id + p.state)).toEqual(['caway', 'arun', 'bwait'])
+})
+test('switched off it shows the order it would run in; one press moves a session, and turned on it runs just so', async () => {
+  const { w, log, over } = watched(() => 1); const panel = await w.boot('panel'); const s: any[] = []; for (const id of ['a', 'b', 'c', 'd']) s.push(await start(w, id, 8)); await w.advance(3000)
+  const shown = async () => { const out: string[] = []; const f = (x: any) => { if (String(x?.props?.key ?? '').startsWith('line-row-')) out.push(x.props.key.slice(9)); (x?.children ?? []).forEach?.(f) }; f(await panel.tree()); return out.join('') }
+  expect(await shown()).toBe('abcd'); expect(await panel.text()).toContain('Runs first')
+  await panel.press('line-up-d'); expect(await shown()).toBe('abdc'); await panel.press('line-up-d'); await panel.press('line-up-d'); await panel.press('line-down-a'); expect(await shown()).toBe('dbac')
+  await w.advance(5000); expect(await shown()).toBe('dbac'); expect(s.every(p => p.turn && p.prompts.length === 1)).toBe(true)
+  const e = await start(w, 'e', 8); await w.advance(3000); expect(await shown()).toBe('dbace')
+  await panel.press('line'); await w.advance(3000); over.length = 0; log.length = 0; expect(await shown()).toBe('dbace'); expect(states(w)).toEqual({ d: 'run', b: 'wait', a: 'wait', c: 'wait', e: 'wait' })
+  // Above the running one: that one stops, and comes right after.
+  await panel.press('line-up-b'); expect(await shown()).toBe('bdace'); await w.advance(4000); expect(states(w)).toMatchObject({ b: 'run', d: 'wait' }); await panel.press('line-up-e'); expect(await shown()).toBe('bdaec'); expect(over).toEqual([])
+  await panel.press('line'); await w.advance(3000); expect(await shown()).toBe('bdaec')
+  await panel.press('line'); await w.advance(9000); log.length = 0; over.length = 0
+  expect(await until(w, () => [...s, e].every(p => p.done === 8 && !p.turn), 1_800_000)).toBe(true); expect(firsts(log).join('')).toBe('bdaec'); expect(over).toEqual([])
 })
 test('installed and not switched on, it holds nothing and writes nothing', async () => {
   const { w, log } = watched(() => 99); const panel = await w.boot('panel'); const s = [await start(w, 'a'), await start(w, 'b'), await start(w, 'c')]
-  await w.advance(3000); expect(await panel.text()).toContain('Queue: 1 at a time'); expect(await panel.text()).toContain('Off.')
+  await w.advance(3000); expect(await panel.text()).toContain('1 session at a time'); expect(await panel.text()).toContain('Off: they run side by side')
   expect(Math.max(...log.map(x => x.n))).toBe(3)
   await w.advance(200_000); expect(s.map(p => [p.done, p.prompts.length])).toEqual([[4, 1], [4, 1], [4, 1]])
-  expect([w.val('line'), w.val('lineAt')]).toEqual([undefined, undefined])
+  expect([...w.owns.keys()]).toEqual([]); expect([...w.store.keys()].filter(k => k.startsWith('line'))).toEqual([])
 })
 for (const most of [1, 2, 3]) test(`${most} at a time: new sessions line up in order, waiting ones send nothing, each runs once`, async () => {
   const { w, log, over } = watched(() => most); const panel = await w.boot('panel'); await on(panel, w, most - 1); expect(line(w).most).toBe(most)
@@ -165,7 +151,7 @@ test('handoff on a waiting session runs at once, takes a place meanwhile, and le
 })
 test('on trial it takes in test sessions only', async () => {
   const { w } = watched(() => 9); const panel = await w.boot('panel'); const a = await start(w, 'a', 20), b = await start(w, 'b', 20); await w.advance(3000)
-  const l: Line = { isOn: true, most: 1, isTrial: true, list: [] }; w.store.set('line', { v: l, n: 1 })
+  const l: Line = { isOn: true, most: 1, isTrial: true, list: [] }; w.owns.set('/c' + FILE, { v: JSON.stringify(l), n: ++w.writes })
   const x = await w.boot('x'), y = await w.boot('y'); for (const p of [x, y]) { p.title = 'Lanterns test ' + p.id; works(p, 4) } await w.advance(8000)
   void x.say('Do x', 1e9, undefined, true); void y.say('Do y', 1e9, undefined, true); await w.advance(20_000)
   expect(states(w)).toEqual({ x: 'run', y: 'wait' }); expect(y.requests).toBe(0); expect([a.turn, b.turn].every(Boolean)).toBe(true); expect(await panel.text()).toContain('test sessions only')
@@ -185,7 +171,7 @@ test('the trial file switches it on for test sessions, never touches a queue of 
 for (const from of [3, 19, 73, 211]) for (const goon of [false, true]) test(`random arrivals, crashes, errors and reloads from ${from}${goon ? ', going on switched on' : ''}: never too many, all finish`, async () => {
   let seed = from; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647
   for (let round = 0; round < 2; round++) {
-    const most = 1 + round, { w, over } = watched(() => most); w.isLocked = k => k.startsWith('line') && Math.random() < 0.3; if (goon) w.store.set('goon', { v: true, n: 1 }); const panel = await w.boot('panel'); await on(panel, w, most - 1)
+    const most = 1 + round, { w, over } = watched(() => most); w.tear = 0.1; if (goon) w.store.set('goon', { v: true, n: 1 }); const panel = await w.boot('panel'); await on(panel, w, most - 1)
     const ids: string[] = []
     for (let i = 0; i < 16; i++) {
       if (ids.length < 6) { const id = 's' + ids.length; ids.push(id); await start(w, id, 3 + Math.floor(rnd() * 4), rnd() < 0.4 ? 3 : 1000) }
@@ -199,4 +185,10 @@ for (const from of [3, 19, 73, 211]) for (const goon of [false, true]) test(`ran
     await w.advance(30_000); expect(line(w).list).toEqual([])
     const n = ids.map(id => w.procs.get(id).requests); await w.advance(1_800_000); expect(ids.map(id => w.procs.get(id).requests)).toEqual(n)
   }
+})
+// The shared store as it was seen with many sessions: nearly every write refused, and every call slow. In a process
+// of its own: a write nobody watches is only logged by the real engine, but ends a test run here.
+for (const [name, ...args] of [['97% refused', 'row', '0'], ['97% refused and slow', 'row', '1500'], ['all refused', 'row', '0', '1'], ['97% refused and a crash', 'crash', '0'], ['97% refused, slow, and a crash', 'crash', '700']]) test(`the store with ${name}: the queue holds, starts and finishes as ever`, async () => {
+  const p = Bun.spawn(['bun', import.meta.dir + '/locked.ts', ...args], { stdout: 'pipe', stderr: 'pipe' })
+  expect(await new Response(p.stdout).text() + await new Response(p.stderr).text()).toBe('fine\n')
 })

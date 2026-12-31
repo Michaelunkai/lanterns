@@ -14,7 +14,7 @@ export class World {
       if (!t) break
       this.now = Math.max(this.now, t.at)
       if (t.every) t.at += t.every; else t.dead = true
-      void t.fn()
+      if (this.isHard) void Promise.resolve(t.fn()).catch(() => 0); else void t.fn()
       for (let i = 0; i < 3; i++) await new Promise(r => setImmediate(r))
       // Loading a module takes real time, in which this clock stands still.
       while (this.loading > 0) await new Promise(r => setImmediate(r))
@@ -26,7 +26,7 @@ export class World {
   async boot(id: string, opt: Opt = {}) {
     const w = this
     const old = w.procs.get(id)
-    const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], routes: [], isPressing: false, isOrdered: false, noSelf: opt.noSelf, last: undefined, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id, set: old?.set ?? { model: 'claude-opus-5-6', effort: 'medium' }, ranOn: [], entered: [], queue: [], notes: [], messages: old?.messages ?? [], file: old?.file ?? [], asked: 0, origins: [], inForce: 'medium' }
+    const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], loaded: [], routes: [], isPressing: false, isOrdered: false, noSelf: opt.noSelf, last: undefined, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id, set: old?.set ?? { model: 'claude-opus-5-6', effort: 'medium' }, ranOn: [], entered: [], queue: [], notes: [], messages: old?.messages ?? [], file: old?.file ?? [], asked: 0, origins: [], inForce: 'medium' }
     p.env = {}; p.panes = []; p.submits = old?.submits ?? []; p.isStopped = false
     w.procs.set(id, p)
     const hooks: any[] = []
@@ -38,7 +38,11 @@ export class World {
         const { copy, fn } = chain[i]!
         copy.open++
         const over = () => { if (--copy.open === 0 && copy.isReplaced) copy.drop() }
-        const got = fn(copy.$, x, (y: any) => run(i + 1, y))
+        let passed: any
+        const got = fn(copy.$, x, (y: any) => (passed = run(i + 1, y)))
+        // As the real engine does it: a hook that throws is skipped, and the event goes on without it.
+        if (w.isHard && typeof got?.next !== 'function') return Promise.resolve(got).catch(() => passed ?? run(i + 1, x)).finally(over)
+        if (w.isHard) return (async function* () { let n = 0; try { let r = await got.next(); while (!r.done) { n++; yield r.value; r = await got.next() } return r.value } catch (err) { if (n > 0 || passed) throw err; return yield* run(i + 1, x) } finally { over() } })()
         if (typeof got?.next === 'function') return (async function* () { try { return yield* got } finally { over() } })()
         return Promise.resolve(got).finally(over)
       }
@@ -49,12 +53,12 @@ export class World {
     const $: any = {
       clock: { now: async () => w.now, every: (ms: number, fn: any) => timer(ms, fn, ms), after: (ms: number, fn: any) => timer(ms, fn), sleep: (ms: number) => new Promise<void>(done => { timer(ms, done) }) },
       store: {
-        get: async (k: string, o?: any) => { if (opt.isDeaf && k === 'p:' + id) return undefined; const c = w.store.get(k); return o?.isVersioned ? { value: copy(c?.v), version: c?.n ?? 0 } : copy(c?.v) },
-        set: async (k: string, v: any, o?: any) => { if (w.isFull && /^[ad]:/.test(k)) throw new Error('the store is full'); if (w.isLocked(k)) throw new Error('Lock file is already being held'); const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isSet: false, version: c?.n ?? 0 }; w.store.set(k, { v: copy(v), n: (c?.n ?? 0) + 1 }); return { isSet: true, version: (c?.n ?? 0) + 1 } },
-        delete: async (k: string, o?: any) => { const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isDeleted: false, version: c?.n ?? 0 }; w.store.delete(k); return { isDeleted: true, version: 0 } }, keys: async () => [...w.store.keys()],
+        get: async (k: string, o?: any) => { await w.meet(k, o?.isVersioned === true); if (opt.isDeaf && k === 'p:' + id) return undefined; const c = w.store.get(k); return o?.isVersioned ? { value: copy(c?.v), version: c?.n ?? 0 } : copy(c?.v) },
+        set: async (k: string, v: any, o?: any) => { await w.meet(k, true); if (w.isFull && /^[ad]:/.test(k)) throw new Error('the store is full'); const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isSet: false, version: c?.n ?? 0 }; w.store.set(k, { v: copy(v), n: (c?.n ?? 0) + 1 }); return { isSet: true, version: (c?.n ?? 0) + 1 } },
+        delete: async (k: string, o?: any) => { await w.meet(k, true); const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isDeleted: false, version: c?.n ?? 0 }; w.store.delete(k); return { isDeleted: true, version: 0 } }, keys: async () => [...w.store.keys()],
       },
       session: { version: async () => ({ base: w.engine }), messages: async () => p.messages.map((text: string) => ({ role: 'user', text })), id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', transcriptPath: w.noFile ? undefined : '/t/' + id + '.jsonl', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: p.limits ?? [] }) },
-      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (command === 'reload-plugins') { while (p.turn) await new Promise<void>(r => w.after(200, r)); w.reloads++; w.onReload(p); return { text: 'Reloaded' } } if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, process: { run: (c: string[]) => new Promise<any>(done => { timer(/PING/.test(c[0]!) ? (Number(c[2]) - 1) * 1000 : 50, () => done({ exitCode: 0 })) }) }, http: { fetch: async (url: string) => { w.fetched.push(url); return w.web(url) } }, fs: { write: async (f: string, v: string) => { w.mod!.set(w.inMod(f), v) }, rename: async (a: string, b: string) => { const v = w.mod!.get(w.inMod(a)); if (v === undefined) throw new Error('missing'); w.mod!.delete(w.inMod(a)); w.mod!.set(w.inMod(b), v); if (b.endsWith('/hooks/register.ts')) w.onSwap() }, remove: async (f: string) => { w.mod!.delete(w.inMod(f)) }, exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { if (w.mod && f.startsWith(w.root)) { const v = w.mod.get(w.inMod(f)); if (v === undefined) throw new Error('missing ' + f); return v } if (f === '/plugin/.claude-plugin/plugin.json') return JSON.stringify({ version: w.onDisk }); const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => (w.mod && f.startsWith(w.root) ? w.modList(f) : w.dir(f)) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : p.env[k]), set: async (k: string, v: string) => { p.env[k] = v; return {} } }, plugin: { name: 'lanterns', root: w.mod ? w.root : '/plugin' }, process: { run: async (argv: any) => /ping/i.test(String(argv?.[0] ?? "")) ? (await new Promise<void>(r => w.after(1000 * Math.max(1, Number(argv?.[2] ?? 2) - 1), r)), { exitCode: 0, stdout: "", stderr: "" }) : (w.processes ? { exitCode: 0, stdout: [...w.processes, ...[...w.procs.values()].flatMap(q => (q.alive ? [...(q.bg?.values() ?? [])].map((c: any) => 'bash -c ' + c) : []))].join('\n') + '\n' + 'svchost.exe -k netsvcs\n'.repeat(12), stderr: '' } : {}) },
+      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (command === 'reload-plugins') { while (p.turn) await new Promise<void>(r => w.after(200, r)); w.reloads++; w.onReload(p); return { text: 'Reloaded' } } if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, !p.wasCut)) } }, process: { run: (c: string[]) => new Promise<any>(done => { timer(/PING/.test(c[0]!) ? (Number(c[2]) - 1) * 1000 : 50, () => done({ exitCode: 0 })) }) }, http: { fetch: async (url: string) => { w.fetched.push(url); return w.web(url) } }, fs: { write: async (f: string, v: string, o?: any) => { if (w.isOwn(f)) return w.own(f, v, o); w.mod!.set(w.inMod(f), v) }, rename: async (a: string, b: string) => { const v = w.mod!.get(w.inMod(a)); if (v === undefined) throw new Error('missing'); w.mod!.delete(w.inMod(a)); w.mod!.set(w.inMod(b), v); if (b.endsWith('/hooks/register.ts')) w.onSwap() }, remove: async (f: string) => { if (w.isOwn(f)) { if (!w.owns.delete(f)) throw new Error('fs.remove failed: ENOENT'); return } w.mod!.delete(w.inMod(f)) }, exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => w.isOwn(f) ? (await w.lagFs(), w.owns.has(f) ? { size: w.owns.get(f)!.v.length, version: w.owns.get(f)!.n } : (() => { throw new Error('fs.stat failed: ENOENT') })()) : ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { if (w.isOwn(f)) { if (!w.owns.has(f)) throw new Error('fs.read failed: ENOENT'); return w.owns.get(f)!.v } if (w.mod && f.startsWith(w.root)) { const v = w.mod.get(w.inMod(f)); if (v === undefined) throw new Error('missing ' + f); return v } if (f === '/plugin/.claude-plugin/plugin.json') return JSON.stringify({ version: w.onDisk }); const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => w.isOwn(f + '/') ? [...w.owns.keys()].map(k => ({ kind: 'file', name: k.split('/').pop()! })) : (w.mod && f.startsWith(w.root) ? w.modList(f) : w.dir(f)) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : p.env[k]), set: async (k: string, v: string) => { p.env[k] = v; return {} } }, plugin: { name: 'lanterns', root: w.mod ? w.root : '/plugin' }, process: { run: async (argv: any) => /ping/i.test(String(argv?.[0] ?? "")) ? (await new Promise<void>(r => w.after(1000 * Math.max(1, Number(argv?.[2] ?? 2) - 1), r)), { exitCode: 0, stdout: "", stderr: "" }) : (w.processes ? { exitCode: 0, stdout: [...w.processes, ...[...w.procs.values()].flatMap(q => (q.alive ? [...(q.bg?.values() ?? [])].map((c: any) => 'bash -c ' + c) : []))].join('\n') + '\n' + 'svchost.exe -k netsvcs\n'.repeat(12), stderr: '' } : {}) },
       ui: { copy: async (x: any) => { w.copied.push(x.text); return { isCopied: true } }, open: async (x: any) => { p.panes = [{ id: x.id }]; return { isPlaced: true } }, panes: async () => p.panes, toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => 0, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input'), Select: el('Select') }) },
       config: { list: async () => [] },
       agent: { list: async () => [...p.agents.values()] },
@@ -76,13 +80,11 @@ export class World {
         p.submits.push(text)
         // As documented: it enters the running reply at its next step, or starts one if that has ended. It never stops anything.
         if (wait === false && p.turn) { if (w.dropNext > 0) { w.dropNext--; return { drop: 'not now' } } p.file.push({ type: 'queue-operation', operation: 'enqueue', content: text }); return new Promise(r => p.queue.push({ text, done: (isNext?: boolean) => { if (!isNext) p.hear(text, true); p.entered.push(text); r({ text }) }, drop: () => r({ drop: 'the prompt was removed from the queue before it ran' }) })) }
-        const cmd = /^\/(\S+)\n/.exec(text)?.[1], isYours = consent !== undefined && p.isPressing
-        while (cmd && p.turn) await new Promise<void>(r => w.after(200, r))
-        if (cmd && w.noConsent) return { drop: 'not here' }
-        // Claude reads "/name" and loads it with the Skill tool, unless the skill keeps that to you.
+        // As the engine answers: a mod cannot send a text that would run a command as you.
+        if (text.startsWith('/')) throw new Error('prompt.submit: a text beginning with / would run a command as the user; run one with $.command.run({ command })')
         // It waits until the session is idle, and a Stop meanwhile takes it off.
-        while (!cmd && p.turn && p.alive) { await new Promise<void>(r => w.after(200, r)); if (p.isStopped) return { drop: 'the prompt was removed from the queue before it ran' } }
-        void (cmd ? p.say(text, 3, async () => { p.routes.push('press'); if (w.isShy) return; await p.tool('Skill', { skill: cmd }); await load(cmd); await effect(cmd, isYours) }) : p.say(text))
+        while (p.turn && p.alive) { await new Promise<void>(r => w.after(200, r)); if (p.isStopped) return { drop: 'the prompt was removed from the queue before it ran' } }
+        void p.say(text)
         return { text }
       } },
       tool: { call: async (a: any) => {
@@ -131,7 +133,7 @@ export class World {
         return never
       }
     }
-    const load = async (cmd: string) => { p.ranCommands.push(cmd); await fire('skill.prompt', { skill: cmd, text: '', frontmatter: {}, source: 'userSettings' }, async (e: any) => ({ text: e.text })) }
+    const load = async (cmd: string) => { p.ranCommands.push(cmd); const r: any = await fire('skill.prompt', { skill: cmd, text: 'body of ' + cmd, frontmatter: {}, source: 'userSettings' }, async (e: any) => ({ text: e.text })); p.loaded.push(r.text) }; p.load = load
     /** The scope the real commands have: alloff reaches every running session, handall starts one per saved handoff. */
     const effect = async (cmd: string, isYours: boolean) => {
       const name = cmd.split(':').pop()
@@ -173,11 +175,17 @@ export class World {
       await Promise.race([fire('session.start', { cwd: '/x' }, async (e: any) => e), p.gone])
     }
     const sleep = (ms: number, t: any) => new Promise<void>(r => { const x = w.after(ms, r); t.stop = () => { x.dead = true; r() } })
+    /** A message that names a command's file is followed: the file is read, and what the command does happens. */
+    const followed = async (text: string) => {
+      const file = /Read (\S+skills\/(\w+)\/SKILL\.md) in full/.exec(text)
+      if (!file || p.isDeaf) return
+      await p.tool('Read', { file_path: file[1] }); p.ranCommands.push(file[2]); await effect(file[2]!, true)
+    }
     /** A loop as the engine runs it: requests and tools until its work is done or it is cut. */
     const loop = async (t: any, agentId?: string, most = 1e9) => {
       for (let i = 0; i < most && !t.isAborted && p.alive; i++) {
         const fresh = i === 0 || (!agentId && p.queue.length > 0)
-        if (!agentId) for (const q of p.queue.splice(0)) q.done()
+        if (!agentId && !p.isSlow) for (const q of p.queue.splice(0)) { q.done(); await followed(q.text) }
         const gen = fire('turn.step', { turnId: t.id, index: i, ...p.set, agentId }, async function* (x: any) { p.requests++; if (!agentId) { if (w.broken.includes(x.model)) throw new Error('no such model'); if (fresh || !/-5-[56]/.test(x.model)) p.inForce = x.effort; p.ranOn.push({ model: x.model, effort: p.inForce }) } await sleep(w.stepMs, t); const answer = agentId ? '' : p.saying ?? ''; if (!agentId) p.saying = undefined; if (answer) p.file.push({ type: 'assistant', timestamp: new Date(w.now).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: answer }] } }); const isEnd = !agentId && !!p.isEnding; if (isEnd) { p.isEnding = false; p.lastWords = answer } yield { kind: 'stop', stopReason: isEnd ? 'end_turn' : 'tool_use' }; return { toolUses: isEnd ? [] : [1], answer, stopReason: isEnd ? 'end_turn' : 'tool_use', usage: { model: x.model } } })
         let r = await gen.next(); while (!r.done) r = await gen.next()
         if (t.isAborted || !p.alive) break
@@ -197,6 +205,7 @@ export class World {
       await fire('turn.start', { text, turnId: t.id }, async (e: any) => ({ turnId: e.turnId }))
       await first?.()
       await loop(t, undefined, most)
+      p.wasCut = !!t.isAborted
       if (p.turn === t) p.turn = undefined
       const late = p.queue.splice(0)
       if (p.alive && t.failure && !t.isAborted) await fire('classic.StopFailure', { error: t.failure.error }, async () => ({}))
@@ -252,8 +261,24 @@ export class World {
     return p
   }
   isBlunt = () => false
-  /** A write that meets another one on the shared store is refused. */
-  isLocked = (_k: string) => false
+  /** A write that meets another one on the shared store is refused, and every call to it may take its time. A versioned read may write. */
+  isLocked = (_k: string) => false; lag = 0; isHard = false
+  async meet(k: string, isWrite: boolean) { if (this.lag) await new Promise<void>(r => this.after(this.lag, r)); if (isWrite && this.isLocked(k)) throw new Error('Lock file is already being held') }
+  /** The queue's own files. A write is not one step: `tear` leaves it half done now and then, or refuses it. */
+  owns = new Map<string, { v: string; n: number }>(); tear = 0; fsLag = 0; writes = 0
+  isOwn(f: string) { return f.includes('/lanterns/queue/') }
+  async lagFs() { if (this.fsLag) await new Promise<void>(r => this.after(this.fsLag, r)) }
+  async own(f: string, v: string, o?: any) {
+    await this.lagFs()
+    const at = () => this.owns.get(f)?.n ?? 0
+    if (o?.ifVersion !== undefined && o.ifVersion !== at()) return { isSet: false, version: at() }
+    const n = ++this.writes
+    const x = this.tear ? Math.random() : 1
+    if (x < this.tear) throw new Error('ELOCKED')
+    if (x < this.tear * 1.3) { this.owns.set(f, { v: v.slice(0, v.length >> 1), n }); throw new Error('EBUSY') }
+    this.owns.set(f, { v, n })
+    return o ? { isSet: true, version: n } : undefined
+  }
   /** Command lines that run on the computer besides those of the sessions' own jobs. Unset: they cannot be read. */
   processes?: string[]
   engine = '2.1.358'; onDisk = '0.6.0'; dirOf = (_id: string) => HOOKS; toolMs = 5000; stepMs = 4000; loading = 0; isFull = false; noFile = false; isShyOfQueue = false; planner: 'ok' | 'down' | 'throw' | 'junk' = 'ok'; planMs = 2500; plans: any[] = []
@@ -287,5 +312,5 @@ export class World {
   /** What archiving does in the app: the process ends and the session leaves the open list. */
   async archive(id: string, isHard = false) { const p = this.procs.get(id); if (!isHard && p.quit) await p.quit(); else p.kill(); p.isArchived = true; p.last = this.now }
   sets: any[] = []; models = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2', 'haiku']; noSet = false; broken: string[] = []; dropNext = 0
-  commands = ['handoff', 'handall', 'alloff']; files: string[] = []; noConsent = false; isShy = false; saved = 3; started = 0; refusals = 0
+  commands = ['handoff', 'handall', 'alloff']; files: string[] = []; saved = 3; started = 0; refusals = 0
 }

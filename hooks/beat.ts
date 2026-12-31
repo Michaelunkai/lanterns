@@ -1,4 +1,5 @@
 import type { Step } from './estimate'
+import type { Asked } from './talks'
 import type { Due } from './due'
 import type { Want } from './models'
 import type { Hold } from './pause'
@@ -54,7 +55,7 @@ export type Beat = {
   /** Wake-ups it has set for itself that are still to come. */
   wakes?: number
   /** What the present reply is about, for its length: words as numbers, never as text. */
-  asked?: { k: number; w: number[] }
+  asked?: Asked
   /** Runs without this mod, and its steps come from its own file. */
   isRead?: boolean
   /** Commands and watches still running in the background, in a few words each. */

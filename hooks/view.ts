@@ -223,7 +223,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const busy = seen.filter(s => s.mood === 'work' || s.mood === 'ask')
   // Only a clock that runs has a finish time: one that waits for you or is paused stands still.
   const timed = seen.filter(s => s.time && (s.mood === 'work' || s.mood === 'plain'))
-  const last = timed.length ? Math.max(...timed.map(s => s.time!.total)) : undefined
+  const last = timed.length ? Math.max(...timed.map(s => (s.time!.total <= 0 ? 0 : agree(s.time!, s.b.steps, []).total))) : undefined
   // One whose present step outlasts its time stands still at the least that is left.
   const isLeast = timed.some(s => s.time!.isHeld)
   const asks = seen.filter(s => s.mood === 'ask').length
@@ -384,7 +384,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : mood === 'done' ? `took ${span(working(b, m.now))}`
       : !time ? ''
       : isAsk ? 'once you answer'
-      : isOver ? 'finishing'
+      : isOver || due?.basis === 'tail' ? 'finishing'
+      : time.isAbout ? 'about'
       : time.isHeld ? 'at least'
       : `done at ${clock(m.now + time.total)}`
     // Only added work moves the finish back, and then this says so.
@@ -707,7 +708,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' }),
       m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] }),
       top,
-      lineBox(m.line, acts.line, { Box, T, row, col, pill, c, isNarrow }),
+      lineBox(m.line, seen.map(s => ({ b: s.b, kind: s.kind, mood: s.mood, pct: s.pct, ms: s.time?.total })), acts.line, { Box, Button, Svg: canSvg ? Svg : undefined, T, row, col, c, look: m.look, now: m.now, isNarrow }),
       gauges.length > 0 && Box({ flexDirection: isNarrow ? 'column' : 'row', columnGap: 'lg', rowGap: 'sm', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', children: gauges }),
       allButton,
       commands,

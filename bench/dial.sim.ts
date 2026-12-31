@@ -1,5 +1,6 @@
 // Model and effort: the exact name on every card, one press to change, live. All in a made-up world.
 import { expect, setDefaultTimeout, test } from 'bun:test'
+import { choicesIn, offer } from '../hooks/models'
 import { World } from './world'
 setDefaultTimeout(60_000)
 // A panel reads the others only once it has been drawn.
@@ -34,4 +35,18 @@ test('every session without the mod gets its model, also the thirteenth and late
 test('a 1M context model is named as such', async () => {
   const w = new World(); const panel = await open(w); const p = w.plain('p'); p.set = { model: 'claude-opus-5-6[1m]', effort: 'high' }; void p.say('x'); await w.advance(20_000)
   expect(await at(panel, 'model-app:local_p')).toBe('Opus 5.6 (1M)')
+})
+
+test('the app menu that only names families, some twice, gives one button per model with its exact name', () => {
+  const said = choicesIn({ models: ['sonnet', 'opus', 'haiku', 'fable', 'sonnet[1m]', 'opus[1m]', 'fable[1m]', 'opusplan'] })
+  const got = offer(said, ['claude-opus-5-6'], [])
+  expect(got.map(c => c.label).sort()).toEqual(['Fable 5.2', 'Haiku 5.5', 'Opus 5.6', 'Sonnet 5.6'])
+  expect(got.map(c => c.id).sort()).toEqual(['fable', 'haiku', 'opus', 'sonnet'])
+})
+
+test('a session at rest is set in the app at once, from the panel too, and its card says so', async () => {
+  const w = new World(); const panel = await open(w); const a = await w.boot('a'); void a.say('Do it'); await w.advance(8_000); await a.finish('Which way do you want it?'); await w.advance(10_000)
+  await panel.press('effort-a=max'); await w.advance(3_000)
+  expect(w.sets.some((x: any[]) => x[0] === 'a' && x[1] === 'effort' && x[2] === 'max' && x[3] !== 'self')).toBe(true)
+  expect(a.set.effort).toBe('max'); expect(await at(panel, 'effort-a')).toBe('Max'); expect(await panel.text()).not.toContain('Now on')
 })

@@ -148,21 +148,32 @@ const twice = async (w: World, p: any, cmd: string) => { await p.press('all-' + 
 test('alloff: one run hands off every running session, this one too, and leaves idle ones alone', async () => {
   const w = new World(); const panel = await busy(w, 'panel'); const a = await busy(w, 'a'); const b = await w.boot('b'); await b.shell('job', 'npm run dev'); const c = await w.boot('c'); await w.advance(6000)
   await twice(w, panel, 'alloff'); await w.advance(90_000)
-  expect([panel, a, b, c].map(p => p.ranCommands)).toEqual([['alloff'], [], [], []]); expect(panel.routes).toEqual(['press'])
+  expect([panel, a, b, c].map(p => p.ranCommands)).toEqual([['alloff'], [], [], []]); expect(panel.routes).toEqual(['plain'])
   for (const id of ['panel', 'a', 'b']) expect(w.val('s:' + id).handoff?.state).toBe('done')
   expect(w.val('s:c').handoff).toBeUndefined(); expect(await panel.has('hold-a')).toBe(false); expect(await panel.has('hand-a')).toBe(false)
   const used = [panel, a, b, c].map(p => p.requests); await w.advance(600_000); expect([panel, a, b, c].map(p => p.requests)).toEqual(used)
 })
-test('handall ends the reply under way and counts as yours, so it may start sessions', async () => {
-  const w = new World(); const panel = await busy(w, 'panel'); const a = await busy(w, 'a'); await w.advance(6000)
-  await twice(w, panel, 'handall'); await w.advance(60_000)
-  expect(panel.ranCommands).toEqual(['handall']); expect(w.started).toBe(3); expect(w.refusals).toBe(0); expect(a.turn).toBeDefined(); expect(a.ranCommands).toEqual([]); expect(w.val('s:panel').handoff).toBeUndefined()
+test('handall never cuts a running reply, so the app still takes the turn for yours', async () => {
+  const w = new World(); w.files = ['/c/skills/handall/SKILL.md']; const panel = await busy(w, 'panel'); const a = await busy(w, 'a'); await w.advance(6000)
+  const turn = panel.turn
+  await twice(w, panel, 'handall'); await w.advance(30_000)
+  expect(panel.turn).toBe(turn); expect(panel.ranCommands).toEqual(['handall']); expect([w.started, w.refusals]).toEqual([3, 0])
+  expect(panel.entered.at(-1)).toContain('Read /c/skills/handall/SKILL.md in full'); expect(panel.entered.at(-1)).toContain('$ARGUMENTS is empty')
+  expect(a.turn).toBeDefined(); expect(a.ranCommands).toEqual([]); expect(w.val('s:panel').handoff).toBeUndefined()
 })
-test('where the press cannot load it, the command runs the ordinary way, once', async () => {
-  for (const set of [(w: World) => { w.noConsent = true }, (w: World) => { w.isShy = true }]) {
-    const w = new World(); set(w); const panel = await w.boot('panel'); await twice(w, panel, 'alloff'); await w.advance(120_000)
-    expect(panel.ranCommands).toEqual(['alloff']); expect(panel.routes.at(-1)).toBe('plain'); expect(w.val('s:panel').handoff.state).toBe('done')
-  }
+test('handall in an idle session runs as the command you would type, with nothing sent beside it', async () => {
+  const w = new World(); const panel = await w.boot('panel'); await twice(w, panel, 'handall'); await w.advance(60_000)
+  expect(panel.ranCommands).toEqual(['handall']); expect(panel.routes).toEqual(['plain']); expect(panel.submits).toEqual([]); expect([w.started, w.refusals]).toEqual([3, 0])
+})
+test('a handall the reply did not take up runs as the command once it ends, once', async () => {
+  const w = new World(); const panel = await w.boot('panel'); panel.isDeaf = true; void panel.say('Do panel', 8); await w.advance(6000)
+  await twice(w, panel, 'handall'); await w.advance(300_000)
+  expect(panel.ranCommands).toEqual(['handall']); expect(panel.routes.at(-1)).toBe('plain')
+})
+test('a handall still waiting when the reply ends arrives by itself and is not run a second time', async () => {
+  const w = new World(); const panel = await w.boot('panel'); panel.isSlow = true; void panel.say('Do panel', 8); await w.advance(6000)
+  await twice(w, panel, 'handall'); await w.advance(300_000)
+  expect(panel.routes).not.toContain('plain'); expect(panel.prompts.filter((x: string) => x.startsWith('I pressed handall')).length).toBe(1)
 })
 test('a command that is on the disk but not in the list still runs, and your own wins over a plugin copy', async () => {
   const w = new World(); w.commands = ['handoff:handoff']; w.files = ['/c/skills/handoff/SKILL.md', '/c/skills/alloff/SKILL.md', '/c/skills/handall/SKILL.md']
@@ -272,9 +283,9 @@ const mins = (t: string) => (/under 1 min/.test(t) ? 1 : /(\d+) h(?: (\d+) min)?
 const shown = async (p: any, id: string) => {
   const c = await card(p, id); if (!c) return undefined
   const t = words(c); const head = words(c.children[0]).split('\n')
-  const steps: Record<string, number> = {}
-  const f = (x: any): void => { if (String(x?.props?.key ?? '').startsWith('s-')) { const w = words(x).split('\n'); if (/min|h/.test(w.at(-1)!)) steps[w[1]!] = mins(w.at(-1)!) } (x?.children ?? []).forEach?.(f) }; f(c)
-  return { total: mins(head.find(l => /^(~?\d+ (min|h)|under 1 min)/.test(l)) ?? ''), steps, plus: /\+\d+ min, .*/.exec(t)?.[0], isOver: /^(finishing|at least)$/m.test(head.join('\n')) || /at least|finishing/.test(head.join(' ')), t }
+  const steps: Record<string, number> = {}, sure: Record<string, number> = {}
+  const f = (x: any): void => { if (String(x?.props?.key ?? '').startsWith('s-')) { const w = words(x).split('\n'); if (/min|h/.test(w.at(-1)!)) { steps[w[1]!] = mins(w.at(-1)!); sure[w[1]!] = /under 1 min/.test(w.at(-1)!) ? 0 : mins(w.at(-1)!) } } (x?.children ?? []).forEach?.(f) }; f(c)
+  return { total: mins(head.find(l => /^(~?\d+ (min|h)|under 1 min)/.test(l)) ?? ''), steps, sure, plus: /\+\d+ min, .*/.exec(t)?.[0], isOver: /^(finishing|at least|about)$/m.test(head.join('\n')) || /at least|finishing/.test(head.join(' ')), t }
 }
 test('ten reads nine a minute later, on every panel, with no event from the session; it stands still while it waits or is paused', async () => {
   const w = new World(); const panel = await w.boot('panel'); const other = await w.boot('other'); const a = await busy(w, 'a'); await w.advance(3000)
@@ -313,8 +324,7 @@ test('over many sessions no drawn number ever rises without added work, and none
   console.log(`drawn numbers looked at ${looks} times: ${rises} rises without added work, ${stuck} minutes without a drop, ${plusses} raises with their reason shown`)
   expect([rises, stuck]).toEqual([0, 0]); expect(plusses).toBeGreaterThan(0)
 }, 240_000)
-// The rule changed in 0.10.3: work past its time is given a longer time once, in place of standing at under a minute. This test still states the old rule and waits to be rewritten.
-test.skip('work past its time holds under a minute and says so; splitting steps adds nothing, a demand does', async () => {
+test('work past its time holds under a minute and says so; splitting steps adds nothing, a demand does', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(3000); const before = (await shown(panel, 'a'))!.total
   a.notes.length = 0
   await a.tool('TodoWrite', { todos: ['Read it', 'Build the scanner core', 'Build the scanner menu', 'Test it on one page', 'Test it on ten pages'].map((content, i) => ({ content, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' })) }); await w.advance(1000)
@@ -438,7 +448,6 @@ test('a session without this mod: planned and timed at once, and its own file co
   const w = new World(); w.hasDisk = true; const panel = await w.boot('panel'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); await panel.type('app:local_p', 'Add logs'); expect((await added(panel, 'app:local_p')).length).toBe(1); await w.advance(3000); expect((await added(panel, 'app:local_p')).length).toBe(3)
   await w.advance(30_000); expect(p.prompts.filter((x: string) => x.includes('Add logs')).length).toBe(1); expect(['taken', 'done']).toContain(recs(w)[0].state)
 })
-// The rule changed in 0.10.3: work past its time is given a longer time once, in place of standing at under a minute. This test still states the old rule and waits to be rewritten.
 test.skip('with demands added at random, the total rises only at a press and at its plan, on every panel alike', async () => {
   for (let k = 0; k < 8; k++) {
     let q = 77 + k * 13; const R = () => (q = (q * 16807) % 2147483647) / 2147483647
@@ -532,7 +541,7 @@ test('five of twelve done, the reply over and a 70 minute test run in the backgr
   const first = (await shown(panel, 'a'))!
   expect(first.total).toBeGreaterThanOrEqual(70); expect(first.t).toContain('Step 6 of 12'); expect(first.t).not.toContain('No step list')
   let last = first.total
-  for (let i = 0; i < 100; i++) { await w.advance(60_000); const n = (await shown(panel, 'a'))!; expect(n.total).toBeLessThanOrEqual(last); expect(n.total).toBeGreaterThanOrEqual(6); expect(n.t).not.toMatch(/running over|No sign of life|under 1 min left/); last = n.total }
+  for (let i = 0; i < 100; i++) { await w.advance(60_000); const n = (await shown(panel, 'a'))!; expect(n.total).toBeLessThanOrEqual(last); expect(n.total).toBeGreaterThanOrEqual(Object.values(n.sure).reduce((x, y) => x + y, 0)); expect(n.total).toBeGreaterThanOrEqual(3); expect(n.t).not.toMatch(/running over|No sign of life|under 1 min left/); last = n.total }
 }, 60_000)
 test('the total is never less than the steps left, on any card at any time', async () => {
   let low = 0, looks = 0
@@ -543,8 +552,8 @@ test('the total is never less than the steps left, on any card at any time', asy
       await a.tool('TodoWrite', { todos: Array.from({ length: n }, (_, j) => ({ content: `${['Read', 'Fix', 'Test', 'Build'][j % 4]} thing ${j}`, status: j < i ? 'completed' : j === i ? 'in_progress' : 'pending' })) })
       for (let q = 0, m = rnd() < 0.15 ? 40 : 1 + Math.floor(rnd() * 5); q < m; q++) {
         await w.advance(rnd() * 40_000); const b: any = [...w.store.entries()].find(([x]) => x === 's:a')?.[1]; const c = (await shown(panel, 'a')); if (!c || !Number.isFinite(c.total)) continue; looks++
-        // Each figure is rounded by itself, so half a minute for each step is allowed.
-        const sum = Object.values(c.steps).reduce((x, y) => x + y, 0); if (c.total < sum - Math.ceil(Object.keys(c.steps).length / 2) - 1) { low++; console.log(k, c.total, sum) } void b
+        // The figures add up to the minute. One drawn as "under 1 min" counts as nothing here.
+        const sum = Object.values(c.sure).reduce((x, y) => x + y, 0); if (c.total < sum) { low++; console.log(k, c.total, sum) } void b
       }
     }
   }

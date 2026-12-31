@@ -24,7 +24,13 @@ export function modelLabel(id: string | undefined): string {
   const p = parse(id)
   if (!p) return id ? id.replace(/^claude-/, '').slice(0, 24) : ''
   const name = p.family[0]!.toUpperCase() + p.family.slice(1)
-  return p.major === undefined ? `Newest ${name}` : `${name} ${p.major}${p.minor !== undefined ? '.' + p.minor : ''}`
+  return p.major === undefined ? `${name} ${newest.get(p.family) ?? ''}`.trim() : `${name} ${p.major}${p.minor !== undefined ? '.' + p.minor : ''}`
+}
+/** The version a bare family name stands for: the newest released, or a newer one seen on this computer. */
+const newest = new Map([['fable', '5.2'], ['opus', '5.6'], ['sonnet', '5.6'], ['haiku', '5.5']])
+export function sawModel(id: string | undefined) {
+  const p = parse(id)
+  if (p?.major !== undefined && v(p) > Number(newest.get(p.family) ?? 0)) newest.set(p.family, `${p.major}${p.minor !== undefined ? '.' + p.minor : ''}`)
 }
 const v = (p: Id) => (p.major === undefined ? 99 : p.major + (p.minor ?? 0) / 10)
 /** The levels a model takes, as Claude Code's own documentation lists them. None: it has no effort setting. */
@@ -61,7 +67,11 @@ export function choicesIn(j: any): Choice[] {
 }
 /** What to offer: the app's own list, or else what your sessions have run on and the newest of each family. */
 export function offer(said: Choice[], used: string[], refused: string[]): Choice[] {
-  const out = [...said]
+  for (const id of [...used, ...said.map(c => c.id)]) sawModel(id)
+  // Every button names one model exactly, and each model has one button: the plain id before a 1M or plan variant.
+  const plain = (c: Choice) => (/\[1m\]|plan/i.test(c.id) ? 1 : 0)
+  const out: Choice[] = []
+  for (const c of [...said].sort((a, b) => plain(a) - plain(b))) if (!out.some(o => o.label === modelLabel(c.id))) out.push(parse(c.id) ? { ...c, label: modelLabel(c.id) } : c)
   if (said.length === 0) {
     for (const id of used) if (parse(id) && !out.some(c => isSame(c.id, id))) out.push({ id, label: modelLabel(id) })
     out.sort((a, b) => modelLabel(a.id).localeCompare(modelLabel(b.id)))

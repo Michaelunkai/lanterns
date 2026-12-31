@@ -1,6 +1,7 @@
 // Extra demands typed on a card. Each is a record of its own on this computer from the moment you
 // press Enter, and stays there until the session has it. Plain data and plain functions.
-import { estimate, estimateTurn, kindOf, wordsOf, type Learned, type Step } from './estimate'
+import type { Learned, Step } from './estimate'
+import { sizeOf, sizePlan } from './size'
 const MIN = 60_000
 
 /**
@@ -80,25 +81,10 @@ export function isKept(d: Demand, now: number): boolean {
 
 // ---- its time ----
 
-const whole = (ms: number) => (ms < 0.75 * MIN ? Math.max(20_000, ms) : Math.round(ms / MIN) * MIN)
-/** A figure for the words alone: what your earlier demands came to, and how long replies to similar requests ran. */
-export function firstFigure(text: string, l: Learned): number {
-  const past = l.asks ?? []
-  const reply = Math.log(estimateTurn(0, l, { k: kindOf(text), w: wordsOf(text) }).within!(0.6))
-  // Three common steps, until your own demands say more.
-  const own = estimate(['a', 'b', 'c'].map((t, i): Step => ({ id: i + 1, text: t, status: 'todo' })), 0, l)
-  const steps = Math.log(own.within!(0.7))
-  const mean = (past.reduce((s, y) => s + y, 0) + 1.5 * steps + 0.5 * reply) / (past.length + 2)
-  return Math.max(MIN, whole(Math.exp(mean)))
-}
-/** Its planned steps, timed like the session's own and at the session's own pace. */
-export function timePlan(names: string[], own: Step[], t: number, l: Learned): { text: string; ms: number }[] {
-  const base = Math.max(0, ...own.map(s => s.id)) + 1
-  const mine = names.map((text, i): Step => ({ id: base + i, text, status: 'todo' }))
-  const e = estimate([...own, ...mine], t, l)
-  const q = e.within!(0.7) / Math.max(1, e.total!.mid)
-  return mine.map(s => ({ text: s.text, ms: whole(e.steps[s.id]!.mid * q) }))
-}
+/** A figure for the words alone, until its plan is there. */
+export const firstFigure = (text: string, l: Learned, own: Step[] = [], t = 0): number => sizeOf(text, l, own, t)
+/** Its planned steps, timed like the session's own and at the session's own pace. `text`: the demand they are for. */
+export const timePlan = (names: string[], own: Step[], t: number, l: Learned, text?: string): { text: string; ms: number }[] => sizePlan(text, names, own, t, l)
 
 // ---- its plan ----
 

@@ -2,10 +2,11 @@
 // is the time left to it, so ten minutes read nine a minute later. New facts may bring it
 // forward. Only added work may push it back, and then the card says how much and why.
 import type { Demand } from './demand'
+import { leastOf } from './stated'
 import { wordsOf, type Basis, type Estimate, type Step } from './estimate'
 const MIN = 60_000
 
-export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' | 'demand' | 'job' | 'long' }
+export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' | 'demand' | 'job' | /** Given by versions before this one, which raised a time that ran out. */ 'long' }
 /** A demand you added, timed apart until the session has its steps in its own list. `first`: the figure it came with. */
 export type Add = { id: string; ms: number; first: number; steps?: number[] }
 export type Due = {
@@ -21,6 +22,8 @@ export type Due = {
   todo: Record<number, number>
   /** Time set aside for the closing words, and what quick steps saved for ones that run long. */
   close: number
+  /** The least that is shown for what is under way while it goes on. */
+  keep?: number
   /** How early and how late it may well be, as readings. */
   lo: number
   hi: number
@@ -35,13 +38,19 @@ export type Due = {
   finished: number
   history: number
 }
-export type Left = { total: number; isOver: boolean; /** The step under way outlasts its time: this is the least that is left. */ isHeld: boolean; isStepOver: boolean; steps: Record<number, number>; close: number; adds: Record<string, { ms: number; steps: number[] }> }
+export type Left = { total: number; isOver: boolean; /** The last thing under way has used its time: the total stands at about what it may still need. */ isAbout: boolean; /** The step under way outlasts its time: this is the least that is left. */ isHeld: boolean; isStepOver: boolean; steps: Record<number, number>; close: number; adds: Record<string, { ms: number; steps: number[] }> }
 
-/** Enough time in this share of cases. Higher means fewer sessions run over, and more finish early. */
-export const ENOUGH = { list: 0.6, reply: 0.7 }
-/** New facts bring the finish forward once even this share of cases would be done sooner. */
-export const SOONER = 0.8
-export const CLOSING = 45_000
+/**
+ * Enough time in this share of cases. The middle comes closest: replayed over real lists, higher shares
+ * showed two to four times what was left.
+ */
+export const ENOUGH = { list: 0.5, reply: 0.5 }
+/** New facts bring the finish forward once this share of cases would be done sooner. */
+export const SOONER = 0.5
+export const CLOSING = 20_000
+/** What outlasts its time holds at this share of the time it had, a minute at least. */
+export const HOLD = 0.25
+const keepOf = (own: number) => Math.min(own, Math.max(MIN, HOLD * own))
 const sum = (o: Record<number, number>) => Object.values(o).reduce((s, v) => s + v, 0)
 const addsOf = (d: { adds?: Add[] }) => (d.adds ?? []).reduce((s, a) => s + a.ms, 0)
 const whole = (ms: number) => (ms < 0.75 * MIN ? ms : Math.max(1, Math.round(ms / MIN)) * MIN)
@@ -54,29 +63,17 @@ const whole = (ms: number) => (ms < 0.75 * MIN ? ms : Math.max(1, Math.round(ms 
 export function leftOf(d: Due, t: number): Left {
   const todo = sum(d.todo) + addsOf(d)
   // Until this reading the step under way and the time saved for overruns last.
-  const own = Math.max(0, d.end - todo - t)
+  const due = d.end - todo - t
+  // The last thing under way never stands at nothing: it holds at the least it may well still need.
+  // With steps to come, their time is that least.
+  const keep = todo > 0 ? 0 : d.keep ?? 0
+  const own = Math.max(keep, due)
   const steps: Record<number, number> = { ...d.todo }
-  if (d.now) steps[d.now.id] = Math.max(0, Math.min(own, d.now.end - t))
+  if (d.now) steps[d.now.id] = Math.max(Math.min(own, keep), Math.min(own, d.now.end - t))
   const adds: Left['adds'] = {}
   for (const a of d.adds ?? []) adds[a.id] = { ms: a.ms, steps: a.steps ?? [] }
   const total = own + todo
-  return { total, isOver: total <= 0, isHeld: own <= 0 && todo > 0, isStepOver: d.now !== undefined && d.now.end <= t, steps, close: own - (d.now ? steps[d.now.id]! : 0), adds }
-}
-
-/**
- * A reply or a step that has outlasted all its time while the session still works. Standing at "under a
- * minute" would be untrue, so it gets a longer time once, each time it runs out: half of what it has
- * taken so far, two minutes at least. `spent`: how long the reply or the step has run.
- */
-export function stretched(d: Due, t: number, spent: number): Due | undefined {
-  if (d.kind === 'jobs') return undefined
-  const todo = sum(d.todo) + addsOf(d)
-  if (d.end - todo - t > 0) return undefined
-  if (d.kind === 'list' && !d.now) return undefined
-  const more = whole(Math.max(2 * MIN, Math.min(60 * MIN, spent * 0.5)))
-  const n = (d.plus?.why === 'long' ? d.plus.n : 0) + 1
-  const end = t + more + todo
-  return { ...d, end, now: d.now && { id: d.now.id, end: t + more }, close: d.kind === 'reply' ? more : 0, hi: Math.max(d.hi, end), plus: { ms: more, n, at: t, why: 'long' } }
+  return { total, isOver: total <= 0, isAbout: todo <= 0 && due <= keep && total > 0, isHeld: due <= 0 && todo > 0, isStepOver: d.now !== undefined && d.now.end <= t, steps, close: own - (d.now ? steps[d.now.id]! : 0), adds }
 }
 
 const base = (e: Estimate, kind: Due['kind']) => ({ kind, basis: e.basis, isRough: e.isRough, finished: e.finished, history: e.history })
@@ -88,7 +85,7 @@ export function startReply(e: Estimate, t: number, kind: 'reply' | 'jobs' = 'rep
   // A reply that a demand has started is that demand: its time is there already.
   const left = isOnlyAdds && kept.adds.length > 0 ? 0 : Math.max(MIN, whole(e.within!(ENOUGH.reply)))
   const end = t + left + addsOf(kept)
-  return { ...base(e, kind), end, todo: {}, close: left, ...edges(e, t, end), adds: kept.adds, took: kept.took, plus: kept.adds.length > 0 ? old?.plus : undefined }
+  return { ...base(e, kind), end, todo: {}, close: left, keep: keepOf(left), ...edges(e, t, end), adds: kept.adds, took: kept.took, plus: kept.adds.length > 0 ? old?.plus : undefined }
 }
 /** Added demands as they stand at a reading, less the ones the session has just taken over. */
 function carried(d: Due | undefined, t: number, take: string[] = []): { adds: Add[]; took: string[] | undefined; freed: number } {
@@ -100,13 +97,13 @@ function carried(d: Due | undefined, t: number, take: string[] = []): { adds: Ad
 }
 
 /** Time for each open step, from what each should take, made to fill `total`. */
-function shares(steps: Step[], e: Estimate, total: number): { now?: { id: number; ms: number }; todo: Record<number, number> } {
+function shares(steps: Step[], e: Estimate, total: number, t: number): { now?: { id: number; ms: number }; todo: Record<number, number> } {
   const open = steps.filter(s => s.status === 'now' || s.status === 'todo')
   const sum = open.reduce((a, s) => a + e.steps[s.id]!.mid, 0)
   const todo: Record<number, number> = {}
   let now: { id: number; ms: number } | undefined
   for (const s of open) {
-    const ms = whole((e.steps[s.id]!.mid / sum) * total)
+    const ms = Math.max(leastOf(s, t), whole((e.steps[s.id]!.mid / sum) * total))
     if (s.status === 'now' && !now) now = { id: s.id, ms }
     else todo[s.id] = ms
   }
@@ -114,7 +111,7 @@ function shares(steps: Step[], e: Estimate, total: number): { now?: { id: number
 }
 const build = (e: Estimate, t: number, now: { id: number; ms: number } | undefined, todo: Record<number, number>, close: number, kept: { adds: Add[]; took?: string[] }, plus?: Plus): Due => {
   const end = t + (now?.ms ?? 0) + sum(todo) + close + addsOf(kept)
-  return { ...base(e, 'list'), end, now: now && { id: now.id, end: t + now.ms }, todo, close, ...edges(e, t, end), adds: kept.adds, took: kept.took, plus }
+  return { ...base(e, 'list'), end, now: now && { id: now.id, end: t + now.ms }, todo, close, keep: keepOf((now?.ms ?? 0) + close), ...edges(e, t, end), adds: kept.adds, took: kept.took, plus }
 }
 
 /** Of new steps beside vanished ones, those that are old ones in other words: the closest match for each. */
@@ -140,14 +137,15 @@ export function nextList(d: Due | undefined, before: Step[], steps: Step[], e: E
   const isGrown = open.some(s => !before.some(x => x.id === s.id))
   const pool = mode !== 'more' && d?.pool && t - d.pool.at < 2 * MIN ? d.pool.ids : []
   const kept = carried(d, t, isGrown ? take : [])
-  const fresh = () => shares(steps, e, e.within!(ENOUGH.list))
+  // A list may arrive with every step ticked: then only the closing words are left.
+  const fresh = () => (e.within ? shares(steps, e, e.within(ENOUGH.list), t) : { now: undefined, todo: {} })
   // One by one, before any of it has begun: still the same plan being written down.
   const isPlanning = before.length > 0 && before.every(s => s.status === 'todo') && steps.length > before.length && !isSplit
   const isShared = kept.freed > 0 || (isGrown && pool.length > 0)
   const mark = (x: Due, ids: number[]): Due => (isShared ? { ...x, pool: { ids, at: t } } : d?.pool && t - d.pool.at < 2 * MIN ? { ...x, pool: d.pool } : x)
   if (d && d.kind !== 'list' && kept.freed > 0 && d.close === 0) {
     // The whole reply is that demand: its list shares out the time it came with.
-    const s = shares(steps, e, leftOf(d, t).total - addsOf(kept))
+    const s = shares(steps, e, leftOf(d, t).total - addsOf(kept), t)
     return mark({ ...build(e, t, s.now, s.todo, 0, kept, d.plus) }, open.map(s => s.id))
   }
   if (!d || d.kind !== 'list' || (isPlanning && !isShared)) {
@@ -203,7 +201,7 @@ export function nextList(d: Due | undefined, before: Step[], steps: Step[], e: E
     }
   }
   if (open.length === 0) {
-    const close = Math.max(0, Math.min(left.total - addsOf(kept), left.close))
+    const close = Math.max(0, Math.min(left.total - addsOf(kept), Math.max(MIN, left.close)))
     return mark({ ...build(e, t, undefined, {}, close, kept, plus), basis: 'tail' }, [])
   }
   const now = open.find(s => s.status === 'now')
@@ -217,9 +215,13 @@ export function nextList(d: Due | undefined, before: Step[], steps: Step[], e: E
   const soon = isDone ? e.within!(SOONER) + CLOSING : Infinity
   const all = (mine?.ms ?? 0) + sum(todo) + close
   if (soon < all) {
-    const k = soon / all
-    if (mine) mine = { id: mine.id, ms: mine.ms * k }
-    for (const id of Object.keys(todo)) todo[Number(id)]! *= k
+    // What a step states as its length is not cut.
+    const least = new Map(open.map(s => [s.id, Math.min(time.get(s.id)!, leastOf(s, t))]))
+    const fixed = [...least.values()].reduce((a, v) => a + v, 0)
+    const k = Math.max(0, Math.min(1, (soon - fixed) / Math.max(1, all - fixed)))
+    const cut = (id: number, ms: number) => least.get(id)! + (ms - least.get(id)!) * k
+    if (mine) mine = { id: mine.id, ms: cut(mine.id, mine.ms) }
+    for (const id of Object.keys(todo)) todo[Number(id)] = cut(Number(id), todo[Number(id)]!)
     close *= k
   }
   return mark(build(e, t, mine, todo, close, kept, plus), [...pool, ...added.map(s => s.id)])
