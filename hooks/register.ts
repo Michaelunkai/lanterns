@@ -3122,15 +3122,15 @@ function actsFor($: any): Acts {
   }
 }
 
-export const register: Register = (on0: any) => {
-  // Every event looks after the copy first: one that is not running as it should starts again (guard).
-  const on = (...a: any[]) => {
-    const f = a[a.length - 1]
-    if (typeof f !== 'function' || f.constructor?.name === 'AsyncGeneratorFunction' || a[0] === 'session.start' || a[0] === 'session.attach' || a[0] === 'session.end') return on0(...a)
-    return on0(...a.slice(0, -1), ($: any, e: any, next: any) => { void guard($).catch(() => undefined); return f($, e, next) })
-  }
-  // A start that is slow or fails never holds the event up or makes this hook fail: it goes on, and is tried again, by itself.
-  const started = ($: any) => Promise.race([setUp($).catch(() => undefined), new Promise<void>(done => $.clock.after(8000, done))])
+/** Most events look after the copy first: one that is not running as it should starts again (guard). */
+function care($: any) {
+  void guard($).catch(() => undefined)
+}
+/** A start that is slow or fails never holds the event up or makes its hook fail: it goes on, and is tried again, by itself. */
+function started($: any): Promise<unknown> {
+  return Promise.race([setUp($).catch(() => undefined), new Promise<void>(done => $.clock.after(8000, done))])
+}
+export const register: Register = (on: any) => {
   on('session.start', async ($: any, e: any, next: any) => {
     await started($)
     return next(e)
@@ -3158,6 +3158,7 @@ export const register: Register = (on0: any) => {
   })
 
   on('turn.start', async ($: any, e: any, next: any) => {
+    care($)
     await setUp($)
     if (!main(e)) {
       helpers.add(e.agentId)
@@ -3266,6 +3267,7 @@ export const register: Register = (on0: any) => {
     return next(e)
   })
   on('turn.step', async function* ($: any, e: any, next: any) {
+    care($)
     await setUp($)
     if (!isIdle(keeper, e.turnId) && (nudge?.turnId === undefined || nudge.turnId !== e.turnId)) await enter($, deskOf($)).catch((err: unknown) => log($, 'queue: ' + String(err)))
     // The door: a paused session sends no request to the model, its helpers' included.
@@ -3360,6 +3362,7 @@ export const register: Register = (on0: any) => {
     return next(e)
   })
   on('tool.call', async ($: any, e: any, next: any) => {
+    care($)
     // The panel's own questions to the app are not the session's work.
     if (!e.tool_use_id) return next(e)
     await setUp($)
@@ -3437,6 +3440,7 @@ export const register: Register = (on0: any) => {
 
   // Your own prompt: the same request rides along once, before any list is written.
   on('prompt.submit', async ($: any, e: any, next: any) => {
+    care($)
     await setUp($)
     const isYours = e.origin?.kind !== 'plugin' && !e.isMeta && !e.command
     const isFirst = isYours && isFine && me !== undefined && (me.told === undefined || me.toldFile === undefined) && !isHeld
@@ -3456,6 +3460,7 @@ export const register: Register = (on0: any) => {
   })
   // A summary of the conversation leaves the request out, so it is made once more.
   on('classic.PostCompact', async ($: any, e: any, next: any) => {
+    care($)
     if (e.agent_id === undefined) isSummed = true
     if (me && e.agent_id === undefined) { me.told = undefined; me.toldFile = undefined }
     if (e.agent_id === undefined) forgetTerms(me)
@@ -3463,6 +3468,7 @@ export const register: Register = (on0: any) => {
   })
   // You pressed Stop. Nothing here goes on by itself after that.
   on('session.stop', async ($: any, e: any, next: any) => {
+    care($)
     await stopPressed($, seatOf($)).catch((err: unknown) => log($, 'stop: ' + String(err)))
     return next(e)
   })
@@ -3480,6 +3486,7 @@ export const register: Register = (on0: any) => {
   })
 
   on('turn.complete', async ($: any, e: any, next: any) => {
+    care($)
     await setUp($)
     if (main(e) && isTakenOver) await lookAgain($)
     if (!main(e)) {
@@ -3616,6 +3623,7 @@ export const register: Register = (on0: any) => {
 
   // The engine's own list of what still runs in the background, at every stop.
   on('classic.Stop', async ($: any, e: any, next: any) => {
+    care($)
     if (Array.isArray(e.background_tasks)) {
       const live = new Set<string>()
       for (const t of e.background_tasks) {
@@ -3633,6 +3641,7 @@ export const register: Register = (on0: any) => {
   })
 
   on('command.run', { command: 'lanterns' }, async ($: any, e: any) => {
+    care($)
     const a = String(e.args ?? '').trim().toLowerCase()
     if (a === 'auto off' || a === 'auto on') {
       isAuto = a === 'auto on'
@@ -3669,6 +3678,7 @@ export const register: Register = (on0: any) => {
     return {}
   })
   on('ui.close', async ($: any, e: any, next: any) => {
+    care($)
     if (e.id === PANE && e.origin !== 'unload') {
       isShown = false
       await keep($)
@@ -3677,6 +3687,7 @@ export const register: Register = (on0: any) => {
   })
 
   on('ui.render', { component: 'Pane' }, async ($: any, e: any, next: any) => {
+    care($)
     if (e.requestId !== PANE) return next(e)
     isShown = true
     renderedAt = drawnAt > 0 ? drawnAt : renderedAt
