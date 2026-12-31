@@ -3,7 +3,8 @@
 // The line is made of boxes that share the free room, so it fits any width without a guess at it.
 import { BODY, EXTRA, face, SPIRITS, TONE, type Look, type Mood } from './figures'
 import type { Left } from './due'
-import { inWords } from './percent'
+import { breadth, letters } from './letters'
+import { grewBy, inWords } from './percent'
 import { clock, left } from './words'
 
 export type Runner = { id: string; title: string; kind: number; mood: Mood; pct: number; time: Left; /** The minutes as the card rounds them. */ shown: number; done: number; total: number }
@@ -27,52 +28,68 @@ const flag = (color: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox
 let isFast = false
 export const isQuick = () => isFast
 
-type Kit = { Box: any; Svg?: any; T: (text: string, p?: Record<string, unknown>) => any; c: Record<string, string>; look: Look; isNarrow: boolean; isWide: boolean; now: number }
-export function race(list: Runner[], { Box, Svg, T, c, look, isNarrow, isWide, now }: Kit): any {
+type Kit = { Box: any; Svg?: any; T: (text: string, p?: Record<string, unknown>) => any; c: Record<string, string>; look: Look; columns: number; now: number }
+export function race(list: Runner[], { Box, Svg, T, c, look, columns, now }: Kit): any {
   isFast = list.some(r => r.mood === 'work' && r.pct < 0.99 && r.time.total < 120_000 * (1 - r.pct))
   if (list.length === 0) return undefined
+  const isNarrow = columns < 44
+  // From here on the name, the line and the time stand side by side, and everything grows with the panel.
+  const isWide = columns >= 160
+  const em = isWide ? Math.max(24, Math.min(52, Math.round(columns / 8))) : isNarrow ? 18 : 22
   const row = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', alignItems: 'center', columnGap: 'sm', ...p, children: children.filter(Boolean) })
-  const bar = (grow: number, backgroundColor: string, key: string) => Box({ key, flexGrow: Math.max(0.01, grow), flexShrink: 1, minWidth: 0, paddingY: 'xs', backgroundColor, borderStyle: 'round', borderColor: backgroundColor, children: [] })
+  const bar = (grow: number, backgroundColor: string, borderColor: string, key: string) => Box({ key, flexGrow: Math.max(0.01, grow), flexShrink: 1, minWidth: 0, paddingY: isWide ? 'sm' : 'xs', backgroundColor, borderStyle: 'round', borderColor, children: [] })
+  /** Large letters where the app can draw them, else its own largest text. */
+  const big = (text: string, size: number, width: number, color: string, end = false, weight = 700) => Box({ flexShrink: 0, children: [Svg ? Svg(letters(text, { size, width, color, end, weight })) : T(text, { size: 'heading', weight: 'bold', color, tabular: true, wrap: 'truncate-end' })] })
   const isMoving = (r: Runner) => r.mood === 'work' || r.mood === 'plain'
   // Soonest first. Those that stand still until you do something have no time of day, so they come after.
   const lanes = [...list].sort((x, y) => Number(isMoving(y)) - Number(isMoving(x)) || x.time.total - y.time.total)
+  const whenOf = (r: Runner) => {
+    const at = clock(now + r.time.total)
+    return r.mood === 'ask' ? 'Needs you' : r.mood === 'hold' ? 'Paused' : r.time.total <= 0 ? 'Finishing' : r.time.isHeld ? `after ${at}` : at
+  }
+  // The same room on every line, so the lines start and end at the same place and can be compared.
+  const pctSize = Math.round(em * 1.2), pctRoom = breadth('99%', pctSize)
+  const whenRoom = Math.max(...lanes.map(r => breadth(whenOf(r), em)))
+  const nameRoom = Math.round(columns * 8 * 0.27)
+  // A long name gets somewhat smaller letters before it is cut, but none under the app's own title size.
+  const sized = (t: string, size: number, least: number) => Math.max(least, Math.min(size, Math.floor((size * nameRoom) / Math.max(1, breadth(t, size)))))
+  const nameSize = (t: string) => sized(t, em, 21), moreSize = (t: string) => sized(t, Math.max(21, Math.round(em * 0.75)), 17)
   const lane = (r: Runner) => {
     const s = SPIRITS[r.kind % SPIRITS.length]!
     const color = r.mood === 'ask' ? TONE.ask : r.mood === 'hold' ? TONE.hold : s.b
-    const at = clock(now + r.time.total)
-    const when = r.mood === 'ask' ? 'Needs you' : r.mood === 'hold' ? 'Paused' : r.time.total <= 0 ? 'Finishing' : r.time.isHeld ? `after ${at}` : at
     const rest = r.time.total <= 0 ? '' : `${left(r.shown)} left`
     const steps = r.total > 0 ? `${r.done} of ${r.total} steps done` : ''
-    const end = T(when, { size: 'body', weight: 'bold', tabular: true, color: r.mood === 'ask' ? c.ask : r.mood === 'hold' ? c.hold : c.text, wrap: 'truncate-end' })
-    const more = T([rest, steps].filter(Boolean).join(' · '), { size: isNarrow ? 'caption' : 'footnote', color: c.soft, tabular: true, wrap: 'truncate-end' })
-    const size = isNarrow ? 38 : 48
-    const name = T(r.title, { size: isNarrow ? 'footnote' : 'body', weight: 'semibold', color: c.text, wrap: 'truncate-end' })
+    const end = big(whenOf(r), em, whenRoom, (r.mood === 'ask' ? c.ask : r.mood === 'hold' ? c.hold : c.text)!, true)
+    const grew = grewBy(r.id, now)
+    const about = [rest, steps, grew ? `${grew} ${grew === 1 ? 'step' : 'steps'} added` : ''].filter(Boolean).join(' · ')
+    const more = isWide ? big(about, moreSize(about), nameRoom, c.text!, false, 500) : T(about, { size: isNarrow ? 'footnote' : 'body', color: c.text, tabular: true, maxLines: 2 })
+    const size = isWide ? Math.round(em * 2.5) : isNarrow ? 40 : 52
     const line = row([
-      bar(r.pct * 100, color, 'gone'),
+      bar(r.pct * 100, color, color, 'gone'),
       Svg ? Box({ flexShrink: 0, children: [Svg({ source: runner(r.kind, r.mood, look, size), alt: `${r.title}: ${inWords(r.pct)} done, ${rest || 'finishing'}`, width: size, height: size })] }) : T('◉', { color }),
-      Box({ flexShrink: 0, children: [T(inWords(r.pct), { size: isNarrow ? 'body' : 'heading', weight: 'bold', color: c.text, tabular: true })] }),
-      bar((1 - r.pct) * 100, c.line!, 'ahead'),
-      Svg && Box({ flexShrink: 0, children: [Svg({ source: flag(c.faint!), alt: '', width: 14, height: 17 })] }),
+      big(inWords(r.pct), pctSize, pctRoom, c.text!),
+      bar((1 - r.pct) * 100, c.line!, look === 'dark' ? c.faint! : c.line!, 'ahead'),
+      Svg && Box({ flexShrink: 0, children: [Svg({ source: flag(c.soft!), alt: '', width: Math.round(em * 0.8), height: em })] }),
     ], { columnGap: isNarrow ? 'xs' : 'sm' })
-    // Wide enough, the name, the line and the time stand side by side, in columns that line up.
     if (isWide) return row([
-      Box({ width: '24%', flexShrink: 0, minWidth: 0, flexDirection: 'column', children: [name, more] }),
+      Box({ width: Math.ceil(nameRoom / 8), flexShrink: 0, minWidth: 0, flexDirection: 'column', children: [big(r.title, nameSize(r.title), nameRoom, c.text!), more] }),
       Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [line] }),
-      Box({ width: 15, flexShrink: 0, flexDirection: 'column', alignItems: 'flex-end', children: [end] }),
-    ], { key: `lane-${r.id}`, columnGap: 'md' })
+      end,
+    ], { key: `lane-${r.id}`, columnGap: 'lg' })
     return Box({
-      key: `lane-${r.id}`, flexDirection: 'column', rowGap: isNarrow ? 'xs' : 0,
+      key: `lane-${r.id}`, flexDirection: 'column', rowGap: 'xs',
       children: [
         row([
-          Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [name] }),
-          Box({ flexShrink: 0, children: [end] }),
+          Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [T(r.title, { size: isNarrow ? 'body' : 'heading', weight: 'semibold', color: c.text, maxLines: 2 })] }),
+          end,
         ]),
-        !isNarrow && more, line, isNarrow && more,
-      ].filter(Boolean),
+        line, more,
+      ],
     })
   }
+  const title = 'Who finishes when'
   return Box({
-    key: 'race', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'md', rowGap: isWide ? 'sm' : 'md',
-    children: [T('Who finishes when', { size: isNarrow ? 'body' : 'heading', weight: 'bold', color: c.text }), ...lanes.map(lane)],
+    key: 'race', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: isWide ? 'lg' : 'md', paddingY: 'md', rowGap: 'md',
+    children: [isWide ? big(title, em, breadth(title, em), c.text!) : T(title, { size: 'heading', weight: 'bold', color: c.text }), ...lanes.map(lane)],
   })
 }

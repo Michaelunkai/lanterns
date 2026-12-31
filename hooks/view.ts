@@ -6,6 +6,7 @@ import { record, type Learned } from './estimate'
 import { figure, gauge, glyph, segments, SPIRITS, unlit, type Look, type Mood } from './figures'
 import { percentOf } from './percent'
 import { race } from './race'
+import { dial, exactName } from './dial'
 import { isSame, levelName, modelLabel, type Choice } from './models'
 import type { Ask, Order } from './pause'
 import type { Need, Reply } from './needs'
@@ -170,8 +171,13 @@ export function assign(beats: Beat[]): Map<string, number> {
 
 const ORDER: Record<Mood, number> = { ask: 0, work: 1, plain: 2, hold: 2, rest: 3, done: 4 }
 
+const BOX = new Set('key,hover,position,top,left,right,bottom,anchor,flexDirection,flexGrow,flexShrink,flexWrap,alignItems,alignSelf,justifyContent,gap,columnGap,rowGap,width,height,minWidth,minHeight,margin,marginX,marginY,marginTop,marginBottom,marginLeft,marginRight,padding,paddingX,paddingY,paddingTop,paddingBottom,paddingLeft,paddingRight,borderStyle,borderColor,borderDimColor,backgroundColor,overflow,overflowX,overflowY,display,mono,blur,children'.split(','))
+
 export function draw(ui: any, m: Model, columns: number, placement: string, acts: Acts): any {
-  const { Box, Text, Button, Svg, Input, Select } = ui
+  const { Text, Button, Svg, Input, Select } = ui
+  // The app refuses a whole panel for one prop it does not know, and the panel then stays empty. So a Box
+  // only ever gets the props the app takes; anything else is left out here.
+  const Box = (p: Record<string, unknown>) => { const q: Record<string, unknown> = {}; for (const k of Object.keys(p)) if (BOX.has(k)) q[k] = p[k]; return ui.Box(q) }
   const canPick = typeof Select === 'function'
   const c = INK[m.look]
   const canSvg = typeof Svg === 'function'
@@ -286,8 +292,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   }
   const commands = Box({ flexDirection: 'row', columnGap: 'sm', children: [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')] })
   // ---- model and effort ----
-  const pick = (key: string, label: string, options: { value: string; label: string }[], value: string, onSelect: (v: string) => void) =>
-    Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Select({ key, ...(isNarrow ? {} : { label }), options, value, onSelect })] })
+  const pick = (key: string, label: string, options: { value: string; label: string }[], value: string, onSelect: (v: string) => void) => dial(ui, pill, key, label, { options, value }, onSelect, t => T(t, { size: 'caption', color: c.text }))
   const alive = seen.map(s => s.b)
   const wants = (b: Beat, what: 'model' | 'effort') => (b.want?.no ? undefined : b.want?.[what]) ?? b[what]
   const shared = (what: 'model' | 'effort') => {
@@ -300,7 +305,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : (b ? m.levels(wants(b, 'model')) : ['low', 'medium', 'high', 'xhigh', 'max'].filter(l => alive.some(x => m.levels(wants(x, 'model')).includes(l)))).map(l => ({ value: l, label: levelName(l) }))
     const hit = value === undefined ? undefined : list.find(o => (what === 'model' ? isSame(o.value, value) : o.value === value))
     // The model in use is named exactly, also where the app's list only says the newest of its family.
-    if (hit) return { options: what === 'model' && value !== undefined && /\d/.test(value) ? list.map(o => (o === hit ? { ...o, label: modelLabel(value) } : o)) : list, value: hit.value }
+    if (hit) return { options: what === 'model' && value !== undefined ? list.map(o => (o === hit ? { ...o, label: exactName(value, o.label) } : o)) : list, value: hit.value }
     // What is not known is called that, never guessed.
     const none = b ? (what === 'effort' && list.length === 0 && b.model ? 'No effort setting' : value !== undefined ? (what === 'model' ? modelLabel(value) : levelName(value)) : `Unknown ${what}`) : value === undefined ? (what === 'model' ? 'Mixed models' : 'Mixed effort') : what === 'model' ? modelLabel(value) : levelName(value)
     return { options: [{ value: '', label: none }, ...list], value: '' }
@@ -321,7 +326,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     return [`${name}: ${on} ${on === 1 ? 'session is' : 'sessions are'} on it`, wait ? `${wait} from the next step, answer or Resume` : '', bad.length ? `${bad.length} not changed (${[...new Set(bad)].slice(0, 2).join('; ')})` : ''].filter(Boolean).join(', ')
   }
   const engines = canPick && alive.length > 0 && col([
-    Box({ flexDirection: 'row', columnGap: 'sm', children: [allPick('model'), allPick('effort')] }),
+    col([allPick('model'), allPick('effort')], { rowGap: 'xs' }),
     T(changed() ?? 'For all sessions. A new model rereads each whole chat once, which uses more of your limits.', { size: 'caption', color: c.faint }),
   ], { rowGap: 'xs' })
   const said = (m.note || m.undo) && row([
@@ -343,7 +348,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   }
 
   // ---- who finishes when ----
-  const sky = race(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T, c, look: m.look, isNarrow, isWide: columns >= 96, now: m.now })
+  const sky = race(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T, c, look: m.look, columns, now: m.now })
 
   // ---- one session ----
   const card = (s: Seen) => {
@@ -526,7 +531,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const when = isHeld ? 'once you resume' : isAsk ? 'once you answer' : mood === 'plain' ? 'from its next reply' : b.ver === undefined ? 'from its next reply' : 'from its next step'
       const wait = [isLate.model ? modelLabel(w!.model) : '', isLate.effort ? `${levelName(w!.effort)} effort` : ''].filter(Boolean).join(' and ')
       return col([
-        canPick && Box({ flexDirection: 'row', columnGap: 'sm', children: [
+        canPick && Box({ flexDirection: 'column', rowGap: 'xs', children: [
           pick(`model-${b.id}`, 'Model', mc.options, mc.value, v => { if (v !== '') acts.change([b], 'model', v, false) }),
           pick(`effort-${b.id}`, 'Effort', ec.options, ec.value, v => { if (v !== '') acts.change([b], 'effort', v, false) }),
         ] }),

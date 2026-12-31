@@ -4,19 +4,23 @@ import { expect, setDefaultTimeout, test } from 'bun:test'
 import { World } from './world'
 import { leftOf } from '../hooks/due'
 import { reading } from '../hooks/beat'
+import { breadth, fit, letters } from '../hooks/letters'
 setDefaultTimeout(60_000)
 
 const find = (x: any, key: string): any => (x?.props?.key === key ? x : (x?.children ?? []).map((y: any) => find(y, key)).find(Boolean))
 const words = (x: any): string[] => (typeof x === 'string' ? [x] : (x?.children ?? []).flatMap(words))
+/** What a line says, also where its letters are drawn as a picture. */
+const says = (x: any): string[] => [...words(x), ...svgs(x).map(s => s.props.alt)]
 const svgs = (x: any): any[] => (x?.type === 'Svg' ? [x] : (x?.children ?? []).flatMap(svgs))
-type Look = { p: number; said: number; ring: number; plus: string; left: number; steps: number } | undefined
+type Look = { p: number; said: number; ring: number; plus: string; left: number; steps: number; done: number; total: number; says: boolean } | undefined
 async function look(w: World, panel: any, id: string, cols = 60): Promise<Look> {
   const tree = await panel.tree(cols), lane = find(tree, 'lane-' + id)
   if (!lane) return undefined
   const b = w.val('s:' + id), plus = b.due?.plus
   return {
-    p: find(lane, 'gone').props.flexGrow, said: parseInt(words(lane).find(t => /^\d+%$/.test(t))!), ring: parseInt(/(\d+)% done/.exec(svgs(find(tree, 'card-' + id))[0].props.alt)![1]!),
-    plus: plus ? plus.why + Math.round(plus.at) + '/' + (b.due.adds ?? []).length : '', left: leftOf(b.due, reading(b, w.now)).total, steps: b.steps.length,
+    p: find(lane, 'gone').props.flexGrow, said: parseInt(says(lane).find(t => /^\d+%$/.test(t))!), ring: parseInt(/(\d+)% done/.exec(svgs(find(tree, 'card-' + id))[0].props.alt)![1]!),
+    plus: plus ? plus.why + Math.round(plus.at) + '/' + (b.due.adds ?? []).length : '', left: leftOf(b.due, reading(b, w.now)).total, steps: b.steps.length, says: /steps? added/.test(says(lane).join(' ')),
+    ...(([, d, t]) => ({ done: Number(d ?? 0), total: Number(t ?? 0) }))(/(\d+) of (\d+) steps done/.exec(says(lane).join(' ')) ?? []),
   }
 }
 const todo = (p: any, done: number, names: string[]) => p.tool('TodoWrite', { todos: names.map((content, i) => ({ content, status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' })) })
@@ -39,11 +43,13 @@ test('over many sessions it only goes forward, but for added work, and stays und
     const watch = async (ms: number) => {
       for (let t = 0; t < ms; t += 1000) {
         await w.advance(1000)
-        const now = await look(w, panel, id, [30, 60, 120][looks % 3])
+        const now = await look(w, panel, id, [30, 60, 120, 240][looks % 4])
         if (!now) continue
         looks++
         expect(now.p).toBeLessThanOrEqual(99); expect(now.said).toBe(Math.floor(now.p + 1e-9)); expect(Math.abs(now.ring - now.p)).toBeLessThanOrEqual(1)
-        if (last && now.p < last.p - 1e-6) { falls++; expect(now.plus).not.toBe(last.plus) }
+        if (last && now.p < last.p - 1e-6) { falls++; expect(now.total).toBeGreaterThan(last.total); expect(now.says).toBe(true) }
+        // The figure and the steps beside it never contradict each other.
+        if (now.total) { expect(now.p).toBeGreaterThanOrEqual(Math.min(99, (100 * now.done) / now.total) - 0.01); expect(now.p).toBeLessThan((100 * (now.done + 1)) / now.total) }
         last = now
       }
     }
@@ -58,17 +64,12 @@ test('over many sessions it only goes forward, but for added work, and stays und
   expect(looks).toBeGreaterThan(2000)
 })
 
-test('it is the same count as the minutes on the card', async () => {
-  const { w, panel, a, id } = await begin(), from = w.val('s:' + id).turn
-  await todo(a, 0, NAMES)
-  let checked = 0
-  for (let i = 0; i < 4; i++) {
-    await todo(a, i, NAMES); await w.advance(1000)
-    const first = (await look(w, panel, id))!, b = w.val('s:' + id), spent = reading(b, w.now) - from
-    if (Math.abs(first.p - (100 * spent) / (spent + first.left)) < 0.05) checked++
-    await w.advance(40_000)
-  }
-  expect(checked).toBe(4)
+test('it fits the steps done, however long each of them takes', async () => {
+  const { w, panel, a, id } = await begin()
+  await todo(a, 0, NAMES); await w.advance(20 * 60_000)
+  const long = (await look(w, panel, id))!
+  expect([long.done, long.total]).toEqual([0, 6]); expect(long.p).toBeLessThan(100 / 6)
+  for (let i = 1; i < 4; i++) { await todo(a, i, NAMES); await w.advance(1000); const now = (await look(w, panel, id))!; expect(now.done).toBe(i); expect(Math.abs(now.p - (100 * i) / 6)).toBeLessThan(2) }
 })
 
 test('it moves by itself between two steps, and stands still while paused or waiting for you', async () => {
@@ -81,7 +82,7 @@ test('it moves by itself between two steps, and stands still while paused or wai
   const still = (await look(w, panel, id))!.p; await w.advance(60_000)
   expect((await look(w, panel, id))!.p).toBe(still)
   const lane = find(await panel.tree(), 'lane-' + id)
-  expect(words(lane).join(' ')).toContain('Needs you')
+  expect(says(lane).join(' ')).toContain('Needs you')
 })
 
 test('added steps take it back once, and it goes on from there', async () => {
@@ -101,4 +102,28 @@ test('background work after the reply moves it on at its own pace', async () => 
   expect(w.val('s:' + id).due.kind).toBe('jobs')
   const one = (await look(w, panel, id))!; await w.advance(60_000); const two = (await look(w, panel, id))!
   expect(two.p).toBeGreaterThan(one.p); expect(two.p - one.p).toBeLessThan(60)
+})
+
+test('its letters grow with the panel, and no line sticks out or loses its words', async () => {
+  const { w, panel, a, id } = await begin()
+  await todo(a, 1, NAMES); await w.advance(2000)
+  const drawn = async (cols: number) => {
+    const lane = find(await panel.tree(cols), 'lane-' + id), pct = svgs(lane).find(s => /^\d+%$/.test(s.props.alt)).props
+    // What cannot shrink beside each other, so without the small line under the name, has to leave room for the line itself.
+    expect(svgs(lane).filter(s => !/ left/.test(s.props.alt) || / done, /.test(s.props.alt)).reduce((n, s) => n + s.props.width, 0)).toBeLessThan(cols * 8 * (cols < 160 ? 1.05 : 0.6))
+    expect(says(lane).some(t => /^\d\d:\d\d$/.test(t))).toBe(true)
+    return Number(/font-size="(\d+)"/.exec(pct.source)![1])
+  }
+  const sizes: number[] = []
+  for (const cols of [30, 62, 160, 240, 320]) sizes.push(await drawn(cols))
+  for (let i = 1; i < sizes.length; i++) expect(sizes[i]!).toBeGreaterThan(sizes[i - 1]!)
+  expect(sizes[3]!).toBeGreaterThanOrEqual(32)
+})
+
+test('large letters are cut to their room, and signs in a name stay signs', () => {
+  expect(fit('Short', 30, 400)).toBe('Short')
+  const cut = fit('A very long name that has no room here', 30, 200)
+  expect(cut).toEndWith('…'); expect(breadth(cut, 30)).toBeLessThanOrEqual(200)
+  const drawn = letters('<b> & "x"', { size: 20, width: 400, color: '#fff' })
+  expect(drawn.source).toContain('&lt;b&gt; &amp; &quot;x&quot;'); expect(drawn.alt).toBe('<b> & "x"')
 })

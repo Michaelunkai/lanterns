@@ -17,6 +17,10 @@ export type Asking = { next: number; pace: number; at?: number; ok?: number; too
 /** While something runs, and while nothing does. */
 const PACE = 15_000
 const IDLE = 60_000
+/** No two asks closer than this, however many answers arrive. */
+const GAP = 10_000
+/** The app's own word when it cannot read the figure for the moment. It says to try again in a minute. */
+const NOT_NOW = 'unavailable'
 /** A session that vanished while asking holds the others up no longer than this. */
 export const TURN = 45_000
 
@@ -60,9 +64,12 @@ export function merged(old: Limit[], heard: Limit[]): Limit[] {
 
 /** When to ask again. A slow or refusing app is asked less often, and more often again as it answers. */
 export function after(a: Asking | undefined, now: number, took: number, isBusy: boolean, no?: string): Asking {
-  const pace = no === undefined ? Math.max(PACE, (a?.pace ?? PACE) / 3) : Math.min(300_000, Math.max(30_000, (a?.pace ?? PACE) * 2))
+  const pace = no === undefined ? Math.max(PACE, (a?.pace ?? PACE) / 3) : Math.min(no === NOT_NOW ? 60_000 : 300_000, Math.max(30_000, (a?.pace ?? PACE) * 2))
   const wait = Math.max(pace, took * 3, isBusy ? 0 : IDLE)
   return { next: now + wait, pace, at: now, took, ok: no === undefined ? now : a?.ok, ...(no === undefined ? {} : { no }) }
 }
 /** A window that has just begun anew is asked for at once. */
 export const isTurned = (list: Limit[], a: Asking | undefined, now: number) => a?.no === undefined && list.some(l => l.resets !== undefined && l.resets <= now && l.resets > (a?.at ?? 0))
+/** A session has had an answer since the app was last asked, so the figure may have moved: asked again now, not at the next turn of the clock. Not while an ask is on its way, and not of an app that is failing. */
+export const isOvertaken = (a: Asking | undefined, answered: number | undefined, now: number) =>
+  a?.at !== undefined && a.no === undefined && a.next - a.at !== TURN && (answered ?? 0) > a.at - (a.took ?? 0) && now - a.at >= GAP

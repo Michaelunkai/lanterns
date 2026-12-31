@@ -112,7 +112,7 @@ Every update has to take effect in running sessions, with no restart. [CONTRIBUT
 
 ## What each card shows
 
-The last five messages the session wrote in its own chat, newest first, in its own words. Press the card to read them whole. Your weekly and 5-hour limits stand at the top, with how much is used and left: the figure the app itself shows, asked of it every 15 seconds while something runs and every minute otherwise, by one session for all, and every figure that comes with an answer of any session. The higher one counts, since use only grows until the limit resets. When the app does not answer, it is asked less often and the panel says how old the figure is. None of this uses tokens.
+The last five messages the session wrote in its own chat, newest first, in its own words. Press the card to read them whole. Your weekly and 5-hour limits stand at the top, with how much is used and left: the figure the app itself shows, asked of it every 15 seconds while something runs and every minute otherwise, and also right after an answer of any session (at most every 10 seconds), by one session for all, and every figure that comes with an answer of any session. The higher one counts, since use only grows until the limit resets. When the app does not answer, it is asked less often and the panel says how old the figure is. None of this uses tokens.
 
 ## Who finishes when
 

@@ -9,11 +9,12 @@ import { drop, put } from './store'
 import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, stretched, withDemands, withJob, type Due } from './due'
 import { again, byAge, demandText, fileSteps, FINE_ALL, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
+import { moreExact } from './dial'
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
 import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
 import { easel, faceKey, FRESH, hang, isOwn, LOOKED, touchKey, wishKey, type Face, type Touch, type Wish } from './relay'
-import { after, fromAnswer, fromApp, isTurned, merged, TURN, type Asking, type Limit } from './limits'
+import { after, fromAnswer, fromApp, isOvertaken, isTurned, merged, TURN, type Asking, type Limit } from './limits'
 import { counted as countReply, waitsForYou, WHOLE } from './going'
 import { acted, apiFailed, costs, flip, forgetTerms, idleOver, isIdle, keepGoing, newState, readSwitch, reopened, requestBegins, requestEnds, requestMoves, reviveOthers, stepDone, stopPressed, turnBegins, turnEnds, type Revival, type Seat } from './keeper'
 import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
@@ -27,7 +28,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.11'
+const VERSION = '0.10.12'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -143,6 +144,7 @@ let demoHeld = new Set(['demo-3'])
 let errand: { name: string; cmd: string; isSeen: boolean; isPlain: boolean } | undefined
 /** What the engine meant to run the last step on, before a change of yours. */
 let base: { model?: string; effort?: string } = {}
+let appSaid: { model?: string; effort?: string } = {}
 /** A message has entered the running reply since its last step, so a new effort level can reach it. */
 let hasInput = false
 const NUDGE = 'Keep going.'
@@ -677,7 +679,10 @@ async function heard($: any, answer: unknown, usage: unknown) {
 /** The figures that came with an answer. Each session adds what it heard to the one record all of them share. */
 async function readLimits($: any, given?: any[]) {
   const got = given ?? (await $.session.usage().catch(() => undefined))?.rateLimits
-  if (Array.isArray(got) && got.length > 0) await addLimits($, fromAnswer(got, await $.clock.now()))
+  if (!Array.isArray(got) || got.length === 0) return
+  const now = await $.clock.now()
+  await put($, 'limheard', now)
+  await addLimits($, fromAnswer(got, now))
 }
 async function addLimits($: any, heard: Limit[]) {
   if (heard.length === 0) return
@@ -694,7 +699,7 @@ async function askLimits($: any, now: number) {
   const c = await $.store.get('limask', { isVersioned: true })
   const a = c?.value as Asking | undefined
   asking = a
-  if (a && now < a.next && !isTurned(limits, a, now)) return
+  if (a && now < a.next && !isTurned(limits, a, now) && !isOvertaken(a, await $.store.get('limheard'), now)) return
   if ((await put($, 'limask', { pace: 0, ...a, at: now, next: now + TURN }, { ifVersion: c?.version ?? 0 }))?.isSet === false) return
   const r = await $.tool.call({ tool: APP + 'get_usage' }).catch((err: unknown) => ({ deny: String(err) }))
   const t = await $.clock.now()
@@ -2216,6 +2221,11 @@ async function readSelf($: any) {
   if (own?.title) me.title = String(own.title)
   const list = choicesIn(own)
   if (list.length > 0) said = list
+  // Changed in the app since the last look: that shows at once, not only from its next request.
+  const is = { model: parseable(own?.model) ? String(own.model) : undefined, effort: typeof own?.effort === 'string' && own.effort ? String(own.effort) : undefined }
+  if (appSaid.model && is.model && is.model !== appSaid.model) me.model = is.model
+  if (appSaid.effort && is.effort && is.effort !== appSaid.effort) me.effort = is.effort
+  appSaid = { model: is.model ?? appSaid.model, effort: is.effort ?? appSaid.effort }
   // Before its first step here, the app's word on what it runs on is the best there is.
   if (me.model === undefined && parseable(own?.model)) me.model = own.model
   if (me.effort === undefined && turnId === undefined && typeof own?.effort === 'string' && own.effort) me.effort = own.effort
@@ -2317,9 +2327,7 @@ async function inPortions($: any, text: string, feed: (line: string) => void) {
 /** What sessions without this mod run on, asked of the app one by one. */
 async function readAbout($: any, now: number) {
   if (!isShown) return
-  for (const b of roster(world(now)).show.filter(b => b.ver === undefined && b.lid).slice(0, 12)) {
-    const old = about.get(b.lid!)
-    if (old && now - old.at < 10_000) continue
+  for (const b of roster(world(now)).show.filter(b => b.ver === undefined && b.lid && now - (about.get(b.lid)?.at ?? -1e12) >= 10_000).slice(0, 12)) {
     const j = jsonIn(await $.tool.call({ tool: APP + 'get_session', session_id: b.lid }).catch(() => undefined), '{')
     about.set(b.lid!, { at: now, model: parseable(j?.model) ? j.model : undefined, effort: typeof j?.effort === 'string' && j.effort ? j.effort : undefined })
     if (said.length === 0) said = choicesIn(j)
@@ -2492,7 +2500,7 @@ function cardsNow(now: number): Beat[] {
     if (b.ver === undefined && b.lid) {
       const a = about.get(b.lid)
       const s = standings.get(b.lid)?.s
-      b = { ...b, model: a?.model ?? s?.model ?? b.model, effort: a?.effort, want: holds.get(b.lid)?.want }
+      b = { ...b, model: moreExact(a?.model, s?.model) ?? b.model, effort: a?.effort, want: holds.get(b.lid)?.want }
       // Its own file says where it stands; the clock runs on from the last line while it works.
       if (s) b = { ...b, isRead: true, steps: b.steps.length > 0 && !isApp(b) ? b.steps : s.steps, first: s.first, ms: s.ms, turn: s.turn, since: b.state === 'work' ? Math.min(now, s.at) : undefined, asked: { k: kindOf(s.asked), w: wordsOf(s.asked) }, acts: s.acts, says: s.says }
       b.due = undefined
