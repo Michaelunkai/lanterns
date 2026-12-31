@@ -4,7 +4,7 @@ const HOOKS = process.env.HOOKS ?? '../hooks'
 let n = 0
 export type Opt = { stubborn?: number; lid?: string; noSelf?: boolean; isDeaf?: boolean }
 export class World {
-  now = Date.parse('2026-12-31T12:00:00Z'); timers: any[] = []; store = new Map<string, { v: any; n: number }>(); procs = new Map<string, any>(); toasts: string[] = []; refuse = false
+  now = Date.parse('2026-12-31T12:00:00Z'); timers: any[] = []; store = new Map<string, { v: any; n: number }>([['nav', { v: { v: 1, folds: [['box:queue', true], ['box:set', true]] }, n: 1 }]]); /* The queue and the settings stand open, so that their parts can be pressed. */ procs = new Map<string, any>(); toasts: string[] = []; refuse = false
   /** The app's own figures for your limits: a list of windows, or its refusal. */
   usage: (() => any[]) | string | undefined = undefined; usageMs = 0; usageBy: string[] = []
   async advance(ms: number) {

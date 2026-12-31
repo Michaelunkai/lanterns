@@ -104,6 +104,8 @@ export type Desk = {
   dir: () => Promise<string>
   me: () => Beat | undefined
   isRetired: () => boolean
+  /** Another open session started it: it takes no place of its own. */
+  isKid?: () => boolean
   turnId: () => string | undefined
   isHeld: () => boolean
   /** One of your own commands, such as handoff, is about to run or runs. */
@@ -231,7 +233,7 @@ export async function enter($: any, d: Desk, text = '') {
   // Not told yet whether the queue is on: a moment later it is, and until then the door stays shut.
   for (let i = 0; i < 8 && !d.k.isKnown; i++) { await $.clock.sleep(100); l = await read($, d) }
   if (!d.k.isKnown) { const at = await $.clock.now(); return void (d.isHeld() || d.isCommand() || void d.hold(at).catch(() => undefined)) }
-  if (!l?.isOn || !isMine(l, me, text)) return
+  if (!l?.isOn || d.isKid?.() || !isMine(l, me, text)) return
   const isCommand = d.isCommand()
   // Your own pause stands above the queue.
   if (d.isHeld() && me.hold?.by !== 'line' && !isCommand) return
@@ -263,7 +265,7 @@ export async function enter($: any, d: Desk, text = '') {
 export async function takes($: any, d: Desk): Promise<boolean> {
   const me = d.me()
   const l = await read($, d)
-  if (!me || !l?.isOn || !isMine(l, me)) return false
+  if (!me || !l?.isOn || d.isKid?.() || !isMine(l, me)) return false
   if (!d.isHeld()) await d.hold()
   if (!me.hold) return false
   me.hold.by = 'line'

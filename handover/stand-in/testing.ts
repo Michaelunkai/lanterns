@@ -17,7 +17,7 @@ const PROPS: Record<string, string[]> = {
   Button: 'key label hotkey action plain dimColor variant role onPress autoFocus hover children'.split(' '),
   Svg: 'key source alt width height isInteractive'.split(' '),
   Select: 'key label options value autoFocus onSelect'.split(' '),
-  Input: 'key label placeholder value submitLabel onSubmit onChange rows autoFocus'.split(' '),
+  Input: 'key label placeholder value submitLabel onSubmit onInput rows autoFocus'.split(' '),
 }
 function elements(surface: string) {
   const make = (type: string) => (p: any) => {

@@ -121,11 +121,11 @@ export function kidIcon(kind: KidKind, state: Kid['state'], look: Look, size: nu
   const h = kidColor(kind, look), isOff = state === 'done' || state === 'stopped'
   const move = state === 'work'
   const css = move ? `<style>@media (prefers-reduced-motion:no-preference){.w{animation:w ${kind === 'job' ? '6s linear' : '1.8s ease-in-out'} infinite;transform-origin:16px 16px}@keyframes w{${kind === 'job' ? 'to{transform:rotate(360deg)}' : '50%{transform:translateY(-1.6px)}'}}}</style>` : ''
-  const line = `stroke="${h}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`
+  const pen = (w = 2) => `stroke="${h}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`, line = pen()
   const teeth = Array.from({ length: 8 }, (_, i) => `<rect x="14.1" y="3.4" width="3.8" height="6" rx="1.2" fill="${h}" transform="rotate(${i * 45} 16 16)"/>`).join('')
   const art =
     kind === 'agent' ? `<ellipse cx="9.4" cy="12" rx="6.2" ry="3.7" transform="rotate(28 9.4 12)" fill="${h}" fill-opacity=".38"/><ellipse cx="22.6" cy="12" rx="6.2" ry="3.7" transform="rotate(-28 22.6 12)" fill="${h}" fill-opacity=".38"/><circle cx="16" cy="9" r="3" fill="${h}"/><path d="M14.6 6.4L12.6 3.6M17.4 6.4L19.4 3.6" ${line} fill="none"/><path d="M12.2 15.2C12.2 13 13.8 12 16 12S19.8 13 19.8 15.2V20C19.8 24.4 18 27.6 16 27.6S12.2 24.4 12.2 20Z" fill="${h}"/><path d="M12.6 18.4H19.4M12.8 22H19.2" stroke="${look === 'dark' ? '#10121C' : '#FFFFFF'}" stroke-width="1.5"/>`
-    : kind === 'session' ? `<path d="M18.5 3.5L28 12.5L17 21.5L9.5 11Z" fill="${h}" fill-opacity=".3" ${line}/><path d="M18.5 3.5L17 21.5M9.5 11L28 12.5" ${line} stroke-width="1.5" fill="none"/><path d="M17 21.5C13 21 14.5 25.5 10.5 25S7 27.5 4 28.5" ${line} fill="none"/>`
+    : kind === 'session' ? `<path d="M18.5 3.5L28 12.5L17 21.5L9.5 11Z" fill="${h}" fill-opacity=".3" ${line}/><path d="M18.5 3.5L17 21.5M9.5 11L28 12.5" ${pen(1.5)} fill="none"/><path d="M17 21.5C13 21 14.5 25.5 10.5 25S7 27.5 4 28.5" ${line} fill="none"/>`
     : kind === 'run' ? `<circle cx="21.5" cy="10.5" r="6" fill="${h}"/><path d="M15.6 13.4L4.5 24.5M18 16.8L9 28M13 9.8L4.5 16.5" ${line} fill="none"/><circle cx="23.4" cy="8.8" r="1.7" fill="#FFFFFF" fill-opacity=".75"/>`
     : `${teeth}<circle cx="16" cy="16" r="7" fill="none" stroke="${h}" stroke-width="4"/>`
   const badge =
@@ -198,8 +198,11 @@ export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidP
     key: `kids-${parent}`, label: `${words}. ${isOpen ? 'Fold them away' : 'Show them'}`, plain: true, onPress: press.fold,
     children: [row([canSvg ? Svg({ source: turn, alt: '', width: Math.round(size * 0.8), height: Math.round(size * 0.8) }) : T(isOpen ? '▾' : '▸', { color: tone }), say(words, Math.min(inner, breadth(words, size)), { color: tone, weight: 600 })], { columnGap: 'xs' })],
   })
+  const wide = (text: string) => Math.ceil(breadth(text, size) / 8) * 8
   const { list, more } = isOpen ? shownKids(kids) : { list: [], more: [] }
 
+  // Rows with buttons and rows without keep the same columns.
+  const keysRoom = isWide && list.some(k => (press.buttons?.(k) ?? []).length > 0) ? (isDrawn ? wide('Archiving…') + wide('Resuming…') + 48 : 200) : 0
   const one = (k: Kid) => {
     const own = press.instead?.(k)
     if (own) return Box({ key: `kid-${k.id}`, flexDirection: 'column', children: [own] })
@@ -209,29 +212,29 @@ export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidP
     const count = k.of ? `${k.done ?? 0} of ${k.of}` : share !== undefined && k.state !== 'done' ? `${Math.floor(share * 100)}%` : ''
     const time = isOver || k.state === 'failed' ? stateWord(k) : k.left !== undefined && k.left > 0 ? `${left(k.left)} left` : k.state === 'wait' ? stateWord(k) : k.since !== undefined ? ticking(now - k.since) : 'working'
     const on = modelName(k.model)
-    const doing = k.doing && k.doing !== k.name ? k.doing : k.state === 'work' ? 'Working' : k.state === 'done' ? 'Finished' : big(stateWord(k))
+    const doing = k.doing && k.doing !== k.name ? k.doing : k.state === 'work' ? '' : k.state === 'done' ? 'Finished' : big(stateWord(k))
     const icon = canSvg ? fixed(Svg({ source: kidIcon(k.kind, k.state, look, Math.round(size * 1.5)), alt: `${WORD[k.kind][0]}, ${stateWord(k)}`, width: Math.round(size * 1.5), height: Math.round(size * 1.5) })) : T('◦', { color: hue })
     const acts = press.buttons?.(k) ?? []
-    const wide = (text: string) => Math.ceil(breadth(text, size))
+    
     const pills = acts.map(a => Button({ key: a.key, label: a.label, plain: true, onPress: a.press ?? (() => {}), children: [Box({ flexDirection: 'row', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'sm', children: [say(a.text, wide(a.text), { color: a.press ? c.text : c.faint, weight: 500 })] })] }))
     // The same columns on every row, whatever is missing, so the eye goes straight down.
-    const nameRoom = Math.round(inner * (isWide ? 0.23 : 0.5)), timeRoom = wide('00 min left'), modelRoom = wide('Sonnet 5.6'), countRoom = wide('100 of 100'), barRoom = Math.round(inner * 0.09)
-    const doingRoom = inner - size * 1.5 - nameRoom - timeRoom - modelRoom - countRoom - barRoom - (acts.length ? wide('PauseArchive') + 60 : 0) - 90
+    const nameRoom = Math.round(inner * (isWide ? 0.23 : 0.5)), timeRoom = isDrawn ? wide('0 h 00 min left') : 112, modelRoom = isDrawn ? wide('Sonnet 5.6') + 8 : 96, countRoom = isDrawn ? wide('100 of 100') : 80, barRoom = Math.round(inner * 0.09)
+    const doingRoom = inner - size * 1.5 - nameRoom - timeRoom - modelRoom - countRoom - barRoom - keysRoom - 90
     const name = say(k.name, nameRoom, { color: isOver ? c.soft : c.text, weight: 600 })
     const body = isWide
       ? row([
-          icon, cell(nameRoom, name), flex(say(doing, doingRoom, { color: k.state === 'wait' ? c.ask : c.soft })),
+          icon, cell(nameRoom, name), flex(say(doing || '\u00a0', doingRoom, { color: k.state === 'wait' ? c.ask : c.soft })),
           cell(barRoom, canSvg && share !== undefined ? Svg({ source: thin(share, hue, look, Math.floor(barRoom / 8) * 8), alt: `${Math.floor(share * 100)}% done`, width: Math.floor(barRoom / 8) * 8, height: 6 }) : say('\u00a0', barRoom)),
           cell(countRoom, say(count || '\u00a0', Math.floor(countRoom / 8) * 8, { color: c.text })), cell(modelRoom, say(on || '\u00a0', Math.floor(modelRoom / 8) * 8)), cell(timeRoom, say(time, Math.floor(timeRoom / 8) * 8, { color: isOver || k.state !== 'work' ? hue : c.text, weight: 600, end: true })),
         ])
       : row([icon, col([
           row([flex(name), fixed(say(time, 0, { color: isOver || k.state !== 'work' ? hue : c.text, weight: 600 }))]),
-          row([flex(say([count, doing].filter(Boolean).join(' · '), 0, { color: k.state === 'wait' ? c.ask : c.soft })), on !== '' && fixed(say(on, 0, { color: c.faint }))]),
+          row([flex(say([k.kind === 'session' ? '' : count, doing].filter(Boolean).join(' · '), 0, { color: k.state === 'wait' ? c.ask : c.soft })), on !== '' && fixed(say(on, 0, { color: c.faint }))]),
           canSvg && share !== undefined && Svg({ source: thin(share, hue, look, Math.max(120, columns * 8 - 150)), alt: `${Math.floor(share * 100)}% done` }),
         ], { flexGrow: 1, flexShrink: 1 })])
     const open = press.open?.(k)
     const face = open ? Button({ key: `card-${k.id}`, label: `${k.name}: ${stateWord(k)}, ${doing}. Show all of it`, plain: true, onPress: open, children: [body] }) : body
-    return Box({ key: `kid-${k.id}`, flexDirection: 'row', alignItems: 'center', columnGap: 'sm', children: [flex(face), pills.length > 0 && Box({ flexShrink: 0, flexDirection: 'row', columnGap: 'xs', children: pills })].filter(Boolean) })
+    return Box({ key: `kid-${k.id}`, flexDirection: 'row', alignItems: 'center', columnGap: 'sm', children: [flex(face), (pills.length > 0 || keysRoom > 0) && Box({ flexShrink: 0, flexDirection: 'row', justifyContent: 'flex-end', columnGap: 'xs', ...(keysRoom ? { width: Math.ceil(keysRoom / 8) } : {}), children: pills })].filter(Boolean) })
   }
   return Box({
     key: `under-${parent}`, flexDirection: 'column', rowGap: 'xs', paddingLeft: isWide ? 'lg' : 'sm',

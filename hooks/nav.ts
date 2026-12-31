@@ -1,0 +1,54 @@
+// What you have folded, opened and typed in the search box. It lives in memory, so a press shows at once; only the
+// folds that last go to the store, together and a moment later. Plain data and plain functions.
+import { newPlaces, type Places } from './groups'
+import type { View } from './stepsview'
+
+export type Nav = {
+  /** Your own choice for a part that folds, by its key. Nothing here: as it comes. */
+  folds: Map<string, boolean>
+  /** The open cards. */
+  cards: Set<string>
+  /** Which steps each open card shows. */
+  views: Map<string, View>
+  find: string
+  /** Changes when the box is emptied from outside, so that the app draws a new one. */
+  findNo: number
+  places: Places
+  pressedAt: number
+}
+export const newNav = (from?: Nav): Nav => ({ folds: new Map(from?.folds), cards: new Set(), views: new Map(), find: '', findNo: 0, places: newPlaces(), pressedAt: 0 })
+
+export const isUnfolded = (n: Nav, key: string, byItself: boolean) => n.folds.get(key) ?? byItself
+
+/** `g:` a group of sessions, `k:` what stands under one session, `box:` the queue and the settings. Groups of steps are forgotten with the panel. */
+const LASTS = /^(g|k|box):/
+/** So many folds of single sessions are kept, the newest ones. */
+const MOST = 60
+export type Saved = { v: 1; folds: [string, boolean][] }
+export const toSave = (n: Nav): Saved => ({ v: 1, folds: [...n.folds].filter(([k]) => LASTS.test(k)).slice(-MOST) })
+export function fromSaved(n: Nav, s: unknown) {
+  const list = (s as Saved | undefined)?.folds
+  if (Array.isArray(list)) for (const x of list) if (Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'boolean' && !n.folds.has(x[0])) n.folds.set(x[0], x[1])
+}
+
+export type NavActs = {
+  /** Folds or unfolds one part. */
+  fold: (key: string, isOpen: boolean) => void
+  find: (text: string) => void
+  unfind: () => void
+  /** Closes every open card. */
+  shutAll: () => void
+  view: (id: string, v: View) => void
+  /** Brings one element into view. Only ever from a press. */
+  show: (key: string) => void
+}
+export type Hands = { redraw: () => void; /** Writes the lasting folds, some time soon. */ save: () => void; /** Scrolls this session's own panel; absent where the panel is another session's. */ scroll?: (key: string) => void }
+export const navActs = (n: Nav, h: Hands): NavActs => ({
+  fold: (key, isOpen) => { n.folds.delete(key); n.folds.set(key, isOpen); if (LASTS.test(key)) h.save(); h.redraw() },
+  find: text => { const t = text.trim(); if (t !== n.find) { n.find = t; h.redraw() } },
+  unfind: () => { n.find = ''; n.findNo++; h.redraw() },
+  shutAll: () => { n.cards.clear(); h.redraw() },
+  view: (id, v) => { n.views.set(id, v); h.redraw() },
+  show: key => { h.redraw(); h.scroll?.(key) },
+})
+export const toggleCard = (n: Nav, id: string) => { if (!n.cards.delete(id)) n.cards.add(id); return n.cards.has(id) }

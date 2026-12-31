@@ -21,6 +21,9 @@ import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
+import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
+import { runOf, topsOf, type Run } from './groups'
+import { kidName } from './kids'
 import { newest, soon } from './linefile'
 import { enter, hasPlace, isRunning, leaves, newState as newLine, press as pressLine, takes, tick as tickLine, type Desk, type LinePress } from './line'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
@@ -28,7 +31,7 @@ import { groupOf, replayer, type Standing } from './history'
 import { pastReader, voiceOf } from './past'
 import { steady as unraised } from './steady'
 import { askedOf, learnTalk } from './talks'
-import { appId, isApp, isAtWork, isDead, isUnder, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
+import { appId, isApp, isAtWork, isDead, isUnder, parentIn, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
@@ -61,6 +64,13 @@ const standings = new Map<string, { at: number; s?: Standing }>()
 let lastAnswer = 'not asked yet'
 let look: 'dark' | 'light' = 'dark'
 let open = ''
+/** What you have folded, opened and searched for in this session's own panel. */
+const nav: Nav = newNav()
+/** The same for each older session whose panel is drawn here. */
+const navs = new Map<string, Nav>()
+let isNavSaving = false
+/** Helper runs inside living sessions, as they tell of themselves. */
+let runs: Run[] = []
 let demoSince = 0
 let isShown = false
 let isAuto = true
@@ -68,7 +78,7 @@ let setting: Promise<void> | undefined
 /** What this session's copy hands to the next one when an update loads in the middle of its work. */
 type Live = {
   /** The process it ran in, by a mark in that process's own environment. */
-  proc: string; run: string; turnId?: string; commandTurn?: string; isLet: boolean; isShown: boolean; isSummed: boolean; open: string; carry: string; handingAt: number
+  proc: string; run: string; turnId?: string; commandTurn?: string; isLet: boolean; isShown: boolean; isSummed: boolean; open: string; /** All open cards; `open` is one of them. */ opens?: string[]; carry: string; handingAt: number
   jobs: [string, Job][]; helpers: string[]; waits: string[]; counted: number[]; takenIn: [string, string | null][]; unsaved: typeof unsaved
 }
 let loadedAt = 0
@@ -227,7 +237,7 @@ async function aside($: any, now: number): Promise<boolean> {
 }
 async function save($: any, isUrgent = true) {
   if (!me || (await isOld($))) return
-  if (me.under !== undefined && (await aside($, await $.clock.now()))) return
+  if (me.under !== undefined && (await aside($, await $.clock.now()))) return void (await noteRun($).catch((err: unknown) => log($, 'run: ' + String(err))))
   dirty = true
   const now = await $.clock.now()
   if (now - wroteAt < (isUrgent ? (isSlow && me.state === wroteState ? 1500 : 0) : 3000)) return
@@ -245,11 +255,20 @@ async function save($: any, isUrgent = true) {
     log($, 'could not save: ' + String(err))
   }
 }
+/** A run inside another session leaves one small record, written seldom: that session's card shows it as a row. */
+let ranAt = 0
+async function noteRun($: any, isOver = false) {
+  const now = await $.clock.now()
+  if (!me || (!isOver && now - ranAt < 20_000)) return
+  ranAt = now
+  if (isOver) await drop($, 'u:' + me.id)
+  else await put($, 'u:' + me.id, runOf(me, kidName(asked, 'run'), now))
+}
 /** What the next copy of this code needs, should an update load in the middle of the work. */
 async function keep($: any) {
   if (isRetired || !me || loadedAt === 0) return
   const live: Live = {
-    proc, run: RUN, turnId, commandTurn, isLet, isShown, isSummed, open, carry, handingAt,
+    proc, run: RUN, turnId, commandTurn, isLet, isShown, isSummed, open, opens: [...nav.cards], carry, handingAt,
     jobs: [...jobs], helpers: [...helpers], waits: [...waits], counted: [...counted], takenIn: [...takenIn].slice(-40).map(([id, t]) => [id, t ?? null]), unsaved,
   }
   // Written only when it has changed: every write rewrites the whole store, which all sessions share.
@@ -420,7 +439,7 @@ async function askFace($: any, now: number, cols: number, place: string) {
   if (!isStale || !me || !isNewer(onDisk, VERSION)) return void (face = undefined)
   if (now - wishAt > 3000) {
     wishAt = now
-    await put($, wishKey(me.id), { at: now, ver: VERSION, cols, place, open, lid: me.lid } satisfies Wish)
+    await put($, wishKey(me.id), { at: now, ver: VERSION, cols, place, open, opens: [...nav.cards], lid: me.lid } satisfies Wish)
   }
   // The drawing comes as a file of its own. In the shared store, rewritten whole at every change, drawings for
   // several sessions were most of its size and of its traffic.
@@ -431,7 +450,7 @@ async function askFace($: any, now: number, cols: number, place: string) {
 async function touch($: any, key: string, f: string, args: unknown[]) {
   if (!me) return
   const now = await $.clock.now()
-  if (key.startsWith('card-')) { const id = key.slice(5); open = open === id ? '' : id; wishAt = 0 }
+  if (key.startsWith('card-')) { const id = key.slice(5); open = toggleCard(nav, id) ? id : ''; wishAt = 0 }
   else await put($, touchKey(me.id, ++touches), { at: now, key, f, args } satisfies Touch)
   $.ui.invalidate('ui.render')
 }
@@ -453,6 +472,7 @@ async function paint($: any, now: number) {
       if (!w || sid === me.id || now - w.at > LOOKED * 5) {
         for (const x of [k, faceKey(sid), ...keys.filter(x => x.startsWith(`ft:${sid}:`))]) await drop($, x)
         eased.delete(sid)
+        navs.delete(sid)
         continue
       }
       if (now - w.at > LOOKED || !isNewer(VERSION, w.ver)) continue
@@ -467,7 +487,11 @@ async function paint($: any, now: number) {
         if (act) { isPressed = true; await Promise.resolve(act(...p!.args)).catch((err: unknown) => log($, String(err))) }
       }
       const { ui, on } = easel()
-      const tree = draw(ui, { ...modelNow(now), open: w.open, self: sid }, w.cols, w.place, actsFor($))
+      // Its folds and its search are its own. It scrolls by its own hand only: nothing here can move another panel.
+      const its = navs.get(sid) ?? newNav(nav)
+      its.cards = new Set(w.opens ?? (w.open ? [w.open] : []))
+      navs.set(sid, its)
+      const tree = draw(ui, { ...modelNow(now), open: w.open, self: sid, nav: its }, w.cols, w.place, actsFor($, its))
       const json = JSON.stringify(tree)
       eased.set(sid, { on, open: w.open, json, at: now })
       // Seconds tick in it, so it changes all the time: every other second is enough, and at once after a press.
@@ -826,8 +850,10 @@ const deskOf = ($: any): Desk => ({
   far: async () => {
     if ((await $.clock.now()) - askedAt > 3000) { await readApp($); await readBeats($) }
     const now = await $.clock.now()
-    return rows && now - rowsAt < 10_000 ? cardsNow(now).filter(isApp) : undefined
+    return rows && now - rowsAt < 10_000 ? topsOf(cardsNow(now)).filter(isApp) : undefined
   },
+  // One that another open session started belongs to that one and takes no place of its own.
+  isKid: () => me?.parent !== undefined && (rows?.some(r => r.lid === me!.parent) ?? false),
   holdFar: async b => holdFar($, b, await $.clock.now(), 'line'), runFar: b => runFar($, b),
 })
 async function dirOfQueue($: any): Promise<string> {
@@ -839,7 +865,7 @@ async function pressQueue($: any, p: LinePress, isTrial = false) {
   if (p.do === 'on') await soon($, readApp($).then(() => readBeats($)), 3000)
   const now = await $.clock.now()
   quickUntil = now + 20_000
-  const l = await pressLine($, deskOf($), p, cardsNow(now), isTrial)
+  const l = await pressLine($, deskOf($), p, topsOf(cardsNow(now)), isTrial)
   if (!l) return tell($, 'The queue could not be changed just now. Press again.', true)
   if (p.do === 'off' && l?.isOn === false) for (const b of cardsNow(now)) if (isApp(b) && b.hold?.by === 'line') await runFar($, b)
 }
@@ -2282,6 +2308,12 @@ async function readBeats($: any) {
   }
   beats = out
   allBeats = out
+  runs = []
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('u:'))) {
+    const r = (await take($, k)) as Run | undefined
+    if (r && now - r.at <= STALE) runs.push(r)
+    else if (!r || now - r.at > 2 * STALE) await drop($, k)
+  }
   alive = out.filter(b => now - b.at < 60_000).length
   isSlow = alive >= 5 || now - jam.at < 600_000
   asks = new Map([...asks].filter(([id, a]) => isApp({ id }) && now - a.at < 20_000))
@@ -2405,6 +2437,7 @@ async function readSelf($: any) {
   const isFresh = (/^local_/.test(lid) && lid !== me.lid) || (own?.title && own.title !== me.title)
   if (/^local_/.test(lid)) me.lid = lid
   if (own?.title) me.title = String(own.title)
+  if (own?.sessionId) me.parent = parentIn(own)
   const list = choicesIn(own)
   if (list.length > 0) said = list
   // Changed in the app since the last look: that shows at once, not only from its next request.
@@ -2757,7 +2790,7 @@ function modelNow(now: number): Model {
   const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
   const open2 = demoSince > 0 ? demoNeeds : needs
   for (const l of open2.values()) for (const n of l) if (!drawnFirst.has(n.id)) drawnFirst.set(n.id, now)
-  const common = { now, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
+  const common = { now, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, nav, runs: demoSince > 0 ? [] : runs, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
     broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, keeping: { isOn: true }, revivals: new Map(), choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   // A card whose Archive was pressed leaves at once; it comes back, with the reason, only if the app refuses.
@@ -2850,6 +2883,7 @@ async function begin($: any) {
       isLet = live.isLet
       isSummed = live.isSummed
       open = live.open
+      for (const id of live.opens ?? (open ? [open] : [])) nav.cards.add(id)
       carry = live.carry
       handingAt = live.handingAt
       unsaved = live.unsaved
@@ -2907,6 +2941,7 @@ async function begin($: any) {
   }
   isAuto = (await take($, 'auto')) !== false
   isFine = (await take($, 'fine')) !== false
+  fromSaved(nav, await take($, 'nav').catch(() => undefined))
   isUpdating = (await take($, 'updates')) !== false
   progress = ((await take($, 'upd')) as Progress | undefined) ?? progress
   newsSeen = String((await take($, 'newsSeen')) ?? '')
@@ -2972,11 +3007,22 @@ async function begin($: any) {
   $.clock.after(500, () => void readHistory($).catch(err => log($, 'history: ' + String(err))))
 }
 
+/** The folds that last, written once for several presses in a row. */
+function saveNav($: any) {
+  if (isNavSaving) return
+  isNavSaving = true
+  $.clock.after(3000, () => { isNavSaving = false; void put($, 'nav', toSave(nav)).catch((err: unknown) => log($, 'folds: ' + String(err))) })
+}
 /** What each press on the panel does. */
-function actsFor($: any): Acts {
+function actsFor($: any, n: Nav = nav): Acts {
   const redraw = () => $.ui.invalidate('ui.render')
-  return {
-    toggle: id => { open = open === id ? '' : id; void keep($); redraw() },
+  const acts: Acts = {
+    ...navActs(n, {
+      redraw, save: () => { if (n === nav) saveNav($) },
+      // The part to be shown may be drawn only now, so the app is asked a moment later.
+      ...(n === nav ? { scroll: (key: string) => $.clock.after(150, () => void $.ui.scroll({ to: { key }, in: PANE, block: 'center' }).then((r: any) => { if (r?.deny) log($, 'scroll: ' + String(r.deny)) }, (err: unknown) => log($, 'scroll: ' + String(err)))) } : {}),
+    }),
+    toggle: id => { open = toggleCard(n, id) ? id : ''; if (n === nav) void keep($); redraw() },
     jump: b => void jump($, b),
     answer: (b, n, reply) => void pressAnswer($, n.id, b.title, reply).then(redraw).catch((err: unknown) => tell($, 'Your answer did not go in: ' + String(err).slice(0, 120), true)),
     pick: (n, q, label, isMany) => {
@@ -3011,6 +3057,9 @@ function actsFor($: any): Acts {
     check: () => void copyReport($).catch((err: unknown) => log($, String(err))),
     lookNow: () => void lookNow($).then(redraw).catch((err: unknown) => log($, String(err))),
   }
+  // After any press the lines keep their places for a while, so the next press meets the session you see.
+  for (const [k, f] of Object.entries(acts) as [keyof Acts, (...a: any[]) => unknown][]) if (k !== 'find') (acts as any)[k] = (...a: any[]) => { n.pressedAt = drawnAt; return f(...a) }
+  return acts
 }
 
 export const register: Register = (on: any) => {
@@ -3034,6 +3083,7 @@ export const register: Register = (on: any) => {
       if (me.state !== 'done' && me.state !== 'hold') me.state = 'rest'
       me.helpers = 0
       await save($)
+      if (isAside) await noteRun($, true).catch(() => undefined)
       await leaves($, deskOf($), e.reason === 'clear').catch((err: unknown) => log($, 'queue: ' + String(err)))
     }
     return next(e)

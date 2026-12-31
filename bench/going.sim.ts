@@ -92,7 +92,7 @@ test('28: a limit is waited out through a restart of the app', async () => {
 test('28: a background job is left alone, and the session goes on when it ends', async () => {
   const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 8 }); await w.advance(20_000); await a.shell('s1', 'cargo run --bin full_run'); await w.advance(20_000)
   for (let i = 0; i < 40 && a.turn; i++) await w.advance(1000)
-  expect(a.turn).toBeUndefined(); const n = a.prompts.length; await w.advance(70 * 60_000); expect(a.prompts.length).toBe(n); expect(await has(panel, 'In the background')).toBe(true)
+  expect(a.turn).toBeUndefined(); const n = a.prompts.length; await w.advance(70 * 60_000); expect(a.prompts.length).toBe(n); expect(await has(panel, 'Waits for its background job')).toBe(true)
   // The app tells the session itself.
   a.bg.clear(); void a.say('<task-notification>done</task-notification>'); await w.advance(200_000); expect(a.done).toBe(8)
 })

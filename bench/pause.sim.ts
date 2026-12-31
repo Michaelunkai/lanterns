@@ -222,7 +222,7 @@ test('finished, resting and closed sessions are not shown', async () => {
 })
 test('a session that waits for you stays, and so does one with work in the background', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); a.ask('Which one?'); const b = await w.boot('b'); await b.shell('s1', 'npm run dev'); await w.advance(9000)
-  expect(await cards(panel)).toEqual(['a', 'b']); expect(await panel.text()).toContain('In the background: npm run dev'); expect(await bare(panel)).toEqual([])
+  expect(await cards(panel)).toEqual(['a', 'b']); expect(await panel.text()).toContain('Waits for its background job: npm run dev'); expect(await bare(panel)).toEqual([])
 })
 test('while the app gives no list: running and paused ones stay, one it had archived does not return', async () => {
   const w = new World(); const panel = await w.boot('panel'); await busy(w, 'a'); await busy(w, 'b'); await busy(w, 'x'); await w.advance(6000); await panel.press('hold-b'); await w.advance(4000)
@@ -524,6 +524,8 @@ test('opened, a card shows every step in its own words, what was done in the pre
   const names = Array.from({ length: 40 }, (_, i) => `Step ${i + 1}: change file number ${i + 1} and prove it with its own test, then note the result in the log`)
   await a.tool('TodoWrite', { todos: names.map((content, i) => ({ content, status: i < 3 ? 'completed' : i === 3 ? 'in_progress' : 'pending' })) }); await w.advance(40_000)
   let t = words(await card(panel, 'a')); expect(t).toContain('and 33 more'); await panel.press('card-a')
+  // Opened, it shows the steps around the one under way; one press more shows them all.
+  t = words(await card(panel, 'a')); expect(t).toContain('29 more steps'); expect(t).toContain(names[3]); expect(t).not.toContain(names[30]); await panel.press('steps-all-a')
   for (const cols of [30, 62]) { const c = await card(panel, 'a', cols); t = words(c); for (const n of names) expect(t).toContain(n); expect(t).not.toMatch(/and \d+ more/); expect(t).toMatch(/Done in this step so far: \d+ actions/); expect(t).toContain('These are actions, not planned steps'); expect(t).toContain('Running npm test') }
 })
 test('each session is asked once for finer steps, without a turn of its own, again after a summary, and never with the switch off', async () => {
@@ -595,7 +597,7 @@ test('the button at the top: every idle one of 700, in portions, and never one t
   const cron = await busy(w, 'cron'); cron.crons = [{ id: 'c' }]; await cron.finish('I look again in an hour.')
   const ask = await busy(w, 'ask'); ask.ask('Which?'); await busy(w, 'held'); await w.advance(3000); await panel.press('hold-held'); await w.advance(6000)
   const free = await busy(w, 'free'); await free.tool('TodoWrite', { todos: [{ content: 'Read it', status: 'completed' }] }); await free.finish('All done.'); const plain = w.plain('plain'); void plain.say('go'); const quiet = w.plain('quiet'); quiet.bg = new Map([['z', 'sleep']]); w.unread.add('local_o13'); await w.advance(8000)
-  expect(await panel.text()).toMatch(/Archive \d+ sessions that are not running/)
+  expect(await panel.text()).toMatch(/Archive \d+ not running/)
   // One starts in between: right after the app's word on it, before it is archived.
   const late = await w.boot('late'); await w.advance(3000); w.onRead = lid => { if (lid === 'local_late' && !late.turn) void late.say('Wake up') }
   await panel.press('sweep'); await w.advance(30_000)

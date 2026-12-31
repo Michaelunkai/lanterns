@@ -3,25 +3,36 @@
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-/** The room one letter takes, as a share of the letter size, in bold. On the large side, so nothing is cut off. */
+/**
+ * The room one letter takes, as a share of the letter size. Measured in bold Segoe UI, the widest face used here, and
+ * rounded up a little: nothing is cut off, and nothing is shortened that would have fitted.
+ */
+const ROOM: [number, string][] = [
+  [0.31, " ,.:;·ijl'’"], [0.34, 'I`!|'], [0.41, '()[]{}ftr-_'], [0.47, 's?*/\\J'], [0.53, 'cz"–LF'], [0.58, 'Eayevkx'], [0.6, 'S$0123456789T'],
+  [0.65, '#YZhnuPdgoqCbp●'], [0.69, 'BKRXV'], [0.75, 'A+<=>^~GUD'], [0.8, 'OQH'], [0.87, 'Nw&'], [0.94, 'm%▸▾○'], [1.03, 'M@W…—'],
+]
+const SIZES = new Map(ROOM.flatMap(([n, l]) => [...l].map(ch => [ch, n] as [string, number])))
 function room(ch: string): number {
+  const known = SIZES.get(ch)
+  if (known !== undefined) return known
   if (/\p{M}|\u200d|\ufe0f/u.test(ch)) return 0
-  if (/[iljtfrI.,:;'|!()[\] ]/.test(ch)) return 0.38
-  if (/[mwMW@%—…]/.test(ch)) return 0.96
   if (/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uff00-\uff60]|\p{Extended_Pictographic}/u.test(ch)) return 1.3
-  if (/[A-Z]/.test(ch)) return 0.72
   // Marks such as a ring or a tick.
   if (/[\p{S}\u2190-\u27bf]/u.test(ch)) return 1.1
-  return 0.62
+  return /\p{Lu}/u.test(ch) ? 0.8 : 0.68
 }
-export const breadth = (text: string, size: number): number => Math.ceil([...text].reduce((n, ch) => n + room(ch), 0) * size)
+const sum = (text: string): number => { let n = 0; for (const ch of text) n += room(ch); return n }
+/** `weight`: under 600 the letters are narrower. */
+export const breadth = (text: string, size: number, weight = 700): number => Math.ceil(sum(text) * size * (weight < 600 ? 0.94 : 1))
 
 /** The text, or as much of its start as fits, with a sign that there is more. */
-export function fit(text: string, size: number, width: number): string {
-  if (breadth(text, size) <= width) return text
-  const letters = [...text]
-  while (letters.length > 1 && breadth(letters.join('') + '…', size) > width) letters.pop()
-  return letters.join('').trimEnd() + '…'
+export function fit(text: string, size: number, width: number, weight = 700): string {
+  if (breadth(text, size, weight) <= width) return text
+  // One look at each letter: this runs for every text of every session at every drawing.
+  const most = width / (size * (weight < 600 ? 0.94 : 1)) - room('…')
+  let n = 0, out = ''
+  for (const ch of text) { n += room(ch); if (n > most && out !== '') break; out += ch }
+  return out.trimEnd() + '…'
 }
 
 export type Line = { size: number; width: number; color: string; end?: boolean; mid?: boolean; weight?: number }
@@ -29,24 +40,24 @@ export type Line = { size: number; width: number; color: string; end?: boolean; 
 export function letters(text: string, { size, width, color, end, weight = 700 }: Line): { source: string; alt: string; width: number; height: number } {
   const height = Math.round(size * 1.35)
   return {
-    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><text x="${end ? width : 0}" y="${Math.round(size * 1.02)}"${end ? ' text-anchor="end"' : ''} font-family="'Segoe UI',system-ui,-apple-system,sans-serif" font-size="${size}" font-weight="${weight}" fill="${color}" style="font-variant-numeric:tabular-nums">${esc(fit(text, size, width))}</text></svg>`,
+    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><text x="${end ? width : 0}" y="${Math.round(size * 1.02)}"${end ? ' text-anchor="end"' : ''} font-family="'Segoe UI',system-ui,-apple-system,sans-serif" font-size="${size}" font-weight="${weight}" fill="${color}" style="font-variant-numeric:tabular-nums">${esc(fit(text, size, width, weight))}</text></svg>`,
     alt: text, width, height,
   }
 }
 
 /** The words in lines no wider than the room. What does not fit in the last line ends with a sign that there is more. */
-export function lined(text: string, size: number, width: number, most: number): string[] {
+export function lined(text: string, size: number, width: number, most: number, weight = 700): string[] {
   const words = text.split(/\s+/).filter(Boolean), lines: string[] = []
   let line = ''
   for (let i = 0; i < words.length; i++) {
     const next = line ? `${line} ${words[i]}` : words[i]!
-    if (breadth(next, size) <= width) { line = next; continue }
-    if (lines.length + 1 >= most) return [...lines, fit(line ? `${line} ${words.slice(i).join(' ')}` : words.slice(i).join(' '), size, width)]
+    if (breadth(next, size, weight) <= width) { line = next; continue }
+    if (lines.length + 1 >= most) return [...lines, fit(line ? `${line} ${words.slice(i).join(' ')}` : words.slice(i).join(' '), size, width, weight)]
     if (line) { lines.push(line); line = ''; i--; continue }
     // One word longer than a whole line, such as a path, goes on in the next.
     let n = 1
     const letters = [...words[i]!]
-    while (n < letters.length && breadth(letters.slice(0, n + 1).join(''), size) <= width) n++
+    while (n < letters.length && breadth(letters.slice(0, n + 1).join(''), size, weight) <= width) n++
     lines.push(letters.slice(0, n).join(''))
     words[i] = letters.slice(n).join('')
     if (words[i]) i--
@@ -54,7 +65,7 @@ export function lined(text: string, size: number, width: number, most: number): 
   return line ? [...lines, line] : lines
 }
 export function wrapped(text: string, { size, width, color, end, mid, weight = 400 }: Line, most: number): { source: string; alt: string; width: number; height: number } {
-  const lines = lined(text, size, width, most), step = Math.round(size * 1.35), height = step * Math.max(1, lines.length)
+  const lines = lined(text, size, width, most, weight), step = Math.round(size * 1.35), height = step * Math.max(1, lines.length)
   return {
     source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><g font-family="'Segoe UI',system-ui,-apple-system,sans-serif" font-size="${size}" font-weight="${weight}" fill="${color}" style="font-variant-numeric:tabular-nums">${lines.map((l, i) => `<text x="${end ? width : mid ? width / 2 : 0}" y="${i * step + Math.round(size * 1.02)}"${end ? ' text-anchor="end"' : mid ? ' text-anchor="middle"' : ''}>${esc(l)}</text>`).join('')}</g></svg>`,
     alt: text, width, height,
