@@ -58,6 +58,10 @@ export type Model = {
   self: string
   isDemo: boolean
   canOpen: boolean
+  /** Sessions go on by themselves until their steps are done, and what that has cost so far. */
+  keeping: { isOn: boolean; cost?: { n: number; fresh: number; cached: number } }
+  /** What became of bringing back sessions that had closed. */
+  revivals: Map<string, { n: number; no?: string }>
 }
 export type Acts = {
   toggle: (id: string) => void
@@ -70,6 +74,9 @@ export type Acts = {
   copy: (text: string) => void
   change: (list: Beat[], what: 'model' | 'effort', value: string, isAll: boolean) => void
   fine: () => void
+  /** Sets one going again that stands still. */
+  go: (b: Beat) => void
+  keepOn: () => void
   updates: () => void
   seen: () => void
   look: () => void
@@ -133,6 +140,7 @@ export function moodOf(b: Beat, now: number): { mood: Mood; isGone: boolean } {
   if (b.state === 'done') return { mood: 'done', isGone }
   if (isGone) return { mood: 'rest', isGone }
   if (b.state === 'ask') return { mood: 'ask', isGone }
+  if (b.state === 'rest' && b.next) return { mood: b.next.at - now < 10_000 ? 'work' : 'plain', isGone }
   if (b.state === 'rest') return { mood: b.jobs?.length || b.helpers > 0 ? 'plain' : 'rest', isGone }
   // Silence is no fault: a long command or a long thought says nothing for a while.
   return { mood: 'work', isGone }
@@ -356,7 +364,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : `done at ${clock(m.now + time.total)}`
     // Only added work moves the finish back, and then this says so.
     const plus = due?.plus && t - due.plus.at < 300_000 && t >= due.plus.at ? due.plus : undefined
-    const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : plus.why === 'job' ? 'background job' : `${plus.n ? `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}` : 'new work'}`}`
+    const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : plus.why === 'long' ? 'it runs longer than planned' : plus.why === 'job' ? 'background job' : `${plus.n ? `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}` : 'new work'}`}`
     const askedFor = m.now - (m.orders.get(b.id)?.at ?? m.now)
     const aside = `In the background: ${b.jobs?.[0] ?? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'}`}`
     const line =
@@ -368,6 +376,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : hand?.state === 'done' && !isHeld ? (s.total > s.done ? `Handed off with ${s.total - s.done} steps left` : 'Handed off')
       : s.press === 'pausing' && !isHeld ? (askedFor > 15_000 ? 'It does not answer. Open it and press Stop.' : 'Asking it to stop')
       : isAsk ? (b.ask ?? 'Waiting for your answer')
+      : b.next && b.state === 'rest' ? (b.next.at - m.now < 10_000 ? `${b.next.why}${now ? ` with step ${s.done + 1} of ${s.total}: ${now.text}` : ''}` : `${b.next.why}, at ${clock(b.next.at)}`)
       : mood === 'plain' && !now ? aside
       : isBusy && b.ver === undefined && b.steps.length === 0 ? 'Its steps show here once the panel has loaded in it'
       : isHeld && s.press === 'pausing' ? (b.hold?.stuck ? `Still stopping: ${b.hold.stuck}` : 'Stopping its work and helpers')
@@ -380,7 +389,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const third =
       isHeld && hand?.state === 'done' ? 'Handed off, still paused'
       : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
-      : b.isCut ? 'Cut off in the middle. Resume picks it up.'
+      : m.revivals.get(b.id)?.no ? `${m.revivals.get(b.id)!.no}.`
+      : b.isCut ? (m.keeping.isOn && b.go ? 'Cut off in the middle. It is opened again by itself.' : 'Cut off in the middle. Resume picks it up.')
+      : b.next && b.state === 'rest' ? `${s.total - s.done} of ${s.total} steps left`
       : mood === 'plain' && now ? `${aside}. It goes on by itself when that ends.`
       : isBusy && now ? [time && nowLeft !== undefined ? (time.isStepOver ? `${ticking(working(b, m.now) - (now.a ?? 0))} on this step so far` : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step, ${nowLeft < 60_000 ? '' : 'about '}${left(nowLeft)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
       : isBusy && b.steps.length > 0 && added.length === 0 && !b.steps.some(x => x.status === 'todo') ? 'Every step is ticked; finishing the reply'
@@ -562,6 +573,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         isNarrow && Box({ flexDirection: 'row', children: [archive] }),
         engine(),
         demands(),
+        (b.go?.no || m.revivals.get(b.id)?.no) && row([pill(`more-${b.id}`, b.go?.no ? 'Go on' : 'Restart', () => acts.go(b), true), T(b.go?.no ? 'Goes on where it stopped. Your answer in the session does the same.' : 'Opens it again where it left off.', { size: 'caption', color: c.faint })]),
         isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && m.canOpen && row([pill(`go-${b.id}`, isAsk ? 'Answer it' : 'Open session', () => acts.jump(b), isAsk)]),
       ].filter(Boolean),
     })
@@ -586,6 +598,12 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const proof = r
     ? `Checked against ${r.n} finished estimates: typically off by ${r.factor.toFixed(1)} times, and ${Math.round(r.held * 100)}% were done by the time shown.`
     : 'Still learning your pace. Its real accuracy shows here once some lists are finished.'
+
+  const thousand = (n: number) => (n < 1000 ? String(Math.round(n)) : `${Math.round(n / 1000)}k`)
+  const k = m.keeping.cost
+  const goes = m.keeping.isOn
+    ? `Sessions go on by themselves until every step is done. Your Stop, Pause, handoff or Archive ends that, and a question waits for you. ${k?.n ? `${k.n} so far. Each sent about ${thousand(k.fresh / k.n)} new tokens and read ${thousand(k.cached / k.n)} of the chat again from the cache.` : 'Each one sends a message of about 130 tokens the first time and 45 after that, and reads the chat again from the cache.'}`
+    : 'Sessions stop where their reply ends, also with steps left.'
 
   // Updates load by themselves. This says how far one has got.
   const mods = m.beats.filter(b => b.ver !== undefined && m.now - b.at <= STALE)
@@ -630,6 +648,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       row([
         Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.isFine ? 'Detailed steps are on: each session is asked once for a finely cut list, about 90 tokens. Each added demand is planned by a small model' + (m.plans?.n ? `, so far about ${Math.round((m.plans.in + m.plans.out) / m.plans.n)} tokens each.` : '.') : 'Detailed steps are off: sessions write their lists as they like.', { size: 'caption', color: c.faint })] }),
         Box({ flexShrink: 0, children: [pill('fine', m.isFine ? 'Turn off' : 'Turn on', acts.fine)] }),
+      ]),
+      row([
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(goes, { size: 'caption', color: c.faint })] }),
+        Box({ flexShrink: 0, children: [pill('goon', m.keeping.isOn ? 'Turn off' : 'Turn on', acts.keepOn)] }),
       ]),
       T(proof, { size: 'caption', color: c.faint }),
       ...(m.broken.length > 0 ? [col([T('Not working on this computer yet', { size: 'footnote', weight: 'semibold', color: c.ask }), ...m.broken.map(x => T(x, { size: 'caption', color: c.text }))], { backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', rowGap: 'xs' })] : []),

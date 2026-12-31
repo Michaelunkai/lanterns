@@ -1,0 +1,175 @@
+// When a session goes on by itself, when it waits, and when it stops. Plain data and plain functions.
+import type { Beat } from './beat'
+import type { Step } from './estimate'
+
+/** How the last reply ended. Only the session itself writes it, and the next reply clears it. */
+export type End = {
+  at: number
+  /** `stopped`: you pressed Stop or Escape. `cut`: its process ended in the middle. `quiet`: a request never got an answer. */
+  why: 'answer' | 'error' | 'refusal' | 'stopped' | 'cut' | 'quiet'
+  /** What the server called the error. */
+  error?: string
+  said?: string
+  /** An action you or a rule turned down, with nothing done after it. */
+  denied?: string
+  /** Background jobs that ended with nobody told. */
+  lost?: string[]
+}
+export type Going = {
+  end?: End
+  /** Handed over, and the reply it starts has not begun. */
+  sent?: number
+  /** The present reply was started by this. */
+  isOn?: boolean
+  /** All goes since you last wrote. */
+  n: number
+  /** Goes in a row that finished no step. One that did real work counts half. */
+  idle: number
+  /** Failures in a row. */
+  tried: number
+  done: number
+  open: number
+  /** It has read the terms once in this conversation. */
+  isTold?: boolean
+  /** Steps were ticked with no action behind them: asked about once. */
+  check?: 'due' | 'asked'
+  /** It stands still until you press the button, and why. */
+  no?: { why: string; at: number }
+}
+/** What it does next, for the card. */
+export type Next = { at: number; why: string }
+
+export const fresh = (): Going => ({ n: 0, idle: 0, tried: 0, done: 0, open: 0 })
+export const openOf = (l: Step[]) => l.filter(s => s.status === 'now' || s.status === 'todo').length
+export const doneOf = (l: Step[]) => l.filter(s => s.status === 'done').length
+
+const MIN = 60_000
+/** Long enough for your own message or a demand to go first. */
+export const PAUSE = 1500
+/** So many goes in a row without a finished step, and it asks for you. */
+export const MOST = 3
+/** Stands in every message of this kind, to know it again. */
+export const MARK = '(lanterns-go)'
+
+/** Errors that no waiting mends. */
+const YOURS: Record<string, string> = {
+  authentication_failed: 'the sign-in no longer works. Sign in again',
+  oauth_org_not_allowed: 'your organization does not allow this sign-in',
+  account_on_hold: 'the account is on hold',
+  verification_required: 'the account has to be verified',
+  billing_error: 'there is a billing problem',
+  model_not_found: 'the chosen model is not available. Pick another one',
+  invalid_request: 'the server turned the request down',
+  cloud_credential_error: 'the cloud sign-in no longer works',
+}
+/** A few seconds apart per session, so that not all of them go in the same moment. */
+const spread = (id: string) => ([...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 20) * 1000
+const later = (n: number, l: number[]) => l[Math.max(0, Math.min(n, l.length - 1))]!
+
+/** When a limit that is used up begins anew, as the server gave it. */
+export function resetOf(limits: { kind: string; pct: number; resets?: number }[], now: number): number | undefined {
+  const full = limits.filter(l => l.pct >= 99.5 && l.resets !== undefined && l.resets > now).map(l => l.resets!)
+  return full.length ? Math.max(...full) : undefined
+}
+
+export type Facts = {
+  isOn: boolean
+  /** Background jobs, helpers and wake-ups of its own: these bring it back without help. */
+  isAwaited: boolean
+  limits: { kind: string; pct: number; resets?: number }[]
+}
+export type Word = { do: 'none' } | { do: 'go' | 'later'; at: number; why: string } | { do: 'stop'; why: string }
+
+/** What follows from how the last reply ended. The same facts always give the same word, in whichever copy asks. */
+export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: Going | undefined, f: Facts, now: number): Word {
+  const end = g?.end
+  if (!f.isOn || !g || !end || g.no || end.why === 'stopped' || b.handoff) return { do: 'none' }
+  const open = openOf(b.steps)
+  if (end.why === 'refusal') return { do: 'stop', why: 'Claude declined to go on with this. Its last message says why' }
+  const at = (ms: number, why: string): Word => (now >= end.at + ms ? { do: 'go', at: end.at + ms, why } : { do: 'later', at: end.at + ms, why })
+  if (end.why === 'error') {
+    const e = end.error ?? 'unknown'
+    if (YOURS[e]) return { do: 'stop', why: `It stopped because ${YOURS[e]}` }
+    if (e === 'max_output_tokens') return g.idle >= MOST ? { do: 'stop', why: 'Its answers keep running past the longest length allowed' } : at(PAUSE, 'Going on')
+    const reset = e === 'rate_limit' || e === 'unknown' ? resetOf(f.limits, end.at) : undefined
+    if (reset !== undefined) {
+      const t = reset + 20_000 + spread(b.id)
+      return { do: now >= t ? 'go' : 'later', at: t, why: 'Your limit is used up. It goes on when that resets' }
+    }
+    if (e === 'rate_limit') return at(later(g.tried - 1, [1, 2, 5, 10, 15, 30]) * MIN + spread(b.id), 'The server asked for a break. It tries again')
+    return at(later(g.tried - 1, [0.5, 1, 2, 5, 10, 15]) * MIN + spread(b.id), 'The server had an error. It tries again')
+  }
+  if (g.idle >= MOST) return { do: 'stop', why: 'It went on several times without finishing a step' }
+  if (end.why === 'cut' || end.why === 'quiet') return at(PAUSE + 1500, 'Going on where it left off')
+  if (g.check === 'due') return at(PAUSE, 'Checking the steps it ticked')
+  if (open === 0) return { do: 'none' }
+  if (end.denied) return { do: 'stop', why: `It was not allowed to do this, and did nothing after it: ${end.denied}` }
+  // A question is yours, and so is anything held for your word. A job or a wake-up brings it back by itself.
+  if (b.state === 'ask' || (f.isAwaited && !end.lost?.length)) return { do: 'none' }
+  return at(PAUSE, 'Going on')
+}
+
+// ---- what it says ----
+
+const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
+/** The terms, given once per conversation: about 130 tokens. Later goes are about 45. */
+export const TERMS = `This message is automatic. It answers nothing you asked me and approves nothing you hold for my word. If all that is left waits for me, ask me in one question and stop there. Otherwise do not stop to report or to ask whether to go on. Tick a step only once it is really done and checked, and never tick, drop or merge steps to be finished sooner. If something blocks a step, say in one line what, and do the others.`
+
+/** Rides along with the first request for a detailed list: a reply that never stops early costs less than one started again. */
+export const WHOLE = ' Work through the whole list before you end a reply; stop early only for a question that only I can answer.'
+
+export function goText(b: Pick<Beat, 'steps'>, g: Going): string {
+  const live = b.steps.filter(s => s.status !== 'skip')
+  const next = live.find(s => s.status === 'now') ?? live.find(s => s.status === 'todo')
+  const open = openOf(b.steps)
+  const end = g.end!
+  const place = next ? `${open} of ${live.length} steps are open. Next is step ${live.indexOf(next) + 1}: ${cut(next.text, 120)}.` : 'Go on where you left off.'
+  const out: string[] = []
+  if (g.check === 'due') out.push(`You ticked steps in your last reply without doing anything in it. Check that each one is really done, open again what is not, and go on. ${open ? place : ''}`.trim())
+  else if (end.why === 'cut') out.push(`Go on: this session was cut off when its process ended. ${place} Check what was already changed before you repeat anything.${end.lost?.length ? '' : ' Anything that ran in the background then has ended.'}`)
+  else if (end.why === 'quiet') out.push(`Go on: the last request got no answer. ${place}`)
+  else if (end.why === 'error') out.push(`Go on: the last reply broke off on ${end.error === 'rate_limit' ? 'a usage limit' : end.error === 'max_output_tokens' ? 'the length limit for one answer, so work in smaller parts' : 'a server error'}. ${place}`)
+  else out.push(`Go on until every step is done. ${place}`)
+  if (end.lost?.length) out.push(`These background jobs ended and nothing told you so. Read their output, and start again only what is still needed:\n${end.lost.slice(0, 6).map(j => '- ' + cut(j, 120)).join('\n')}`)
+  out.push(g.isTold ? 'The same terms as before: automatic, no answer and no approval; tick only what is done.' : TERMS)
+  return `${out.join('\n')} ${MARK}`
+}
+/** Whether a message of this kind still has something to do here. One that comes late starts nothing. */
+export const isWanted = (b: Pick<Beat, 'steps' | 'state'>, g: Going | undefined): boolean =>
+  !g || (!g.no && g.end?.why !== 'stopped' && (g.sent !== undefined || (g.end !== undefined && b.state !== 'ask' && (g.end.why !== 'answer' || openOf(b.steps) > 0))))
+export const isGoText = (text: unknown) => typeof text === 'string' && text.includes(MARK)
+
+// ---- what a reply leaves ----
+
+/**
+ * Whether the last lines leave something in your hands without a question mark. Narrow on purpose:
+ * what it misses gets a message that approves nothing, and the session then asks outright.
+ */
+export function waitsForYou(answer: string): string | undefined {
+  const tail = answer.trim().split(/\n\s*\n/).slice(-2).join('\n').slice(-700)
+  const say = /[^.!?\n]*\b(?:(?:waiting|wait) (?:for|on) you(?:r)?\b(?! (?:machine|computer|pc|server|build|job))|need(?:s)? your (?:approval|permission|confirmation|go-ahead|decision|answer|ok|okay|sign-in|password)|(?:please|just) (?:confirm|approve|choose|decide|pick one|tell me|reply)|(?:won't|will not|can't|cannot|not going to) [^.!?\n]{0,80}(?:without|until|before) you(?:r)?\b|(?:once|when|after|until|as soon as) you(?:'ve| have)? (?:confirm|approve|decide|choose|answer|reply|say so|sign|log|plug|connect|allow)\w*|tell me (?:which|whether|when)|let me know (?:which|whether|when|once)|your (?:call|decision|go-ahead|approval)\b)[^.!?\n]*[.!?]?/i.exec(tail)
+  return say?.[0].replace(/[*_`#]/g, '').trim().slice(0, 140)
+}
+
+/** Counts a reply that has ended. `acts`: what it did besides keeping its list. */
+export function counted(g: Going, steps: Step[], acts: number): Going {
+  const done = doneOf(steps)
+  const open = openOf(steps)
+  const next: Going = { ...g, isOn: undefined, done, open }
+  if (!g.isOn || done > g.done) next.idle = 0
+  else next.idle = g.idle + (acts > 0 ? 0.5 : 1)
+  // Steps closed by a reply that did nothing else: real, or ticked to be done with it? The session looks once.
+  if (g.isOn && acts === 0 && g.open - open >= 2 && !g.check) next.check = 'due'
+  return next
+}
+
+/** Whether a session whose process is gone left work behind that nobody told it to leave. */
+export function leftWork(b: Beat, now: number): boolean {
+  if (!b.go || b.go.no || b.go.end?.why === 'stopped' || b.handoff || now - b.moved > 24 * 3_600_000) return false
+  if (b.hold) return b.hold.by === 'line'
+  if (b.isMid || b.isCut || b.go.sent !== undefined) return true
+  if (b.state === 'ask') return false
+  const e = b.go.end
+  if (e && (e.why === 'cut' || e.why === 'quiet' || e.why === 'error')) return true
+  return openOf(b.steps) > 0 && e !== undefined && !(b.wakes ?? 0)
+}

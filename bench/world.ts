@@ -27,7 +27,7 @@ export class World {
     const w = this
     const old = w.procs.get(id)
     const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], routes: [], isPressing: false, isOrdered: false, noSelf: opt.noSelf, last: undefined, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id, set: old?.set ?? { model: 'claude-opus-5-6', effort: 'medium' }, ranOn: [], entered: [], queue: [], notes: [], messages: old?.messages ?? [], file: old?.file ?? [], asked: 0, origins: [], inForce: 'medium' }
-    p.env = {}; p.panes = []
+    p.env = {}; p.panes = []; p.submits = old?.submits ?? []; p.isStopped = false
     w.procs.set(id, p)
     const hooks: any[] = []
     const el = (type: string) => (q: any) => ({ type, props: q, children: q.children ?? [] })
@@ -54,7 +54,7 @@ export class World {
         delete: async (k: string, o?: any) => { const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isDeleted: false, version: c?.n ?? 0 }; w.store.delete(k); return { isDeleted: true, version: 0 } }, keys: async () => [...w.store.keys()],
       },
       session: { version: async () => ({ base: w.engine }), messages: async () => p.messages.map((text: string) => ({ role: 'user', text })), id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', transcriptPath: w.noFile ? undefined : '/t/' + id + '.jsonl', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: p.limits ?? [] }) },
-      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (command === 'reload-plugins') { while (p.turn) await new Promise<void>(r => w.after(200, r)); w.reloads++; w.onReload(p); return { text: 'Reloaded' } } if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, process: { run: (c: string[]) => new Promise<any>(done => { timer(/PING/.test(c[0]!) ? (Number(c[2]) - 1) * 1000 : 50, () => done({ exitCode: 0 })) }) }, http: { fetch: async (url: string) => { w.fetched.push(url); return w.web(url) } }, fs: { write: async (f: string, v: string) => { w.mod!.set(w.inMod(f), v) }, rename: async (a: string, b: string) => { const v = w.mod!.get(w.inMod(a)); if (v === undefined) throw new Error('missing'); w.mod!.delete(w.inMod(a)); w.mod!.set(w.inMod(b), v); if (b.endsWith('/hooks/register.ts')) w.onSwap() }, remove: async (f: string) => { w.mod!.delete(w.inMod(f)) }, exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { if (w.mod && f.startsWith(w.root)) { const v = w.mod.get(w.inMod(f)); if (v === undefined) throw new Error('missing ' + f); return v } if (f === '/plugin/.claude-plugin/plugin.json') return JSON.stringify({ version: w.onDisk }); const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => (w.mod && f.startsWith(w.root) ? w.modList(f) : w.dir(f)) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : p.env[k]), set: async (k: string, v: string) => { p.env[k] = v; return {} } }, plugin: { name: 'lanterns', root: w.mod ? w.root : '/plugin' }, process: { run: async () => ({}) },
+      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (command === 'reload-plugins') { while (p.turn) await new Promise<void>(r => w.after(200, r)); w.reloads++; w.onReload(p); return { text: 'Reloaded' } } if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, process: { run: (c: string[]) => new Promise<any>(done => { timer(/PING/.test(c[0]!) ? (Number(c[2]) - 1) * 1000 : 50, () => done({ exitCode: 0 })) }) }, http: { fetch: async (url: string) => { w.fetched.push(url); return w.web(url) } }, fs: { write: async (f: string, v: string) => { w.mod!.set(w.inMod(f), v) }, rename: async (a: string, b: string) => { const v = w.mod!.get(w.inMod(a)); if (v === undefined) throw new Error('missing'); w.mod!.delete(w.inMod(a)); w.mod!.set(w.inMod(b), v); if (b.endsWith('/hooks/register.ts')) w.onSwap() }, remove: async (f: string) => { w.mod!.delete(w.inMod(f)) }, exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { if (w.mod && f.startsWith(w.root)) { const v = w.mod.get(w.inMod(f)); if (v === undefined) throw new Error('missing ' + f); return v } if (f === '/plugin/.claude-plugin/plugin.json') return JSON.stringify({ version: w.onDisk }); const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => (w.mod && f.startsWith(w.root) ? w.modList(f) : w.dir(f)) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : p.env[k]), set: async (k: string, v: string) => { p.env[k] = v; return {} } }, plugin: { name: 'lanterns', root: w.mod ? w.root : '/plugin' }, process: { run: async () => (w.processes ? { exitCode: 0, stdout: [...w.processes, ...[...w.procs.values()].flatMap(q => (q.alive ? [...(q.bg?.values() ?? [])].map((c: any) => 'bash -c ' + c) : []))].join('\n') + '\n' + 'svchost.exe -k netsvcs\n'.repeat(12), stderr: '' } : {}) },
       ui: { copy: async (x: any) => { w.copied.push(x.text); return { isCopied: true } }, open: async (x: any) => { p.panes = [{ id: x.id }]; return { isPlaced: true } }, panes: async () => p.panes, toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => 0, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input'), Select: el('Select') }) },
       config: { list: async () => [] },
       agent: { list: async () => [...p.agents.values()] },
@@ -71,12 +71,17 @@ export class World {
       } },
       turn: { abort: async ({ turnId }: any) => { if (p.stubborn-- > 0) throw new Error('not now'); if (p.turn?.id !== turnId) throw new Error('not running'); p.turn.isAborted = true; p.turn.stop?.() } },
       prompt: { submit: async ({ text, consent, wait }: any) => {
+        // After your Stop nothing a mod sends starts a reply, until you write.
+        if (p.isStopped) return { drop: 'the session was stopped and nobody has sent input since' }
+        p.submits.push(text)
         // As documented: it enters the running reply at its next step, or starts one if that has ended. It never stops anything.
         if (wait === false && p.turn) { if (w.dropNext > 0) { w.dropNext--; return { drop: 'not now' } } p.file.push({ type: 'queue-operation', operation: 'enqueue', content: text }); return new Promise(r => p.queue.push({ text, done: (isNext?: boolean) => { if (!isNext) p.hear(text, true); p.entered.push(text); r({ text }) }, drop: () => r({ drop: 'the prompt was removed from the queue before it ran' }) })) }
         const cmd = /^\/(\S+)\n/.exec(text)?.[1], isYours = consent !== undefined && p.isPressing
         while (cmd && p.turn) await new Promise<void>(r => w.after(200, r))
         if (cmd && w.noConsent) return { drop: 'not here' }
         // Claude reads "/name" and loads it with the Skill tool, unless the skill keeps that to you.
+        // It waits until the session is idle, and a Stop meanwhile takes it off.
+        while (!cmd && p.turn && p.alive) { await new Promise<void>(r => w.after(200, r)); if (p.isStopped) return { drop: 'the prompt was removed from the queue before it ran' } }
         void (cmd ? p.say(text, 3, async () => { p.routes.push('press'); if (w.isShy) return; await p.tool('Skill', { skill: cmd }); await load(cmd); await effect(cmd, isYours) }) : p.say(text))
         return { text }
       } },
@@ -173,14 +178,18 @@ export class World {
       for (let i = 0; i < most && !t.isAborted && p.alive; i++) {
         const fresh = i === 0 || (!agentId && p.queue.length > 0)
         if (!agentId) for (const q of p.queue.splice(0)) q.done()
-        const gen = fire('turn.step', { turnId: t.id, index: i, ...p.set, agentId }, async function* (x: any) { p.requests++; if (!agentId) { if (w.broken.includes(x.model)) throw new Error('no such model'); if (fresh || !/-5-[56]/.test(x.model)) p.inForce = x.effort; p.ranOn.push({ model: x.model, effort: p.inForce }) } await sleep(4000, t); const answer = agentId ? '' : p.saying ?? ''; if (!agentId) p.saying = undefined; if (answer) p.file.push({ type: 'assistant', timestamp: new Date(w.now).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: answer }] } }); const isEnd = !agentId && !!p.isEnding; if (isEnd) { p.isEnding = false; p.lastWords = answer } yield { kind: 'stop', stopReason: isEnd ? 'end_turn' : 'tool_use' }; return { toolUses: isEnd ? [] : [1], answer, stopReason: isEnd ? 'end_turn' : 'tool_use', usage: { model: x.model } } })
+        const gen = fire('turn.step', { turnId: t.id, index: i, ...p.set, agentId }, async function* (x: any) { p.requests++; if (!agentId) { if (w.broken.includes(x.model)) throw new Error('no such model'); if (fresh || !/-5-[56]/.test(x.model)) p.inForce = x.effort; p.ranOn.push({ model: x.model, effort: p.inForce }) } await sleep(w.stepMs, t); const answer = agentId ? '' : p.saying ?? ''; if (!agentId) p.saying = undefined; if (answer) p.file.push({ type: 'assistant', timestamp: new Date(w.now).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: answer }] } }); const isEnd = !agentId && !!p.isEnding; if (isEnd) { p.isEnding = false; p.lastWords = answer } yield { kind: 'stop', stopReason: isEnd ? 'end_turn' : 'tool_use' }; return { toolUses: isEnd ? [] : [1], answer, stopReason: isEnd ? 'end_turn' : 'tool_use', usage: { model: x.model } } })
         let r = await gen.next(); while (!r.done) r = await gen.next()
-        if (t.isAborted || !p.alive || !r.value.toolUses.length) break
+        if (t.isAborted || !p.alive) break
+        if (!agentId && p.failure) { t.failure = p.failure; if (--p.failure.times <= 0) p.failure = undefined; break }
+        if (!r.value.toolUses.length) break
         if (p.isOrdered && !agentId) { p.isOrdered = false; await p.tool('Read', { file_path: 'C:\\Users\\x\\.claude\\skills\\handoff\\SKILL.md' }); for (const k of [...p.bg.keys()]) { p.bg.delete(k); await p.tool('TaskStop', { task_id: k }) } for (const g of p.agents.values()) g.kill(); p.agents.clear(); most = i + 3 }
         await fire('tool.call', { tool: 'Bash', command: 'npm test', tool_use_id: 'u' + Math.random(), agentId }, async (e: any) => fire('tool.run', e, async () => { p.ran = (p.ran ?? 0) + 1; await sleep(w.toolMs, t); return { result: 'ok' } })).then((r: any) => { if (r?.context) p.notes.push(...r.context) })
+        if (!agentId && p.alive && !t.isAborted) await p.brain?.()
       }
     }
     p.say = async (text: string, most = 1e9, first?: () => any, isTyped = false) => {
+      if (isTyped) p.isStopped = false
       if (isTyped) await fire('prompt.submit', { text, wait: false, origin: { kind: 'composer' } }, async (e: any) => { p.notes.push(...(e.context ?? [])); return { text: e.text } })
       p.prompts.push(text); p.hear(text)
       const t: any = { id: 't' + ++n }
@@ -190,8 +199,9 @@ export class World {
       await loop(t, undefined, most)
       if (p.turn === t) p.turn = undefined
       const late = p.queue.splice(0)
-      if (p.alive && !t.isAborted) await fire('classic.Stop', { background_tasks: [...p.bg].map(([id, command]: any) => ({ id, type: 'shell', status: 'running', command })), session_crons: p.crons ?? [] }, async () => ({}))
-      if (p.alive) await fire('turn.complete', { turnId: t.id, answer: p.lastWords ?? '', reason: t.isAborted ? 'aborted' : 'answer', isAborted: !!t.isAborted }, async () => ({}))
+      if (p.alive && t.failure && !t.isAborted) await fire('classic.StopFailure', { error: t.failure.error }, async () => ({}))
+      if (p.alive && !t.isAborted && !t.failure) await fire('classic.Stop', { background_tasks: [...p.bg].map(([id, command]: any) => ({ id, type: 'shell', status: 'running', command })), session_crons: p.crons ?? [] }, async () => ({}))
+      if (p.alive && !p.isUntold) await fire('turn.complete', { turnId: t.id, answer: p.lastWords ?? '', reason: t.isAborted ? 'aborted' : t.failure ? (t.failure.error === 'refusal' ? 'refusal' : 'error') : 'answer', isAborted: !!t.isAborted }, async () => ({}))
       if (t.isAborted) for (const q of late) q.drop()
       else for (const q of p.alive ? late : []) { q.done(true); void p.say(q.text, most) }
     }
@@ -201,6 +211,8 @@ export class World {
     p.fire = fire
     p.typed = async (cmd: string) => { await load(cmd); await p.say('/' + cmd, 3) }
     p.tool = (tool: string, args: any, result: any = 'ok') => fire('tool.call', { tool, tool_use_id: 'x' + ++n, ...args }, async () => ({ result })).then((r: any) => { p.notes.push(...(r?.context ?? [])); return r })
+    /** You press Stop in the app, or Escape. */
+    p.stop = async () => { p.isStopped = true; await fire('session.stop', { isTurnRunning: !!p.turn, source: 'user', via: 'client' }, async (e: any) => e); if (p.turn) { p.turn.isAborted = true; p.turn.stop?.() } }
     p.ask = (q: string) => void (p.isAsked = true, fire)('tool.call', { tool: 'AskUserQuestion', tool_use_id: 'q', questions: [{ question: q }] }, () => new Promise(() => 0))
     p.helper = (hid: string) => { const t: any = { id: 'h' + hid }; const g = { id: hid, description: 'Helper ' + hid, status: 'running', kill: () => { t.isAborted = true; t.stop?.() } }; p.agents.set(hid, g); void loop(t, hid) }
     p.shell = async (sid: string, command: string) => { p.bg.set(sid, command); await p.tool('Bash', { command, run_in_background: true }, { backgroundTaskId: sid }) }
@@ -224,7 +236,9 @@ export class World {
     return p
   }
   isBlunt = () => false
-  engine = '2.1.358'; onDisk = '0.6.0'; dirOf = (_id: string) => HOOKS; toolMs = 5000; loading = 0; isFull = false; noFile = false; isShyOfQueue = false; planner: 'ok' | 'down' | 'throw' | 'junk' = 'ok'; planMs = 2500; plans: any[] = []
+  /** Command lines that run on the computer besides those of the sessions' own jobs. Unset: they cannot be read. */
+  processes?: string[]
+  engine = '2.1.358'; onDisk = '0.6.0'; dirOf = (_id: string) => HOOKS; toolMs = 5000; stepMs = 4000; loading = 0; isFull = false; noFile = false; isShyOfQueue = false; planner: 'ok' | 'down' | 'throw' | 'junk' = 'ok'; planMs = 2500; plans: any[] = []
   planSteps = (_q: string) => ['Write the new part', 'Join it to what is there', 'Run its test']
   /** The app's own small file per session, and through it the file of a session without this mod. */
   hasDisk = false

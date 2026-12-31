@@ -5,7 +5,7 @@ import type { Demand } from './demand'
 import { wordsOf, type Basis, type Estimate, type Step } from './estimate'
 const MIN = 60_000
 
-export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' | 'demand' | 'job' }
+export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' | 'demand' | 'job' | 'long' }
 /** A demand you added, timed apart until the session has its steps in its own list. `first`: the figure it came with. */
 export type Add = { id: string; ms: number; first: number; steps?: number[] }
 export type Due = {
@@ -61,6 +61,22 @@ export function leftOf(d: Due, t: number): Left {
   for (const a of d.adds ?? []) adds[a.id] = { ms: a.ms, steps: a.steps ?? [] }
   const total = own + todo
   return { total, isOver: total <= 0, isHeld: own <= 0 && todo > 0, isStepOver: d.now !== undefined && d.now.end <= t, steps, close: own - (d.now ? steps[d.now.id]! : 0), adds }
+}
+
+/**
+ * A reply or a step that has outlasted all its time while the session still works. Standing at "under a
+ * minute" would be untrue, so it gets a longer time once, each time it runs out: half of what it has
+ * taken so far, two minutes at least. `spent`: how long the reply or the step has run.
+ */
+export function stretched(d: Due, t: number, spent: number): Due | undefined {
+  if (d.kind === 'jobs') return undefined
+  const todo = sum(d.todo) + addsOf(d)
+  if (d.end - todo - t > 0) return undefined
+  if (d.kind === 'list' && !d.now) return undefined
+  const more = whole(Math.max(2 * MIN, Math.min(60 * MIN, spent * 0.5)))
+  const n = (d.plus?.why === 'long' ? d.plus.n : 0) + 1
+  const end = t + more + todo
+  return { ...d, end, now: d.now && { id: d.now.id, end: t + more }, close: d.kind === 'reply' ? more : 0, hi: Math.max(d.hi, end), plus: { ms: more, n, at: t, why: 'long' } }
 }
 
 const base = (e: Estimate, kind: Due['kind']) => ({ kind, basis: e.basis, isRough: e.isRough, finished: e.finished, history: e.history })

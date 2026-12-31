@@ -2,6 +2,7 @@ import type { Step } from './estimate'
 import type { Due } from './due'
 import type { Want } from './models'
 import type { Hold } from './pause'
+import type { Going, Next } from './going'
 
 /** What each session writes about itself to the mod's own store on this computer. */
 export type Beat = {
@@ -28,6 +29,10 @@ export type Beat = {
   handoff?: { at: number; state: 'waiting' | 'running' | 'done' | 'missing' | 'failed' }
   /** A turn was open when this was written. */
   isMid?: boolean
+  /** How it goes on by itself until its steps are done. */
+  go?: Going
+  /** It goes on by itself then, and what it waits for. */
+  next?: Next
   /** Closed or crashed in the middle of its work. */
   isCut?: boolean
   /** What it waits for, in a few plain words. */
@@ -62,6 +67,8 @@ export type Beat = {
   acts?: { step: number; n: number; list: Act[] }
   /** It has been asked for a finely cut step list, on this reading of the clock. */
   told?: number
+  /** The step it was last asked to cut finer because it ran long. */
+  nudged?: number
   /** It has been told where to keep its list when it has no task-list tool. */
   toldFile?: number
   /** Its list comes from that file: the file's time of change when it was last read. */

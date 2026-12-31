@@ -7,6 +7,8 @@ export type Order = { want: 'pause' | 'run'; at: number; /** A run order one sid
 export type Job = { kind: 'command' | 'watch' | 'helper' | 'workflow'; what: string; /** When it began, and how long it is taken to last. */ at?: number; ms?: number }
 export type Hold = {
   at: number
+  /** Held by the line at the top, not by you: it goes on by itself at its turn. */
+  by?: 'line'
   /** Everything has really stopped. Until then the panel says "Pausing". */
   isStopped: boolean
   /** What has not stopped yet, after several tries. */

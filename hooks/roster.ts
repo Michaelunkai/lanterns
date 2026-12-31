@@ -63,11 +63,13 @@ export type World = {
   holds: Map<string, AppHold>
   /** Sessions with a demand still on its way to them. */
   wants?: Set<string>
+  /** Sessions that closed in the middle and could not be brought back: they stay in sight with the reason. */
+  stuck?: Set<string>
 }
 
 const KEEP = 24 * 3_600_000
 /** At work, waiting for you, or with helpers or background work. One that has handed off is over. */
-const isBusy = (b: Beat) => b.state === 'work' || (b.handoff?.state !== 'done' && (b.state === 'ask' || b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running'))
+const isBusy = (b: Beat) => b.state === 'work' || (b.handoff?.state !== 'done' && (b.state === 'ask' || b.next !== undefined || b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running'))
 const isNews = (b: Beat, now: number) => (b.handoff?.state === 'failed' || b.handoff?.state === 'missing') && now - b.moved < 60_000
 
 /** The cards to draw, and the sessions the app has to be asked about one by one. */
@@ -99,7 +101,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     if (held) b = { ...b, state: 'hold', hold: { at: held.at, isStopped: !app, isMidway: true, jobs: [], held: 0 } }
     // It did not answer the pause itself, but the app has stopped it.
     else if (order?.want === 'pause' && !b.hold && row && !app && w.now - order.at > 8000 && w.now - (w.idle.get(row.lid) ?? w.now) > 1000) b = { ...b, state: 'hold', helpers: 0, doing: undefined, since: undefined, hold: { at: order.at, isStopped: true, isMidway: true, jobs: [], held: 0 } }
-    const isCut = b.isCut === true || (isGone && b.isMid === true)
+    const isCut = b.isCut === true || (isGone && (b.isMid === true || w.stuck?.has(b.id) === true))
     const isAwaited = w.wants?.has(b.id) === true
     const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b)) || (!isGone && isNews(b, w.now)) || app || (!isGone && isAwaited)
     if (!isWanted) continue

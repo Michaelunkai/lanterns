@@ -7,7 +7,7 @@ export type Proof = Record<string, Seen>
 export const PARTS: [number, string, string][] = [
   [8, 'pause', 'Pause'], [8, 'resume', 'Resume'], [10, 'handoff', 'handoff'], [11, 'alloff', 'alloff'], [11, 'handall', 'handall'],
   [14, 'demand', 'Adding a demand'], [15, 'plan', 'Its steps, planned on the side'], [16, 'model', 'Change of model'], [16, 'effort', 'Change of effort'],
-  [21, 'live', 'Update taken without a restart'], [22, 'update', 'Update that installed itself'], [31, 'archive', 'Archive one'], [32, 'sweep', 'Archive all not running'],
+  [21, 'live', 'Update taken without a restart'], [22, 'update', 'Update that installed itself'], [28, 'goon', 'Goes on until every step is done'], [29, 'revive', 'Opened again after it closed'], [31, 'archive', 'Archive one'], [32, 'sweep', 'Archive all not running'],
 ]
 /** A reason with nothing of yours in it: no titles, no paths, no text of a chat. */
 export const plain = (why: string) => why.replace(/["“'][^"”']*["”']/g, '…').replace(/[A-Za-z]:?[\\/][^\s,;)]*/g, '…').replace(/\b(local_)?[0-9a-f-]{16,}\b/gi, '…').replace(/\s+/g, ' ').trim().slice(0, 110)

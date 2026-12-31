@@ -46,6 +46,22 @@ Every card has **Archive**, **handoff** and **Pause** (or **Resume**), in every 
 - **Archive all not running** at the top archives every open session of the app in which nothing runs, also the ones the panel does not show. It asks the app about each one right before it goes. A session stays when it has a reply under way, helpers, a background command, a wake-up it has set, or a demand on its way; when it is paused, cut off or waits for your answer; and when the app gives no clear word on it. The panel then says how many went and why others stayed. Nothing is ever deleted.
 - A session that hands off, whether by the button, by typing `/handoff`, or because `/alloff` reached it, shows "Handed off" and no longer counts toward the finish time.
 
+## Sessions go on until every step is done
+
+A reply that ends with steps left is followed by the next one, by itself, within about two seconds. That goes on until every step in the session's list is ticked. The switch for it is at the bottom of the panel, and it is on.
+
+- **You end it** with Stop or Escape, Pause, handoff, alloff or Archive. Claude Code itself refuses anything a mod sends after your Stop, until you write again.
+- **It never answers for you.** An open question, a permission, a plan, or words that wait for you stay as they are. The message it sends goes out under the panel's name, not yours, and says that it answers nothing and approves nothing.
+- **It does not push past a no.** After an action that was turned down, a refusal, or an error only you can mend, the card says why and waits.
+- **A used-up limit** is waited out to the minute it resets, also through a restart of the app. A server error is tried again after 30 seconds, then 1, 2, 5, 10 and 15 minutes.
+- **A background job is left alone.** It brings its session back when it ends. If its process is gone and nothing said so for a minute, the session is told.
+- **Three replies in a row that finish no step** end it (one that did real work counts half). The card then shows the session's last words and one button, **Go on**.
+- **Ticks have to be earned.** Steps ticked in a reply that did nothing else are looked at once more.
+
+Each go sends one message, about 130 tokens the first time in a conversation and 45 after that, and has the chat read again from the cache. The bottom of the panel shows what the server really counted.
+
+**A session that broke off is taken up where it was.** One whose process closed in the middle is opened again by another open session: three times at most, after 0, 2 and 10 minutes. It is told what step it was on and to check what was already changed. A request without a byte for fifteen minutes, longer than Claude Code gives one, is given up and sent again. A command is never ended for being quiet. Where bringing it back fails, the card says why and has one button, **Restart**. This needs at least one open session: with the app closed nothing runs.
+
 ## Add a demand
 
 Type into the field on any card and press Enter. The demand is added on top of what the session is doing: nothing is stopped or replaced.

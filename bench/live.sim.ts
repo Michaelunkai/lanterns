@@ -79,7 +79,7 @@ test('where the update does not load, the version before goes on and the panel s
   const w = new World(); w.dirOf = () => NEW; const panel = await w.boot('panel'); void panel.say('x'); w.onDisk = '99.0.0'; await panel.update(tmp + '/nowhere').catch(() => 0); await w.advance(25_000)
   expect(await panel.text()).toContain('Lanterns 99.0.0 is installed but has not loaded in this session')
 })
-test('a restart is still a restart: what was cut off says so', async () => {
-  const w = new World(); w.dirOf = () => NEW; const panel = await w.boot('panel'), a = await w.boot('a'); a.world = w; void a.say('Do it'); await w.advance(2000); await todo(a, 1); await w.advance(5000); a.kill(); await w.advance(3000); await w.boot('a'); await w.advance(6000)
-  expect(await card(panel, 'a')).toContain('Cut off')
+test('a restart is still a restart: what was cut off goes on where it was', async () => {
+  const w = new World(); w.dirOf = () => NEW; const panel = await w.boot('panel'), a = await w.boot('a'); a.world = w; void a.say('Do it'); await w.advance(2000); await todo(a, 1); await w.advance(5000); a.kill(); await w.advance(3000); const b = await w.boot('a'); await w.advance(6000)
+  expect(b.prompts.length).toBe(2); expect(b.prompts[1]).toContain('cut off when its process ended'); expect(b.prompts[1]).toContain('Next is step 2: Build the scanner'); expect(await card(panel, 'a')).toContain('Step 2 of 4')
 })
