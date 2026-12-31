@@ -26,7 +26,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.8'
+const VERSION = '0.10.9'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -2891,9 +2891,13 @@ export const register: Register = (on: any) => {
         }
         requestEnds(keeper)
         await costs($, keeper, me, e.index, r?.usage).catch((err: unknown) => log($, 'cost: ' + String(err)))
-        await heard($, r?.answer, r?.usage)
-        const answered = r?.usage?.model
-        if (parseable(answered) && !isSame(answered, me?.model)) ranOn($, { ...x, index: 0 }, answered)
+        try {
+          await heard($, r?.answer, r?.usage)
+          const answered = r?.usage?.model
+          if (parseable(answered) && !isSame(answered, me?.model)) ranOn($, { ...x, index: 0 }, answered)
+        } catch {
+          // replaced in the middle of the reply: the reply itself still goes back
+        }
         return r
       }
       dirty = true
@@ -2911,7 +2915,7 @@ export const register: Register = (on: any) => {
   // A permission question: the clock stops from the question until the tool runs or is refused.
   on('tool.check', async ($: any, e: any, next: any) => {
     const r = await next(e)
-    if (r?.decision === 'ask' && e.approver !== 'host' && e.tool_use_id) waitSoon($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`, e.tool, e.input)
+    if (r?.decision === 'ask' && e.approver !== 'host' && e.tool_use_id) try { waitSoon($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`, e.tool, e.input) } catch { /* replaced in the middle */ }
     return r
   })
   on('tool.run', async ($: any, e: any, next: any) => {
@@ -2947,6 +2951,9 @@ export const register: Register = (on: any) => {
     }
     try {
       let r = await next(e)
+      // From here on nothing may cost the session its result: a new version can replace this copy while the tool
+      // runs, and every call of the old copy then fails. Whatever goes wrong below, the result goes back.
+      try {
       if (act && (r?.deny || r?.isError)) act.isNo = true
       if (!isPlanTool(e.tool) && !(isHeld && !isLet)) acted(keeper, r)
       // Asked once, beside a result it reads anyway: it interrupts nothing.
@@ -2968,14 +2975,21 @@ export const register: Register = (on: any) => {
         noteJob(e, r?.result)
         didWork = true
       }
-      if (isMain && isPlanTool(e.tool) && !r?.deny && !r?.isError) await planTool($, e.tool, e, r?.result).catch((err: unknown) => log($, String(err)))
+      if (isMain && isPlanTool(e.tool) && !r?.deny && !r?.isError) await planTool($, e.tool, e, r?.result).catch(() => undefined)
+      } catch {
+        // the copy was replaced in the middle: the next one takes over
+      }
       return r
     } finally {
-      if (act) act.ms = (await $.clock.now()) - began
-      await go($, id)
-      if (isMain) await ownFile($).catch((err: unknown) => log($, 'own step file: ' + String(err)))
-      me.moved = await $.clock.now()
-      dirty = true
+      try {
+        if (act) act.ms = (await $.clock.now()) - began
+        await go($, id)
+        if (isMain) await ownFile($).catch(() => undefined)
+        me.moved = await $.clock.now()
+        dirty = true
+      } catch {
+        // as above
+      }
     }
   })
 
@@ -2987,7 +3001,11 @@ export const register: Register = (on: any) => {
     const text = isFirst ? await askText($) : ''
     const r = await next(text !== '' ? { ...e, context: [...(e.context ?? []), text] } : e)
     if (r?.drop !== undefined) return r
-    if (isFirst && me) noteAsked(working(me, await $.clock.now()))
+    try {
+      if (isFirst && me) noteAsked(working(me, await $.clock.now()))
+    } catch {
+      // replaced in the middle
+    }
     if (e.turnId !== undefined) {
       hasInput = true
       if (isYours) isAdding = true
@@ -3208,10 +3226,12 @@ export const register: Register = (on: any) => {
   on('ui.render', { component: 'Pane' }, async ($: any, e: any, next: any) => {
     if (e.requestId !== PANE) return next(e)
     isShown = true
-    if (demoSince === 0 && readAt === 0) await readBeats($)
+    // The panel is never left empty: when the store is busy or anything else fails, the last drawing stays.
+    try {
+    if (demoSince === 0 && readAt === 0) await readBeats($).catch((err: unknown) => log($, 'read: ' + String(err)))
     const now = await $.clock.now()
     const cols = e.props.bodyColumns ?? 50
-    await askFace($, now, cols, String(e.props.placement))
+    await askFace($, now, cols, String(e.props.placement)).catch((err: unknown) => log($, 'relay: ' + String(err)))
     const ui = $.ui.resolve(e)
     drawn = draw(ui, modelNow(now), cols, e.props.placement, actsFor($))
     if (face) {
@@ -3226,6 +3246,9 @@ export const register: Register = (on: any) => {
         if (isOwn(key) && mine.has(key)) return mine.get(key)(...args)
         return touch($, key, f, args).catch((err: unknown) => log($, String(err)))
       })
+    }
+    } catch (err) {
+      if (drawn === undefined) throw err
     }
     return drawn
   })
