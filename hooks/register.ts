@@ -26,7 +26,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.4'
+const VERSION = '0.10.6'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -38,6 +38,7 @@ const KEEP = 24 * HOUR
 let me: Beat | undefined
 let learned: Learned = emptyLearned()
 let beats: Beat[] = []
+let allBeats: Beat[] = []
 // What the app says: its open sessions, and its word on the ones its list left out.
 let rows: Row[] | undefined
 let rowsAt = 0
@@ -1093,8 +1094,10 @@ async function pressArchive($: any, b: Beat) {
     const isOn = b.id === me?.id ? turnId !== undefined || jobs.size > 0 || helpers.size > 0 || (me.wakes ?? 0) > 0 : isLive(b, at) || b.state === 'ask' || (row !== undefined && isAtWork(row))
     if (isOn && !b.hold?.isStopped) {
       await press($, [b], 'pause')
-      for (let i = 0; i < 40; i++) {
-        await $.clock.sleep(300)
+      // The app stops it as well, at once: the archive does not wait for the session to answer.
+      void stopFar($, lid, b.title).catch(() => undefined)
+      for (let i = 0; i < 30; i++) {
+        await $.clock.sleep(100)
         if (b.ver === undefined) break
         const now = b.id === me?.id ? me : ((await $.store.get('s:' + b.id)) as Beat | undefined)
         if (now?.hold?.isStopped) break
@@ -1107,8 +1110,13 @@ async function pressArchive($: any, b: Beat) {
     }
     if (b.id === me?.id) await noteUndo($, [{ lid, title: b.title, recs }], at)
     let no = await archiveFar($, lid)
-    for (let i = 0; i < 12 && no !== undefined && LIVE.test(no); i++) {
-      await $.clock.sleep(700)
+    // Your press on its own card means this one, pinned or not: the pin is taken off and it goes.
+    if (no !== undefined && /pinned/i.test(no)) {
+      await $.tool.call({ tool: 'mcp__ccd_sidebar__set_pinned', session_id: lid, pinned: false }).catch((err: unknown) => log($, 'unpin: ' + String(err)))
+      no = await archiveFar($, lid)
+    }
+    for (let i = 0; i < 40 && no !== undefined && LIVE.test(no); i++) {
+      await $.clock.sleep(200)
       no = await archiveFar($, lid)
     }
     if (no !== undefined) await prove($, 'archive', no)
@@ -1451,7 +1459,7 @@ async function deliver($: any, d: Demand, now: number) {
   const mine = await editDemand($, d.id, x => (x.state === 'waiting' && x.sid === me?.id ? { ...x, state: 'sending', since: now, by: RUN } : undefined))
   if (!mine) return
   flying.add(d.id)
-  void $.prompt.submit({ text: demandText(mine), asUser: true, ...(turnId !== undefined ? { wait: false } : {}) }).then(
+  void $.prompt.submit({ text: demandText(mine), asUser: true, ...(turnId !== undefined ? { wait: false } : { consent: 'Added a demand in the Lanterns panel' }) }).then(
     (r: any) => landed($, mine, r?.drop === undefined ? undefined : String(r.drop)),
     (err: unknown) => landed($, mine, String(err)),
   ).catch((err: unknown) => log($, 'demand: ' + String(err)))
@@ -1467,7 +1475,9 @@ async function landed($: any, d: Demand, no: string | undefined) {
     return
   }
   if ((await evidence($, d, true)) === 'in') return void (await arrive($, d, now))
-  await editDemand($, d.id, asRead(d, x => again(x, now, no)))
+  // After your Stop the app takes nothing from a mod until you write there again. That is no failure: it waits, and goes in then.
+  const isStop = /stopped and nobody has sent input|removed from the queue before it ran/.test(no)
+  await editDemand($, d.id, asRead(d, x => (isStop ? { ...x, state: 'waiting', since: now, by: undefined, next: now + 10_000, why: 'you stopped that session, so it goes in with your next message there' } : again(x, now, no))))
 }
 async function arrive($: any, d: Demand, now: number) {
   hasInput = true
@@ -1599,7 +1609,7 @@ async function tryOut($: any, now: number) {
     } catch (err) {
       said = 'failed: ' + String(err).slice(0, 200)
     }
-    await $.fs.write(`${dir}/${f.name.replace(/\.json$/, '.out')}`, JSON.stringify({ at: now, by: me.title, do: j.do, on: list.map(b => ({ title: b.title, state: b.state, ver: b.app })), said, note: note?.text })).catch(() => undefined)
+    await $.fs.write(`${dir}/${f.name.replace(/\.json$/, '.out')}`, JSON.stringify({ at: now, ms: (await $.clock.now()) - now, by: me.title, do: j.do, on: list.map(b => ({ title: b.title, state: b.state, ver: b.app })), said, note: note?.text })).catch(() => undefined)
   }
   for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('try:'))) if (now - Number((await $.store.get(k)) ?? 0) > HOUR) await $.store.delete(k)
 }
@@ -2071,6 +2081,7 @@ async function readBeats($: any) {
     else out.push(b)
   }
   beats = out
+  allBeats = out
   asks = new Map([...asks].filter(([id, a]) => isApp({ id }) && now - a.at < 20_000))
   for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('c:'))) {
     const ask = (await $.store.get(k)) as Ask | undefined
@@ -2472,6 +2483,8 @@ function cardsNow(now: number): Beat[] {
     return b
   })
 }
+/** Every record read from the store, shown or not. */
+const beatsAll = () => allBeats
 function modelNow(now: number): Model {
   drawnAt = now
   const choices = (b: { model?: string }) => offer(said, [...new Set([...used, ...(b.model ? [b.model] : [])])], refused)
@@ -2481,7 +2494,8 @@ function modelNow(now: number): Model {
   const common = { now, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
     broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, keeping: { isOn: true }, revivals: new Map(), choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
-  const beats = cardsNow(now).map(b0 => {
+  // A card whose Archive was pressed leaves at once; it comes back, with the reason, only if the app refuses.
+  const beats = cardsNow(now).filter(b => !archiving.has(b.id)).map(b0 => {
     const c = b0.due ? undefined : clocks.get(b0.id)
     const b = c ? { ...b0, due: c.due, stood: c.stood } : b0
     // One just added counts from this very moment, before its session has read of it.
@@ -2489,7 +2503,8 @@ function modelNow(now: number): Model {
     return honest(due === b.due ? b : { ...b, due }, now)
   })
   // Demands for a session that has left the panel are shown until you have seen them.
-  const lost = [...demands].filter(([id]) => !beats.some(b => b.id === id)).flatMap(([id, l]) => l.filter(d => d.state === 'failed' || d.isUnsure || (isDue(d, now) && now - d.at > 15_000)).map(d => ({ id, d })))
+  const all = me ? [me, ...beatsAll()] : beatsAll()
+  const lost = [...demands].filter(([id]) => !beats.some(b => b.id === id)).flatMap(([id, l]) => l.filter(d => d.state === 'failed' || d.isUnsure || (isDue(d, now) && now - d.at > 15_000)).map(d => ({ id, d, isThere: all.some(b => b.id === id && now - b.at < STALE) })))
   return { ...common, orders, asks, demands, lost, beats, learned, limits, self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos', keeping: { isOn: keeper.isOn, cost: keeper.cost }, revivals }
 }
 

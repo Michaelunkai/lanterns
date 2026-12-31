@@ -51,7 +51,7 @@ export type Model = {
   /** What planning has used so far, as reported by the model. */
   plans?: { n: number; in: number; out: number }
   /** Demands whose session has gone. */
-  lost: { id: string; d: Demand }[]
+  lost: { id: string; d: Demand; isThere?: boolean }[]
   /** What each session could change to. */
   choices: (b: { model?: string }) => Choice[]
   levels: (id: string | undefined) => string[]
@@ -264,9 +264,11 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: kind === 'run' ? '#4FDDA0' : '#A3B0FF', borderStyle: 'round', borderColor: kind === 'run' ? '#7CF0BE' : '#C3CCFF', paddingX: 'lg', paddingY: 'sm', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: 14, height: 14 }), Text({ color: ink, size: 'body', weight: 'bold', children: [label] })].filter(Boolean) })],
     })
   }
-  const allButton = canHold.length > 0
-    ? big('all', 'pause', canHold.length > 1 ? `Pause all ${canHold.length} sessions` : 'Pause all', () => acts.hold(canHold))
-    : canRun.length > 0 ? big('all', 'run', canRun.length > 1 ? `Resume all ${canRun.length} sessions` : 'Resume all', () => acts.run(canRun)) : undefined
+  // Both stand there whenever each has something to act on: one running session is enough for Pause all, one paused for Resume all.
+  const holdAll = canHold.length > 0 ? big('all', 'pause', canHold.length > 1 ? `Pause all ${canHold.length} sessions` : 'Pause all', () => acts.hold(canHold)) : undefined
+  const runAll = canRun.length > 0 ? big(holdAll ? 'resume-all' : 'all', 'run', canRun.length > 1 ? `Resume all ${canRun.length} sessions` : 'Resume all', () => acts.run(canRun)) : undefined
+  const half = (x: any) => Box({ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, flexDirection: 'column', children: [x] })
+  const allButton = holdAll && runAll ? Box({ flexDirection: isNarrow ? 'column' : 'row', columnGap: 'sm', rowGap: 'sm', children: isNarrow ? [holdAll, runAll] : [half(holdAll), half(runAll)] }) : holdAll ?? runAll
 
   const wideBox = (key: string, label: string, text: string, press: (() => void) | undefined) =>
     Button({ key, label, plain: true, onPress: press ?? (() => {}), children: [
@@ -674,9 +676,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     flexDirection: 'column', backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', rowGap: 'xs',
     children: [
       T(m.lost.length === 1 ? 'A demand was not picked up' : `${m.lost.length} demands were not picked up`, { size: 'footnote', weight: 'semibold', color: c.ask }),
-      ...m.lost.map(({ id, d }) => col([
+      ...m.lost.map(({ id, d, isThere }) => col([
         T(d.text, { size: 'footnote', color: c.text, maxLines: 4 }),
-        T(d.isUnsure ? 'It was handed over, but nothing confirms that it arrived.' : d.why ? `Because ${d.why}.` : 'Its session is not running. It goes in by itself once that opens again.', { size: 'caption', color: c.faint }),
+        T(d.isUnsure ? 'It was handed over, but nothing confirms that it arrived.' : d.why ? `Because ${d.why}.` : isThere ? 'Its session is open and at rest. It goes in with your next message there.' : 'Its session is closed. It goes in by itself once that opens again.', { size: 'caption', color: c.faint }),
         row([pill(`copy-${d.id}`, 'Copy', () => acts.copy(d.text)), pill(`undo-${d.id}`, 'Remove', () => acts.drop(id, d.id))]),
       ], { rowGap: 'xs' })),
     ],
