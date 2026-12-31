@@ -239,7 +239,7 @@ export const shifted = (d: Due, by: number): Due => ({ ...d, end: d.end + by, lo
  * nothing changed, so the session and every panel can do this and get the same numbers.
  */
 export function withDemands(d: Due | undefined, list: Demand[], t: number): Due | undefined {
-  const live = list.filter(x => (x.state === 'waiting' || x.state === 'sending' || x.state === 'sent' || x.state === 'taken') && !d?.took?.includes(x.id)).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
+  const live = list.filter(x => x.ms > 0 && (x.state === 'waiting' || x.state === 'sending' || x.state === 'sent' || x.state === 'taken') && !d?.took?.includes(x.id)).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
   const had = d?.adds ?? []
   const isSettled = live.length === had.length && live.every(x => { const a = had.find(y => y.id === x.id); return a && (a.steps !== undefined) === (x.steps !== undefined) })
   if (isSettled) return d

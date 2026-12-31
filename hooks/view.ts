@@ -25,6 +25,8 @@ import { oldWords, staleFor, trustBox } from './trust'
 import { spentCard, spentTop } from './spent'
 import { trailBox } from './trail'
 import { dayBox, type Done } from './daylog'
+import { arrange, type Move, type Moves } from './moves'
+import { moreBox, news, toolRow, topRow } from './moveview'
 import { brief, clock, left, span, ticking } from './words'
 import type { Crew, CrewPress } from './agents'
 import { crewBar } from './agentsview'
@@ -94,6 +96,8 @@ export type Model = {
   runs?: Run[]
   /** How many sub-agents you allow, for all sessions and for each. */
   crew?: { all?: Crew; own: Map<string, Crew> }
+  /** Your choice of cards, what "More" shows, and what the last presses did. */
+  moves: Moves
 }
 export type Acts = NavActs & {
   /** More or fewer sub-agents, or none at once. No session: all of them. */
@@ -130,6 +134,8 @@ export type Acts = NavActs & {
   /** Hides every finished step on every card, and numbers the rest from one. */
   clean: () => void
   undo: () => void
+  /** Everything in moves.ts. */
+  move: (p: Move) => void
   all: (cmd: string) => unknown
 }
 
@@ -227,9 +233,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const mark = isDrawn ? Math.round(letter * 0.85) : 15
     const row = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', ...p, children: children.filter(Boolean) })
   const col = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'column', ...p, children: children.filter(Boolean) })
-  const pill = (key: string, label: string, onPress: () => void, isMain = false) =>
+  const pill = (key: string, label: string, onPress: () => void, isMain = false, more: Record<string, unknown> = {}) =>
     Button({
-      key, label, plain: true, onPress,
+      key, label, plain: true, onPress, ...more,
       children: [Box({ flexDirection: 'row', justifyContent: 'center', backgroundColor: isMain ? c.ask : c.lift, borderStyle: 'round', borderColor: isMain ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [press_(label, isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : c.text, isMain ? 'bold' : 'medium')] })],
     })
 
@@ -400,7 +406,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // Added demands as rows of their own.
   const addedOf = (b: Beat, due: Seen['due'], time: Seen['time']) => {
     // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
-    return (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && !due?.took?.includes(d.id)).flatMap(d => {
+    return (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && d.ms > 0 && !due?.took?.includes(d.id)).flatMap(d => {
       const a = time?.adds[d.id]
       return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
     })
@@ -413,6 +419,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     T(`${nice(sum.of)} ${sum.of === 1 ? 'step' : 'steps'}${isWide ? ' in all' : ''}: ${nice(sum.done)} done, ${nice(sum.now)} under way, ${nice(sum.open)} open`, { size: 'footnote', color: c.text, weight: 'semibold', tabular: true, ...(isDrawn ? { room: Math.floor(columns * 8 * 0.6) } : {}) }),
     canSvg && !isNarrow && Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Svg({ source: gauge(sum.done / sum.of, c.ok, m.look, Math.round(px / 3)), alt: `${Math.floor((sum.done / sum.of) * 100)}% of all steps done` })] }),
   ], { columnGap: 'md' })
+  const placed = arrange(seen, m.moves.view, m.moves.ranks, m.moves.isPinned)
+  const kit = { ui: { ...ui, Box }, T, row, col, pill, c }
 
   // ---- who finishes when ----
   const sky = isMany ? undefined : race(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T: N, c, look: m.look, columns, now: m.now })
@@ -781,7 +789,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     // Going on and restarting, where only you can say so.
     const again = (b.go?.no || m.revivals.get(b.id)?.no) && row([pill(`more-${b.id}`, b.go?.no ? 'Go on' : 'Restart', () => acts.go(b), true), T(b.go?.no ? 'Goes on where it stopped. Your answer in the session does the same.' : 'Opens it again where it left off.', { room: inner - 10 * letter, size: 'caption', color: c.faint })])
     const isMine = isAsk && wanting.every(n => n.isStuck || n.kind === 'other')
-    const visit = !isSelf && m.canOpen && pill(`go-${b.id}`, isMine ? 'Answer it' : 'Open session', () => acts.jump(b), isMine)
+    const kitT = { ...kit, T }, told = news(kitT, m.moves, b, m.now, acts.move), extra = moreBox(kitT, m.moves, b, placed.cards.map(x => x.b.id), acts.move)
+    const visit = !isSelf && m.canOpen && pill(`go-${b.id}`, isMine ? 'Answer it' : isMany && !isOpen ? 'Open' : 'Open session', () => acts.jump(b), isMine)
     const under = roots.has(b.id)
     if (isMany && !isOpen && !under) {
       const said = b.says?.[b.says.length - 1]
@@ -796,12 +805,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         : !isStep && line !== b.doing?.what ? [[line, isHeld ? '' : third].filter(Boolean).join(' · '), isHeld ? c.hold : c.soft]
         : said ? [`${clock(said.at)}  ${said.text.replace(/\s+/g, ' ').slice(0, 300)}`, c.soft]
         : [b.doing?.what || third, c.soft]
-      return lineOf({
+      const lined = lineOf({
         id: b.id, title: b.title, kind: s.kind, mood, pct: s.pct, big, small: isAsk && wanting.length > 0 ? 'press to answer' : more || small || '',
         tone: staleFor(b, m.now) !== undefined ? c.faint : isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : c.text,
         step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${stepLine || where.word}` : stepLine || where.word, marks, latest: latest!, latestTone,
         press: () => acts.toggle(b.id),
       }, [archive, handoff, toggle], { ui, T: N, L, c, look: m.look, columns, letter, canSvg, share })
+      const below = [...wanting.map(ask), ...told, extra].filter(Boolean)
+      return below.length > 0 ? Box({ key: `low-${b.id}`, flexDirection: 'column', rowGap: 'xs', children: [lined, ...below] }) : lined
     }
     return Box({
       key: `box-${b.id}`,
@@ -811,18 +822,21 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         // Opened, each mark says its step under the pointer.
         isOpen && marks.length > 0 && canSvg && Box({ key: `strip-${b.id}`, flexDirection: 'column', children: [Svg({ source: strip(marks, color, m.look, inner - 8, isDrawn ? 22 : 14, [...b.steps.filter(x => x.status !== 'skip').map(x => x.text), ...added.map(x => x.text)]), alt: `${s.done} of ${s.total + added.length} steps done`, height: isDrawn ? 22 : 14, isInteractive: true })] }),
         ...wanting.map(ask),
+        ...told,
         ...work(),
         kidsUnder(s, cols),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
         Box({ flexDirection: 'row', columnGap: 'sm', children: isNarrow ? [handoff, toggle] : [archive, handoff, toggle] }),
         isNarrow && Box({ flexDirection: 'row', children: [archive] }),
+        toolRow(kitT, m.moves, b, visit, acts.move),
+        extra,
         crew(b),
         ...(isDrawn && isSplit ? [Box({ key: `foot-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-end', children: [engine(), demands()].map((x, i) => Box({ width: i ? '45%' : '55%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })] : [engine(), demands()]),
         again,
         isOpen && trustBox({ T, col, c }, b, due, m.limits, m.now),
         isOpen && spentCard({ T, c }, b),
         isOpen && trailBox({ T, col, c }, b.id, b.trail, s.isGone),
-        isSelf ? isOpen && row([T('You are in this session.', { room: inner - 10 * letter, size: 'caption', color: c.faint }), (isMany || under) && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]) : (isOpen || isAsk) && visit && row([visit, (isMany || under) && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
+        isSelf ? isOpen && row([T('You are in this session.', { room: inner - 10 * letter, size: 'caption', color: c.faint }), (isMany || under) && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]) : isOpen && (isMany || under) && row([pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
       ].filter(Boolean),
     })
   }
@@ -865,7 +879,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
 
   // ---- groups ----
   const isFound = (s: Seen) => nav.find === '' || isHit(s.b.title, nav.find) || s.kids.some(k => k.kind === 'session' && isHit(k.name, nav.find))
-  const found = seen.filter(isFound)
+  const found = placed.cards.filter(isFound)
   const turn = (isOpen: boolean, color: string) => (canSvg ? Svg({ source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12"><path d="${isOpen ? 'M2 4L6 8.4L10 4' : 'M4 2L8.4 6L4 10'}" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`, alt: '', width: mark, height: mark }) : T(isOpen ? '▾' : '▸', { color }))
   const INKS: Record<Group, string> = { ask: c.ask, work: m.look === 'dark' ? SPIRITS[0]!.b : SPIRITS[0]!.c, wait: m.look === 'dark' ? '#6FE3E1' : '#0C7C80', hold: c.hold, rest: c.soft }
   const groupBox = (g: Group) => {
@@ -989,8 +1003,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       sec('lost', [lost]),
       sec('race', [sky]),
       sec('find', [finder]),
+      sec('moves', [seen.length > 0 && topRow(kit, m.moves, seen, placed.hidden, acts.move)]),
       seen.length === 0 && col([canSvg && Svg({ source: unlit(m.look), alt: 'An unlit lantern', width: 120, height: 120 }), T('Sessions show here by themselves while they run.', { size: 'footnote' })], { key: 'sec-empty', alignItems: 'center', rowGap: 'sm', paddingY: 'lg' }),
-      sec('list', isMany ? GROUPS.map(groupBox) : seen.map(one), { rowGap: isMany && isDrawn ? 'xs' : 'sm' }),
+      sec('list', isMany ? GROUPS.map(groupBox) : placed.cards.map(one), { rowGap: isMany && isDrawn ? 'xs' : 'sm' }),
       sec('day', [dayBox({ T, col, pill, c }, m.day, m.open, acts.toggle)]),
       isMany && seen.length >= 8 && Box({ key: 'sec-up', flexDirection: 'row', justifyContent: 'center', children: [pill('to-top', 'Back to the top', () => acts.show('sec-top'))] }),
       sec('limits', [meters]),

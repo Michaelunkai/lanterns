@@ -37,6 +37,8 @@ import { steady as unraised } from './steady'
 import { askedOf, learnTalk } from './talks'
 import { appId, isApp, isAtWork, isDead, isUnder, parentIn, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned, demoNeeds } from './demo'
+import { asMoved, move, movesNow, newMoves, noteChange, noteClean, notePin, readView, type Desk as MovesDesk } from './moverun'
+import { aimed, type Move } from './moves'
 import { answerable, heldFor, questionsIn, TOOL as QUESTION_TOOL } from './asked'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
@@ -86,6 +88,8 @@ type Live = {
   /** The process it ran in, by a mark in that process's own environment. */
   proc: string; run: string; turnId?: string; commandTurn?: string; isLet: boolean; isShown: boolean; isSummed: boolean; open: string; /** All open cards; `open` is one of them. */ opens?: string[]; carry: string; handingAt: number
   jobs: [string, Job][]; helpers: string[]; waits: string[]; counted: number[]; takenIn: [string, string | null][]; unsaved: typeof unsaved
+  /** What you had opened: More on a card, and a box above them. */
+  boxes?: { more: string; box: typeof moves.box }
 }
 let loadedAt = 0
 /** A mark in this process's environment: it outlives an update of this code, and not a restart of the app. */
@@ -277,7 +281,7 @@ async function keep($: any) {
   if (isRetired || !me || loadedAt === 0) return
   const live: Live = {
     proc, run: RUN, turnId, commandTurn, isLet, isShown, isSummed, open, opens: [...nav.cards], carry, handingAt,
-    jobs: [...jobs], helpers: [...helpers], waits: [...waits], counted: [...counted], takenIn: [...takenIn].slice(-40).map(([id, t]) => [id, t ?? null]), unsaved,
+    jobs: [...jobs], helpers: [...helpers], waits: [...waits], counted: [...counted], takenIn: [...takenIn].slice(-40).map(([id, t]) => [id, t ?? null]), unsaved, boxes: { more: moves.more, box: moves.box },
   }
   // Written only when it has changed: every write rewrites the whole store, which all sessions share.
   const text = JSON.stringify(live)
@@ -499,7 +503,7 @@ async function paint($: any, now: number) {
       const its = navs.get(sid) ?? newNav(nav)
       its.cards = new Set(w.opens ?? (w.open ? [w.open] : []))
       navs.set(sid, its)
-      const tree = draw(ui, { ...modelNow(now), open: w.open, self: sid, nav: its }, w.cols, w.place, actsFor($, its))
+      const tree = draw(ui, { ...modelNow(now), open: w.open, self: sid, nav: its }, w.cols, w.place, actsFor($, its, true))
       const json = JSON.stringify(tree)
       eased.set(sid, { on, open: w.open, json, at: now })
       // Seconds tick in it, so it changes all the time: every other second is enough, and at once after a press.
@@ -1257,7 +1261,10 @@ async function obey($: any) {
   const key = 'p:' + me.id
   const held = await take($, key, { isVersioned: true })
   const order = held?.value as Order | undefined
-  if (order?.want === 'pause') {
+  if (order?.want === 'stop' && !order.isTaken) {
+    // Ends the reply and nothing else. Nothing goes on by itself after it, and one that comes late is not run.
+    if ((await drop($, key, { ifVersion: held.version }))?.isDeleted !== false && (await $.clock.now()) - order.at < 20_000) await stopReply($)
+  } else if (order?.want === 'pause') {
     // You paused one that only stood in the queue: now it is yours.
     if (me.hold?.by === 'line') { delete me.hold.by; await save($) }
     if (!isHeld) await hold($)
@@ -1804,6 +1811,56 @@ async function press($: any, list: Beat[], want: 'pause' | 'run') {
   $.ui.invalidate('ui.render')
 }
 
+// ---------- the other moves (moves.ts) ----------
+
+const moves = newMoves()
+/** Ends the present reply of this session as your Stop does, but leaves it open for what the panel sends. */
+async function stopReply($: any) {
+  if (turnId === undefined || isHeld) return
+  await stopPressed($, seatOf($))
+  await $.turn.abort({ turnId }).catch((err: unknown) => log($, 'stop: ' + String(err)))
+}
+const movesDesk = ($: any, isLent = false): MovesDesk => ({
+  self: () => me?.id, isDemo: () => demoSince > 0, isLent: () => isLent, cards: () => beats,
+  keep: () => void keep($), redraw: () => $.ui.invalidate('ui.render'),
+  app: async (tool, args) => {
+    const r = await $.tool.call({ tool, ...args }).catch((err: unknown) => ({ deny: String(err) }))
+    const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
+    return no === undefined ? { r: jsonIn(r, '{') } : { no: String(no) }
+  },
+  demand: (b, text, order) => pressDemand($, b, text, order),
+  // Only while it has not gone out: one the session has read is not made unread by taking its row away.
+  unsay: async (sid, id) => {
+    for (let i = 0; i < 20; i++) {
+      const c = await take($, keyOf(id), { isVersioned: true })
+      if ((c?.value as Demand | undefined)?.state !== 'waiting') return false
+      if ((await drop($, keyOf(id), { ifVersion: c.version }))?.isDeleted === false) continue
+      demands.set(sid, (demands.get(sid) ?? []).filter(x => x.id !== id))
+      return true
+    }
+    return false
+  },
+  stop: async b => {
+    if (b.id === me?.id) { if (turnId === undefined) return 'no reply is under way'; await stopReply($); return undefined }
+    if (b.ver !== undefined && (await $.clock.now()) - b.at <= STALE) {
+      const at = await $.clock.now(), key = 'p:' + b.id
+      const c = await take($, key, { isVersioned: true })
+      if (c?.value?.want === 'pause') return 'it is paused already'
+      if ((await put($, key, { want: 'stop', at }, { ifVersion: c?.version ?? 0 }))?.isSet === false) return 'another press came first'
+      quickUntil = at + 20_000
+      // It takes the word off once it has it. A copy too old to know it, or one that does not answer, is stopped by the app.
+      for (let i = 0; i < 20; i++) { await $.clock.sleep(300); if ((await take($, key))?.want !== 'stop') return undefined }
+      await drop($, key)
+    }
+    return b.lid ? stopFar($, b.lid, b.title) : 'the app has no link to it yet'
+  },
+  change: (list, what, value) => pressChange($, list, what, value, false),
+  file: async b => {
+    if (b.id === me?.id || !isApp(b)) { const p = `${await rootOfConfig($)}/projects/${String(b.cwd ?? me?.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-')}/${b.id}.jsonl`; if (await $.fs.exists(p)) return p }
+    return b.lid ? (await fileOf($, b.lid, b.cwd ?? ''))?.path : undefined
+  },
+})
+
 // ---------- trying it out ----------
 
 // A file in lanterns/try names one press on a session whose title starts with "Lanterns test". Only such a
@@ -1846,6 +1903,13 @@ async function tryOut($: any, now: number) {
       else if (j.do === 'agents') for (const b of list) await pressAgents($, b, list, { by: Number(j.value) || 0 })
       else if (j.do === 'stopagents') for (const b of list) await pressAgents($, b, list, { isStop: true })
       else if (j.do === 'demand') for (const b of list) await pressDemand($, b, String(j.text ?? ''))
+      // The step under way, the words in `text`, or true and false in `value` for a pin.
+      else if (/^(skip|redo|stop|copy|rename|section|pin)$/.test(String(j.do))) for (const b of list) {
+        const step = aimed(b, undefined)
+        if ((j.do === 'skip' || j.do === 'redo') && !step) said = 'no step to act on'
+        else await move($, moves, movesDesk($), { do: j.do, b, step, text: String(j.text ?? ''), isOn: String(j.value) !== 'false' } as Move)
+        said = moves.said.get(b.id)?.text ?? said
+      }
       else said = 'not a press that can be tried'
     } catch (err) {
       said = 'failed: ' + String(err).slice(0, 200)
@@ -1860,7 +1924,7 @@ const tell = async ($: any, text: string, isBad = false) => { note = { text, isB
 /** Stops a session through the app. Returns why not, or undefined once the app has done it. */
 async function stopFar($: any, lid: string, title: string): Promise<string | undefined> {
   const label = rows?.find(r => r.lid === lid)?.label ?? title
-  const r = await $.tool.call({ tool: APP + 'stop_session', session_id: lid, label }).catch((err: unknown) => ({ deny: String(err) }))
+  const r = await $.tool.call({ tool: APP + 'stop_session', session_id: lid, session: label }).catch((err: unknown) => ({ deny: String(err) }))
   const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
   return no === undefined || isOver(String(no)) ? undefined : String(no).slice(0, 140)
 }
@@ -1874,8 +1938,8 @@ async function holdFar($: any, b: Beat, at: number, by?: 'line') {
 }
 
 /** A change of model or effort for one session or many. Each session takes it on itself; the app does it for those without this mod. */
-async function pressChange($: any, list: Beat[], what: 'model' | 'effort', value: string, isAll: boolean) {
-  if (value === '') return
+async function pressChange($: any, list: Beat[], what: 'model' | 'effort', value: string, isAll: boolean): Promise<Map<string, string>> {
+  if (value === '') return new Map()
   const at = await $.clock.now()
   const no = new Map<string, string>()
   if (demoSince > 0) for (const b of list) demoWants.set(b.id, { ...demoWants.get(b.id), [what]: value })
@@ -1907,20 +1971,21 @@ async function pressChange($: any, list: Beat[], what: 'model' | 'effort', value
   if (!isAll && no.size > 0) await tell($, `"${list[0]!.title}" was not changed: ${[...no.values()][0]}.`, true)
   if (isAll && no.size > 0) quickUntil = at + 20_000
   void readApp($)
+  return no
 }
 
 /** Your words are on the disk before anything else happens. */
-async function pressDemand($: any, b: Beat, text: string) {
+async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; skip?: string; unskip?: string }): Promise<string | undefined> {
   const words = text.replace(/\r\n?/g, '\n')
-  if (words.trim() === '') return
+  if (words.trim() === '') return undefined
   const at = Math.max(drawnAt, lastAt + 1)
   lastAt = at
   const id = at.toString(36) + Math.random().toString(36).slice(2, 8)
   // Its steps stand on the card with the press itself, cut by rule: no model is waited for, and it goes out at once.
-  const ruled = isFine ? ruleSteps(words) : []
+  const ruled = isFine && !order ? ruleSteps(words) : []
   const steps0 = ruled.length > 0 ? timePlan(ruled, b.steps, working(b, at), learned, words) : undefined
-  const d: Demand = { v: 2, id, sid: b.id, lid: b.lid, title: b.title, text: words, at, state: 'waiting', since: at, ms: firstFigure(words, learned, b.steps, working(b, at)), plan: steps0 ? 'done' : isFine ? 'planning' : 'none', ...(steps0 ? { steps: steps0, plannedAt: at } : {}) }
-  if (demoSince > 0) return void demoDemands.set(b.id, sameDemand(demoDemands.get(b.id) ?? [], { ...d, plan: 'none' }))
+  const d: Demand = { v: 2, id, sid: b.id, lid: b.lid, title: b.title, text: words, at, state: 'waiting', since: at, ms: order?.ms ?? firstFigure(words, learned, b.steps, working(b, at)), plan: steps0 ? 'done' : isFine && !order ? 'planning' : 'none', ...(order ? { isOrder: true, ...(order.skip ? { skip: order.skip } : {}), ...(order.unskip ? { unskip: order.unskip } : {}) } : {}), ...(steps0 ? { steps: steps0, plannedAt: at } : {}) }
+  if (demoSince > 0) { demoDemands.set(b.id, sameDemand(demoDemands.get(b.id) ?? [], { ...d, plan: 'none' })); return id }
   unsaved = unsaved.filter(x => x.sid !== b.id || x.text !== words)
   try {
     if (words.length > MOST) throw new Error(`it is longer than ${MOST.toLocaleString('en-US')} characters`)
@@ -1928,12 +1993,13 @@ async function pressDemand($: any, b: Beat, text: string) {
   } catch (err) {
     unsaved = [...unsaved, { sid: b.id, text: words, why: String((err as Error)?.message ?? err).slice(0, 140) }]
     await keep($)
-    return
+    return undefined
   }
   remember(d)
   $.ui.invalidate('ui.render')
   if (d.plan === 'planning') void planDemand($, d, b).then(() => $.ui.invalidate('ui.render'), (err: unknown) => log($, String(err)))
   if (b.id === me?.id) await feed($)
+  return id
 }
 /** Sends one again on your word, or takes it off while it has not gone out. */
 async function retryDemand($: any, id: string) {
@@ -2413,6 +2479,7 @@ async function readBeats($: any) {
   }
   for (const n of await questionsIn($, me ? [me, ...out] : out, now)) asked2.set(n.sid, [...(asked2.get(n.sid) ?? []), n].sort((a, b) => a.at - b.at))
   needs = asked2
+  await readView($, moves, now)
   const show = cardsNow(now)
   await keepClocks($, now, show)
   await feedFar($, show)
@@ -2437,6 +2504,7 @@ async function readApp($: any) {
     if (!got) return
     rows = got
     rowsAt = now
+    for (const r of got) notePin(moves, r.lid, r.isPinned, now)
     for (const r of got) {
       verdicts.delete(r.lid)
       if (r.isRunning || r.state === 'working' || r.state === 'needs_input') {
@@ -2476,6 +2544,7 @@ async function readSelf($: any) {
   if (own?.sessionId) isRemote = own.remoteControlActive === true || own.remoteControlState === 'on'
   const isFresh = (/^local_/.test(lid) && lid !== me.lid) || (own?.title && own.title !== me.title)
   if (/^local_/.test(lid)) me.lid = lid
+  notePin(moves, lid, own?.pinned, askedAt)
   if (own?.title) me.title = String(own.title)
   if (own?.sessionId) me.parent = parentIn(own)
   const list = choicesIn(own)
@@ -2760,16 +2829,26 @@ const plainTitle = (text: string) => { const m = /<command-name>\s*\/?([^<\s]+)\
 // at once and in every panel; no session's own list is touched. A step is known by its number and its words,
 // so a new list is never hidden by an old press.
 let cleaned = new Map<string, Set<string>>()
+/** When this panel last changed that: until the store has it, what stands here is newer. */
+let cleanedAt = 0
 const cleanKey = (s: Step) => `${s.id}|${s.text.slice(0, 48)}`
-function pressClean($: any) {
+function pressClean($: any): { n: number; back: () => Promise<unknown> } {
+  const was = new Map<string, Set<string>>()
+  let n = 0
+  cleanedAt = beatAt
   for (const b of me ? [me, ...allBeats.filter(x => x.id !== me!.id)] : allBeats) {
     const f = b.id === me?.id ? undefined : filed.get(b.id)
     const done = (f && f.steps.length > 0 && !b.steps.some(s => isOpen(s) && !s.isGuess) ? f.steps : b.steps).filter(s => s.status === 'done' || s.status === 'skip')
     if (done.length === 0) continue
-    const set = new Set([...(cleaned.get(b.id) ?? []), ...done.map(cleanKey)])
+    const had = cleaned.get(b.id) ?? new Set<string>()
+    const set = new Set([...had, ...done.map(cleanKey)])
+    if (set.size === had.size) continue
+    was.set(b.id, had)
+    n += set.size - had.size
     cleaned.set(b.id, set)
     void put($, 'cl:' + b.id, [...set].slice(-400)).catch((err: unknown) => log($, 'clean: ' + String(err)))
   }
+  return { n, back: async () => { cleanedAt = beatAt; for (const [id, had] of was) cleaned.set(id, had); await Promise.all([...was].map(([id, had]) => put($, 'cl:' + id, [...had]))) } }
 }
 const tidy2 = (b: Beat): Beat => {
   const set = cleaned.get(b.id)
@@ -2782,7 +2861,8 @@ async function readCleaned($: any, all: Beat[]) {
     const id = k.slice(3)
     if (!all.some(b => b.id === id)) { await drop($, k); cleaned.delete(id); continue }
     const list = (await take($, k)) as string[] | undefined
-    if (Array.isArray(list)) cleaned.set(id, new Set([...(cleaned.get(id) ?? []), ...list]))
+    // Another panel may have taken it back, so the store's word counts, but for a press of a moment ago.
+    if (Array.isArray(list) && beatAt - cleanedAt > 5000) cleaned.set(id, new Set(list))
   }
 }
 async function show($: any) {
@@ -2816,7 +2896,7 @@ function cardsNow(now: number): Beat[] {
     if (f && f.steps.length > 0 && !b.steps.some(s => isOpen(s) && !s.isGuess) && (b.filed === undefined || b.filed < f.m)) b = { ...b, steps: f.steps, first: f.first, due: undefined }
     // A title written by an older version from a typed command still carries its markup.
     if (b.title.includes('<command-')) b = { ...b, title: plainTitle(b.title) }
-    b = tidy2(b)
+    b = asMoved(moves, tidy2(b), demands.get(b.id), now)
     const p = picked.get(b.id)
     if (p && (now - p.at > 15_000 || (b.want?.at ?? 0) >= p.at)) picked.delete(b.id)
     else if (p) b = { ...b, want: { ...(b.want?.no ? {} : b.want), ...p } }
@@ -2831,7 +2911,7 @@ function modelNow(now: number): Model {
   const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
   const open2 = demoSince > 0 ? demoNeeds : needs
   for (const l of open2.values()) for (const n of l) if (!drawnFirst.has(n.id)) drawnFirst.set(n.id, now)
-  const common = { now, crew: demoSince > 0 ? demoCrew : crew, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, nav, runs: demoSince > 0 ? [] : runs, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
+  const common = { now, moves: movesNow(moves, allBeats, now), crew: demoSince > 0 ? demoCrew : crew, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, nav, runs: demoSince > 0 ? [] : runs, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
     broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, keeping: { isOn: true }, revivals: new Map(), choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   // A card whose Archive was pressed leaves at once; it comes back, with the reason, only if the app refuses.
@@ -2928,6 +3008,7 @@ async function begin($: any) {
       carry = live.carry
       handingAt = live.handingAt
       unsaved = live.unsaved
+      Object.assign(moves, live.boxes)
       for (const [k, j] of live.jobs) jobs.set(k, j)
       for (const h of live.helpers) helpers.add(h)
       for (const w of live.waits) waits.add(w)
@@ -3055,8 +3136,8 @@ function saveNav($: any) {
   isNavSaving = true
   $.clock.after(3000, () => { isNavSaving = false; void put($, 'nav', toSave(nav)).catch((err: unknown) => log($, 'folds: ' + String(err))) })
 }
-/** What each press on the panel does. */
-function actsFor($: any, n: Nav = nav): Acts {
+/** What each press on the panel does. `isLent`: the panel is drawn for another session. */
+function actsFor($: any, n: Nav = nav, isLent = false): Acts {
   const redraw = () => $.ui.invalidate('ui.render')
   const acts: Acts = {
     ...navActs(n, {
@@ -3079,7 +3160,7 @@ function actsFor($: any, n: Nav = nav): Acts {
     again: d => void retryDemand($, d).then(redraw).catch((err: unknown) => log($, String(err))),
     drop: (id, d) => void dropDemand($, id, d).then(redraw).catch((err: unknown) => log($, String(err))),
     copy: text => void $.ui.copy({ text }).then(() => $.ui.toast('Copied.')).catch((err: unknown) => log($, String(err))),
-    change: (list, what, value, isAll) => { void pressChange($, list, what, value, isAll).then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
+    change: (list, what, value, isAll) => { const did = pressChange($, list, what, value, isAll); void noteChange($, moves, movesDesk($), list, what, value, isAll, did).catch(() => undefined); void did.then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
     updates: () => { isUpdating = !isUpdating; void put($, 'updates', isUpdating); redraw() },
     seen: () => { newsSeen = VERSION; void put($, 'newsSeen', VERSION); redraw() },
     go: b => void pressGo($, b).then(redraw).catch((err: unknown) => log($, String(err))),
@@ -3090,8 +3171,9 @@ function actsFor($: any, n: Nav = nav): Acts {
     hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
     run: list => { void press($, list, 'run').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
     archive: b => void pressArchive($, b).catch((err: unknown) => tell($, `\"${b.title}\" was not archived: ${String(err).slice(0, 120)}`, true)),
-    clean: () => { pressClean($); redraw() },
+    clean: () => { const { n, back } = pressClean($); void $.clock.now().then((t: number) => noteClean(moves, movesDesk($), t, n, back)); redraw() },
     sweep: () => void sweep($).catch((err: unknown) => tell($, 'Archiving stopped: ' + String(err).slice(0, 120), true)),
+    move: p => void move($, moves, movesDesk($, isLent), p).catch((err: unknown) => tell($, 'That did not work: ' + String(err).slice(0, 120), true)),
     undo: () => void pressUndo($).catch((err: unknown) => tell($, 'Undo did not work: ' + String(err).slice(0, 120), true)),
     handoff: b => void pressHandoff($, b).then(redraw).catch((err: unknown) => log($, String(err))),
     // Handed back, so what it sends counts as sent from the press.
@@ -3289,6 +3371,7 @@ export const register: Register = (on: any) => {
           while (!got.done) {
             isBegun = true
             requestMoves(keeper, beatAt)
+            me.moved = Math.max(me.moved, beatAt)
             yield got.value
             got = await run.next()
           }

@@ -37,6 +37,11 @@ export type Demand = {
   steps?: { text: string; ms: number }[]
   plan: 'planning' | 'done' | 'none'
   plannedAt?: number
+  /** A word on its present work, such as to skip a step: told as it stands, with no steps of its own. */
+  isOrder?: boolean
+  /** The step you skipped, or took back from being skipped, for the card to show at once. */
+  skip?: string
+  unskip?: string
   /** What planning really used, as the model reported it. */
   cost?: { in: number; out: number }
 }
@@ -65,6 +70,7 @@ export const again = (d: Demand, now: number, why: string, most = 25): Demand =>
 
 /** The message the session gets. Your words stand in it exactly as you typed them. */
 export function demandText(d: Demand): string {
+  if (d.isOrder) return `From the user, by a press in the Lanterns panel (lanterns-${d.id}). Finish the action you are on, then: ${d.text}`
   const plan = d.steps?.length ? `\n\nIts steps as planned, to refine where needed:\n${d.steps.map((s, i) => `${i + 1}. ${s.text}`).join('\n')}` : ''
   return `Added from the Lanterns panel, on top of your present work (lanterns-${d.id}):
 
