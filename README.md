@@ -46,6 +46,17 @@ Every card has **Archive**, **handoff** and **Pause** (or **Resume**), in every 
 - **Archive all not running** at the top archives every open session of the app in which nothing runs, also the ones the panel does not show. It asks the app about each one right before it goes. A session stays when it has a reply under way, helpers, a background command, a wake-up it has set, or a demand on its way; when it is paused, cut off or waits for your answer; and when the app gives no clear word on it. The panel then says how many went and why others stayed. Nothing is ever deleted.
 - A session that hands off, whether by the button, by typing `/handoff`, or because `/alloff` reached it, shows "Handed off" and no longer counts toward the finish time.
 
+## Queue
+
+At the top of the panel. **Off until you press Turn on**; until then it holds nothing.
+
+- **How many** sessions run at once: 1 at first, changed with **−** and **+**. All sessions take part, new ones too: one without a place is held before its first request and uses no tokens.
+- **When one is finished, the next starts by itself**, within about three seconds. Finished means: every step done, no reply, helper or message under way. While the queue is on, the running session goes on until its steps are done, as described below.
+- **Order**: as they came in. **First**, **↑** and **↓** in the list change it, and **Next** on a waiting card puts that one in front. Turned on over sessions at work, the longest at it goes on and the others stop, to carry on in turn.
+- **No standstill.** One that waits for you gives its place away after two minutes, one that waits for a command of its own after fifteen, and is served first when it can go on. A session that crashed or was closed is opened again at its turn. One the app cannot open is set aside with the reason and tried again later. A usage limit keeps the place, so the others do not run into it as well.
+- **You stay in charge.** Pause gives the place to the next one, Resume lines the session up again, and Pause all stops the whole queue. A command you press yourself, such as handoff, runs at once, also in a waiting session; it takes a place meanwhile.
+- **Turn off** and everything the queue held goes on. A held session whose process has closed keeps its **Resume** button.
+
 ## Sessions go on until every step is done
 
 A reply that ends with steps left is followed by the next one, by itself, within about two seconds. That goes on until every step in the session's list is ticked. The switch for it is at the bottom of the panel, and it is on.

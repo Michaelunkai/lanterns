@@ -50,7 +50,7 @@ export class World {
       clock: { now: async () => w.now, every: (ms: number, fn: any) => timer(ms, fn, ms), after: (ms: number, fn: any) => timer(ms, fn), sleep: (ms: number) => new Promise<void>(done => { timer(ms, done) }) },
       store: {
         get: async (k: string, o?: any) => { if (opt.isDeaf && k === 'p:' + id) return undefined; const c = w.store.get(k); return o?.isVersioned ? { value: copy(c?.v), version: c?.n ?? 0 } : copy(c?.v) },
-        set: async (k: string, v: any, o?: any) => { if (w.isFull && /^[ad]:/.test(k)) throw new Error('the store is full'); const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isSet: false, version: c?.n ?? 0 }; w.store.set(k, { v: copy(v), n: (c?.n ?? 0) + 1 }); return { isSet: true, version: (c?.n ?? 0) + 1 } },
+        set: async (k: string, v: any, o?: any) => { if (w.isFull && /^[ad]:/.test(k)) throw new Error('the store is full'); if (w.isLocked(k)) throw new Error('Lock file is already being held'); const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isSet: false, version: c?.n ?? 0 }; w.store.set(k, { v: copy(v), n: (c?.n ?? 0) + 1 }); return { isSet: true, version: (c?.n ?? 0) + 1 } },
         delete: async (k: string, o?: any) => { const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isDeleted: false, version: c?.n ?? 0 }; w.store.delete(k); return { isDeleted: true, version: 0 } }, keys: async () => [...w.store.keys()],
       },
       session: { version: async () => ({ base: w.engine }), messages: async () => p.messages.map((text: string) => ({ role: 'user', text })), id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', transcriptPath: w.noFile ? undefined : '/t/' + id + '.jsonl', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: p.limits ?? [] }) },
@@ -252,6 +252,8 @@ export class World {
     return p
   }
   isBlunt = () => false
+  /** A write that meets another one on the shared store is refused. */
+  isLocked = (_k: string) => false
   /** Command lines that run on the computer besides those of the sessions' own jobs. Unset: they cannot be read. */
   processes?: string[]
   engine = '2.1.358'; onDisk = '0.6.0'; dirOf = (_id: string) => HOOKS; toolMs = 5000; stepMs = 4000; loading = 0; isFull = false; noFile = false; isShyOfQueue = false; planner: 'ok' | 'down' | 'throw' | 'junk' = 'ok'; planMs = 2500; plans: any[] = []

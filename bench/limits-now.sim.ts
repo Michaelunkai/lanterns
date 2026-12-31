@@ -23,6 +23,20 @@ test('nothing runs, then one answer: every panel has the app\'s own figure in se
   expect(Math.max(...took)).toBeLessThanOrEqual(13_000)
 }, 60_000)
 
+test('at work, with an app that needs 8 seconds: a moved figure still shows within half a minute', async () => {
+  const w = new World(); const r = iso(w.now + 4e8); let pct = 30; w.usageMs = 8000
+  w.usage = () => [{ label: 'Weekly · all models', percentUsed: pct, resetsAt: r }]
+  const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('Go'); await w.advance(1000); await a.tool('TodoWrite', { todos: [{ content: 'Do it', status: 'in_progress' }] }); await w.advance(30_000)
+  const took: number[] = []
+  for (let i = 0; i < 8; i++) {
+    await w.advance(30_000 + i * 3000); pct++; a.limits = [{ kind: 'seven_day', percentUsed: pct - 1, resetsAt: r }]; const at = w.now; await a.speak('On it')
+    while (!(await panel.text()).includes(`${pct}% used`) && w.now - at < 70_000) await w.advance(500)
+    took.push(w.now - at)
+  }
+  console.log(`at work with a slow app, at most ${Math.max(...took) / 1000} s`)
+  expect(Math.max(...took)).toBeLessThanOrEqual(35_000)
+}, 60_000)
+
 test('no 5-hour window in the app\'s answer: the answers carry it, to every panel, used and left', async () => {
   const w = new World(); const r = iso(w.now + 9e6)
   w.usage = () => [{ label: 'Weekly · all models', percentUsed: 28, resetsAt: r }]

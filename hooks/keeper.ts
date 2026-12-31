@@ -11,6 +11,8 @@ export type Seat = {
   me: () => Beat | undefined
   turnId: () => string | undefined
   isHeld: () => boolean
+  /** It has its turn in the queue, and goes on until it is finished also while going on is off. */
+  isLined?: () => boolean
   /** A command, a demand, a resume or a handoff is about to start a reply of its own. */
   isTaken: () => boolean
   jobs: Map<string, Job>
@@ -161,6 +163,8 @@ export async function costs($: any, k: State, me: Beat | undefined, index: numbe
 
 // ---- twice a second ----
 
+const mustGo = (seat: Seat) => seat.k.isOn || seat.isLined?.() === true
+
 /** Whether a call was refused because you had stopped the session. */
 const isYourStop = (no: string) => /stopped and nobody has sent input|removed from the queue before it ran/i.test(no)
 
@@ -173,7 +177,7 @@ export async function keepGoing($: any, seat: Seat) {
   await notice($, seat, now)
   const g = me.go
   if (!g?.end || seat.turnId() !== undefined || seat.isHeld()) return
-  const word = decide(me, g, { isOn: k.isOn, isAwaited: seat.jobs.size > 0 || seat.helpers.size > 0 || (me.wakes ?? 0) > 0, limits: seat.limits() }, now)
+  const word = decide(me, g, { isOn: mustGo(seat), isAwaited: seat.jobs.size > 0 || seat.helpers.size > 0 || (me.wakes ?? 0) > 0, limits: seat.limits() }, now)
   if (word.do === 'none') return tellNext(seat, undefined)
   if (word.do === 'stop') {
     const last = me.says?.at(-1)?.text.trim().split('\n').filter(Boolean).pop()
@@ -250,7 +254,7 @@ async function notice($: any, seat: Seat, now: number) {
   if (seat.isHeld() || now - seat.wokeAt() < 60_000) return
   if (seat.turnId() !== undefined) {
     // A request that has been open longer than the app allows one to be, with not a byte in all that time.
-    if (k.isOn && k.request && seat.waits.size === 0 && now - Math.max(k.request.at, seat.wokeAt(), seat.loadedAt()) > SILENT) {
+    if (mustGo(seat) && k.request && seat.waits.size === 0 && now - Math.max(k.request.at, seat.wokeAt(), seat.loadedAt()) > SILENT) {
       k.request = undefined
       k.isQuietCut = true
       await $.turn.abort({ turnId: seat.turnId() }).catch(() => { k.isQuietCut = false })
@@ -268,7 +272,7 @@ async function notice($: any, seat: Seat, now: number) {
     return seat.save()
   }
   k.idleSince = 0
-  if (!k.isOn || seat.jobs.size === 0 || now - k.agentsAt < (k.missing.size > 0 ? 30_000 : 120_000)) return
+  if (!mustGo(seat) || seat.jobs.size === 0 || now - k.agentsAt < (k.missing.size > 0 ? 30_000 : 120_000)) return
   k.agentsAt = now
   const live = await alive($, seat.jobs)
   if (!live) return

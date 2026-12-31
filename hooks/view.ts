@@ -4,6 +4,8 @@ import { isOpenDemand, type Demand } from './demand'
 import { leftOf, type Due, type Left } from './due'
 import { record, type Learned } from './estimate'
 import { figure, gauge, glyph, segments, SPIRITS, unlit, type Look, type Mood } from './figures'
+import type { Line, LinePress } from './line'
+import { lineBox, waitWords } from './lineview'
 import { percentOf } from './percent'
 import { race } from './race'
 import { dial, exactName } from './dial'
@@ -66,6 +68,8 @@ export type Model = {
   canOpen: boolean
   /** Sessions go on by themselves until their steps are done, and what that has cost so far. */
   keeping: { isOn: boolean; cost?: { n: number; fresh: number; cached: number } }
+  /** The queue: how many run at once, who runs and who waits. */
+  line?: Line
   /** What became of bringing back sessions that had closed. */
   revivals: Map<string, { n: number; no?: string }>
 }
@@ -89,6 +93,7 @@ export type Acts = {
   leaveDemo: () => void
   check: () => void
   lookNow: () => void
+  line: (p: LinePress) => void
   hold: (list: Beat[]) => void
   run: (list: Beat[]) => void
   handoff: (b: Beat) => void
@@ -137,7 +142,7 @@ export type Press = 'pause' | 'run' | 'pausing' | 'resuming'
 export function pressOf(b: Beat, now: number, order: Order | undefined): Press {
   const isGone = now - b.at > STALE
   // Fresh orders show at once; the session's own word decides after that.
-  if (order?.want === 'run' && (b.hold || b.isCut) && now - order.at < 20_000) return 'resuming'
+  if (order?.want === 'run' && ((b.hold && b.hold.by !== 'line') || b.isCut) && now - order.at < 20_000) return 'resuming'
   if (order?.want === 'pause' && !b.hold && !isGone) return 'pausing'
   if (b.hold) return b.hold.isStopped || isGone ? 'run' : 'pausing'
   return b.isCut || (isGone && b.isMid) ? 'run' : 'pause'
@@ -221,9 +226,12 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const isLeast = timed.some(s => s.time!.isHeld)
   const asks = seen.filter(s => s.mood === 'ask').length
   const works = busy.length - asks
-  const helds = seen.filter(s => s.mood === 'hold').length
-  const canHold = seen.filter(s => s.press === 'pause').map(s => s.b)
-  const canRun = seen.filter(s => s.press === 'run').map(s => s.b)
+  // One the queue holds is not paused by you: Resume all leaves it in the row, Pause all takes it along.
+  const isLined = (b: Beat) => b.hold?.by === 'line' && m.line?.isOn === true
+  const spot = (b: Beat) => (m.line?.list ?? []).filter(p => p.state === 'wait').findIndex(p => p.id === b.id) + 1
+  const helds = seen.filter(s => s.mood === 'hold' && !isLined(s.b)).length
+  const canHold = seen.filter(s => s.press === 'pause' || (s.press === 'run' && isLined(s.b))).map(s => s.b)
+  const canRun = seen.filter(s => s.press === 'run' && !isLined(s.b)).map(s => s.b)
 
   // ---- the small form of a minimized pane ----
   if (placement === 'widget') {
@@ -368,7 +376,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     // Every figure on the card comes from the same whole minutes, so they add up.
     const whole = time && agree(time, b.steps, added)
     const minutes = (key: string | number, ms: number) => whole?.of.get(String(key)) ?? ms
-    const big = hand?.state === 'done' && !isHeld ? 'Handed off' : s.press === 'pausing' ? 'Pausing…' : s.press === 'resuming' ? 'Resuming…' : isHeld ? 'Paused' : mood === 'done' ? 'Done' : whole ? left(whole.total) : isAsk ? 'Needs you' : isBusy || mood === 'plain' ? 'Timing…' : 'Stopped'
+    const big = hand?.state === 'done' && !isHeld ? 'Handed off' : s.press === 'pausing' ? 'Pausing…' : s.press === 'resuming' ? 'Resuming…' : isHeld ? (isLined(b) ? 'In the queue' : 'Paused') : mood === 'done' ? 'Done' : whole ? left(whole.total) : isAsk ? 'Needs you' : isBusy || mood === 'plain' ? 'Timing…' : 'Stopped'
     const small =
       isHeld ? (whole ? `${left(whole.total)} left` : '')
       : mood === 'done' ? `took ${span(working(b, m.now))}`
@@ -396,13 +404,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : isBusy && b.ver === undefined && b.steps.length === 0 ? 'Its steps show here once the panel has loaded in it'
       : isHeld && s.press === 'pausing' ? (b.hold?.stuck ? `Still stopping: ${b.hold.stuck}` : 'Stopping its work and helpers')
       : now ? `${isHeld ? 'Stopped at step' : 'Step'} ${s.done + 1} of ${s.total + added.length}: ${now.text}`
-      : isHeld ? 'Nothing runs until you resume'
+      : isHeld ? (isLined(b) ? waitWords(spot(b)) : 'Nothing runs until you resume')
       : mood === 'done' ? (s.total ? `All ${s.total} steps finished` : 'Finished its reply')
       : s.total > s.done ? (s.isGone ? `Closed with ${s.total - s.done} steps left` : `Stopped with ${s.total - s.done} steps left`)
       : b.doing?.what ?? (isBusy ? 'Thinking' : 'Waiting for your next message')
     const nowLeft = now && time?.steps[now.id] !== undefined ? whole!.now : undefined
     const third =
       isHeld && hand?.state === 'done' ? 'Handed off, still paused'
+      : isLined(b) ? (now ? waitWords(spot(b)) : '')
       : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
       : m.revivals.get(b.id)?.no ? `${m.revivals.get(b.id)!.no}.`
       : b.isCut ? (m.keeping.isOn && b.go ? 'Cut off in the middle. It is opened again by itself.' : 'Cut off in the middle. Resume picks it up.')
@@ -462,6 +471,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const toggle =
       s.press === 'pausing' ? action(`hold-${b.id}`, `Pausing ${b.title}`, 'pause', 'Pausing…', undefined)
       : s.press === 'resuming' ? action(`hold-${b.id}`, `Resuming ${b.title}`, 'run', 'Resuming…', undefined)
+      : s.press === 'run' && isLined(b) ? action(`hold-${b.id}`, `Put ${b.title} first in the queue`, 'run', 'Next', () => acts.line({ do: 'first', id: b.id }))
       : s.press === 'run' ? action(`hold-${b.id}`, `Resume ${b.title}`, 'run', 'Resume', () => acts.run([b]))
       : action(`hold-${b.id}`, `Pause ${b.title}`, 'pause', 'Pause', () => acts.hold([b]))
     const handoff = isHanding ? action(`hand-${b.id}`, `Handing off ${b.title}`, 'hand', 'Handing off…', undefined) : action(`hand-${b.id}`, `handoff ${b.title}`, 'hand', 'handoff', () => acts.handoff(b))
@@ -695,6 +705,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' }),
       m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] }),
       top,
+      lineBox(m.line, acts.line, { Box, T, row, col, pill, c, isNarrow }),
       gauges.length > 0 && Box({ flexDirection: isNarrow ? 'column' : 'row', columnGap: 'lg', rowGap: 'sm', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', children: gauges }),
       allButton,
       commands,

@@ -72,4 +72,4 @@ export function after(a: Asking | undefined, now: number, took: number, isBusy: 
 export const isTurned = (list: Limit[], a: Asking | undefined, now: number) => a?.no === undefined && list.some(l => l.resets !== undefined && l.resets <= now && l.resets > (a?.at ?? 0))
 /** A session has had an answer since the app was last asked, so the figure may have moved: asked again now, not at the next turn of the clock. Not while an ask is on its way, and not of an app that is failing. */
 export const isOvertaken = (a: Asking | undefined, answered: number | undefined, now: number) =>
-  a?.at !== undefined && a.no === undefined && a.next - a.at !== TURN && (answered ?? 0) > a.at - (a.took ?? 0) && now - a.at >= GAP
+  a?.at !== undefined && a.no === undefined && a.next - a.at !== TURN && (answered ?? 0) > a.at - (a.took ?? 0) && now - a.at >= Math.max(GAP, (a.took ?? 0) * 3)

@@ -11,7 +11,7 @@ export type Row = { lid: string; title: string; label: string; cwd: string; stat
 /** What the app says of one session that its list left out. */
 export type Verdict = 'open' | 'gone' | 'unknown'
 /** A pause of a session that runs without this mod, kept under the app's id. */
-export type AppHold = { at: number; title: string; tries: number; /** A change of model or effort, kept until it is resumed. */ want?: Want }
+export type AppHold = { at: number; /** Held by the queue, not by you. */ by?: 'line'; title: string; tries: number; /** A change of model or effort, kept until it is resumed. */ want?: Want }
 
 export const appId = (lid: string) => 'app:' + lid
 export const isApp = (b: { id: string }) => b.id.startsWith('app:')
@@ -143,6 +143,6 @@ function plainBeat(r: Row, held: AppHold | undefined, now: number, since?: numbe
     v: 1, id: appId(r.lid), lid: r.lid, title: r.title, folder: r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? '', at: now, moved: r.at || now, startedAt: r.at || now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0,
     since: held || isAsk ? undefined : since, isMid: isAtWork(r),
     state: held ? 'hold' : isAsk ? 'ask' : 'work', ask: isAsk && !held ? 'It asked you something. Open it to answer.' : undefined,
-    ...(held ? { hold: { at: held.at, isStopped: !isAtWork(r), isMidway: true, jobs: [], held: 0 } } : {}),
+    ...(held ? { hold: { at: held.at, ...(held.by ? { by: held.by } : {}), isStopped: !isAtWork(r), isMidway: true, jobs: [], held: 0 } } : {}),
   }
 }
