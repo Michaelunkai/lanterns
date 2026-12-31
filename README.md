@@ -8,7 +8,13 @@ Watching costs nothing: it calls no model and adds nothing to what Claude reads.
 
 ## Install or update
 
-You need Claude Code 2.1.335 or newer (type `/status` in the Code tab to see it). Open PowerShell in any folder and paste the line in [`install.ps1.txt`](install.ps1.txt). It downloads the panel into that folder, checks every file, replaces an older copy, and removes what it downloaded. What the panel learned about your pace stays.
+You need Claude Code 2.1.335 or newer (type `/status` in the Code tab to see it). Open PowerShell in any folder and paste this line:
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; iex (irm https://raw.githubusercontent.com/Michaelunkai/lanterns/main/install.ps1.txt)
+```
+
+It runs [`install.ps1.txt`](install.ps1.txt), which downloads the panel into that folder, checks every file, replaces an older copy, and removes what it downloaded. What the panel learned about your pace stays.
 
 Start a new session in the Code tab and the panel opens by itself, in every session from then on. Sessions that were already open pick it up after a restart of the app. Try `/lanterns demo` to see it with five sample sessions.
 
@@ -23,7 +29,8 @@ Remove-Item "$HOME\.claude\skills\lanterns" -Recurse
 - **Pause** on a session ends the reply under way, its helpers and its background commands within about a second, and lets no request reach the model until you press **Resume**. The panel says "Paused" only once everything has really stopped. A message, a schedule or a finished job that turns up meanwhile waits, unread.
 - **Resume** sends the session one message: carry on, at which step, what the pause ended. After a restart it reopens the closed session first. A session that a crash or reboot cut off gets Resume too.
 - **Pause all / Resume all** is one button that changes with the state.
-- **handoff**, **handall** and **alloff** run your own slash commands of those names, if you have them. `handoff` runs in that one session and ends its present reply first. `handall` and `alloff` run once, in the session you click in, and need a second press.
+- **handoff**, **handall** and **alloff** run your own slash commands of those names, from your `.claude` folder or a plugin; your own copy comes first. `handoff` runs in that one session. `handall` and `alloff` are for commands that look after every session themselves, so each runs once, in the session you click in, and needs a second press. All three end the present reply of the session they run in.
+- A session that hands off, whether by the button, by typing `/handoff`, or because `/alloff` reached it, shows "Handed off" and no longer counts toward the finish time.
 
 What a pause cannot do: freeze a command halfway. A running command is ended, and Resume names it so the session can check and start it again. A scheduled run that falls inside a pause is not made up later. Resuming, `handoff`, `handall` and `alloff` use tokens; pausing does not.
 

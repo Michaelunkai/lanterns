@@ -23,9 +23,17 @@ const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + '…' 
 
 /** One of your own slash commands, asked of one session. */
 export type Ask = { cmd: string; at: number; isTaken?: boolean }
-/** The command as this session lists it: by its own name, or under the plugin that brings it. */
+const bare = (name: string) => name.trim().replace(/^\//, '').toLowerCase()
+/** The command as this session lists it: your own first, then one of that name that a plugin brings. */
 export const findCommand = (list: { name: string }[], name: string) =>
-  (list.find(c => c.name === name) ?? list.find(c => c.name.endsWith(':' + name)))?.name
+  (list.find(c => c.name === name) ?? list.find(c => bare(c.name) === bare(name)) ?? list.find(c => bare(c.name).endsWith(':' + bare(name))))?.name.trim().replace(/^\//, '')
+/** Whether a skill or command name is this one, with or without a plugin's name in front. */
+export const isNamed = (said: unknown, name: string) => typeof said === 'string' && (bare(said) === bare(name) || bare(said).split(':').pop() === bare(name).split(':').pop())
+/** What the button says in your name. Claude loads the command itself, so it runs as your turn. */
+export const pressText = (name: string) =>
+  `/${name}
+
+I pressed ${name} in the Lanterns panel. Run my own /${name} command in this session now: load it with the Skill tool (skill "${name}") and follow it in full. It has no arguments.`
 
 /** Nothing was under way and nothing arrived: lifting the pause is all there is to do. */
 export const needsWord = (b: Beat) => !(b.handoff?.state === 'done' && !b.hold) && (b.isCut === true || (!b.hold && b.isMid === true) || (b.hold !== undefined && (b.hold.isMidway || b.hold.held > 0 || b.hold.jobs.length > 0)))

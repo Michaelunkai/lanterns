@@ -35,7 +35,7 @@ export type Acts = {
   hold: (list: Beat[]) => void
   run: (list: Beat[]) => void
   handoff: (b: Beat) => void
-  all: (cmd: string) => void
+  all: (cmd: string) => unknown
 }
 
 const INK = {
@@ -197,7 +197,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const isArmed = m.armed === cmd
     const ink = isArmed ? '#2B1A00' : color
     return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
-      key: 'all-' + cmd, label: isArmed ? `Press again to run ${cmd} on all sessions` : `${cmd}: runs your /${cmd} command`, plain: true, onPress: () => acts.all(cmd),
+      key: 'all-' + cmd, label: isArmed ? `Press again to run your /${cmd} command` : `${cmd}: runs your /${cmd} command`, plain: true, onPress: () => acts.all(cmd),
       children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: 12, height: 12 }), Text({ color: isArmed ? ink : c.text, size: 'footnote', weight: 'semibold', wrap: 'truncate-end', children: [isArmed ? (isNarrow ? 'Press again' : `Press again: ${cmd}`) : cmd] })].filter(Boolean) })],
     })] })
   }

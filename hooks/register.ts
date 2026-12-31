@@ -11,7 +11,7 @@ import { doing } from './words'
 import { draw, STALE, working, type Listed, type Model } from './view'
 import { groupOf, replayAll } from './history'
 import { demoBeats, demoLearned } from './demo'
-import { findCommand, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
+import { findCommand, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
 const PANE = 'lanterns'
 const APP = 'mcp__ccd_session_mgmt__'
@@ -60,6 +60,13 @@ let asks = new Map<string, Ask>()
 let armed: { name: string; at: number } | undefined
 let note: { text: string; isBad: boolean; at: number } | undefined
 let demoHeld = new Set(['demo-3'])
+/** The command an "all" button is running here. `isPlain`: by the ordinary route, after the first one did not load it. */
+let errand: { name: string; cmd: string; isSeen: boolean; isPlain: boolean } | undefined
+/** A handoff command was loaded, and its turn has not begun yet. */
+let handingAt = 0
+/** The handoff a new turn put aside, and whether that turn did any work. */
+let wasHanded: Beat['handoff']
+let didWork = false
 
 const main = (e: unknown) => (e as { agentId?: string }).agentId === undefined
 const log = ($: any, text: string) => $.ui.log('Lanterns: ' + text, { to: 'debug' })
@@ -194,10 +201,33 @@ async function goOn($: any) {
   $.ui.toast(`Couldn't set "${me.title}" going again. Press Resume once more, or write "continue" there.`)
 }
 
+/** Your own command, looked up in the session's list and, where the list lacks it, in your .claude folder. */
+async function locate($: any, name: string): Promise<string | undefined> {
+  const listed = findCommand((await $.command.list().catch(() => [])) as { name: string }[], name)
+  if (listed && !listed.includes(':')) return listed
+  const root = slash(String((await $.session.info().catch(() => undefined))?.configRoot ?? ''))
+  for (const f of [`${root}/skills/${name}/SKILL.md`, `${root}/commands/${name}.md`]) if (root && (await $.fs.exists(f).catch(() => false))) return name
+  return listed
+}
+
+/** This session has begun a handoff, whoever asked for it: a button, your typing, or /alloff from another session. */
+async function handing($: any, isForAll: boolean) {
+  const at = await $.clock.now()
+  if (isForAll) await $.store.set('alloff', at)
+  if (!me) return
+  if (turnId === undefined) {
+    handingAt = at
+    return
+  }
+  commandTurn = turnId
+  me.handoff = { at, state: 'running' }
+  await save($)
+}
+
 /** Runs /handoff here, exactly as if you had typed it, ending the reply under way first. */
 async function handOff($: any) {
   if (!me?.handoff || me.handoff.state !== 'waiting') return
-  const name = findCommand(await $.command.list(), 'handoff')
+  const name = await locate($, 'handoff')
   if (!name) {
     me.handoff.state = 'missing'
     return save($)
@@ -232,16 +262,56 @@ async function runHere($: any, cmd: string) {
   if (now - armed.at < 400) return
   armed = undefined
   if (demoSince > 0) return say(`This is sample data, so /${cmd} did not run.`)
-  const name = findCommand(await $.command.list(), cmd)
+  const name = await locate($, cmd)
   if (!name) return say(`There is no /${cmd} command on this computer, so nothing was sent.`, true)
-  say(turnId !== undefined && !isHeld ? `/${cmd} runs as soon as the reply in this session ends.` : `/${cmd} is running in this session.`)
+  const wasBusy = turnId !== undefined && !isHeld
+  errand = { name, cmd, isSeen: false, isPlain: false }
+  // Both commands stop this session's own work first. Ending the reply lets them start at once.
+  if (wasBusy) await $.turn.abort({ turnId }).catch((err: unknown) => log($, 'abort: ' + String(err)))
+  say(wasBusy ? `/${cmd} is running in this session. The reply it was on has ended.` : `/${cmd} is running in this session.`)
+  // The app starts and messages sessions only for a turn of yours. This press is what makes it one,
+  // so it has to be sent from inside the press.
+  void $.prompt.submit({ text: pressText(name), asUser: true, consent: `Pressed ${cmd} twice in the Lanterns panel` }).then(
+    (r: any) => { if (r?.drop !== undefined) plainly($, String(r.drop)) },
+    (err: unknown) => plainly($, String(err)),
+  )
+}
+
+/** The ordinary way to run a command, for when the press could not load it. */
+function plainly($: any, why: string) {
+  if (!errand || errand.isPlain || errand.isSeen) return
+  log($, `/${errand.cmd}: ${why}`)
+  const { name, cmd } = errand
+  errand.isPlain = true
   isLet = isHeld
-  isExpected = isHeld
-  void $.command.run({ command: name }).catch((err: unknown) => {
+  isExpected = true
+  void $.command.run({ command: name }).catch(async (err: unknown) => {
     isLet = false
     isExpected = false
-    say(`/${cmd} did not run: ${String(err).slice(0, 120)}`, true)
+    errand = undefined
+    note = { text: `/${cmd} did not run: ${String(err).slice(0, 120)}`, isBad: true, at: await $.clock.now() }
   })
+}
+
+async function loaded($: any, skill: unknown) {
+  if (errand && isNamed(skill, errand.name)) errand.isSeen = true
+  if (isNamed(skill, 'alloff')) await handing($, true)
+  else if (isNamed(skill, 'handoff')) await handing($, false)
+}
+
+/** Signs in a tool call that a command was loaded. A skill's file read by hand counts as loading it. */
+async function seen($: any, e: any) {
+  if (e.tool === 'Skill') {
+    if (errand && isNamed(e.skill, errand.name)) errand.isSeen = true
+    return
+  }
+  const file = /skills[\\/]+([\w-]+)[\\/]+SKILL\.md/i.exec(String(e.file_path ?? e.command ?? ''))?.[1]
+  if (!file) return
+  if (errand && isNamed(file, errand.name)) errand.isSeen = true
+  // /alloff has every session follow the handoff command by reading it.
+  if (!isNamed(file, 'handoff') || me?.handoff?.state === 'running') return
+  const at = (await $.store.get('alloff')) as number | undefined
+  if (at !== undefined && (await $.clock.now()) - at < 1_800_000) await handing($, false)
 }
 
 /** Looks twice a second at what you last asked of this session. */
@@ -655,11 +725,21 @@ export const register: Register = (on: any) => {
     }
     const now = await $.clock.now()
     turnId = e.turnId
-    if (isExpected) {
+    const isErrand = errand !== undefined && !errand.isPlain && commandTurn === undefined && String(e.text ?? '').startsWith('/' + errand.name)
+    if (isErrand) isLet = isHeld
+    const isHanding = now - handingAt < 60_000 && (!isHeld || isLet)
+    handingAt = 0
+    if (isExpected || isErrand || isHanding) {
       isExpected = false
       commandTurn = e.turnId
-      if (isHeld) return next(e)
-    } else if (me && !isHeld) me.handoff = undefined
+      if (me && isHanding) me.handoff = { at: now, state: 'running' }
+      else if (me && !isHeld && me.handoff?.state === 'done') me.handoff = undefined
+      if (isHeld && isLet) return next(e)
+    } else if (me && !isHeld) {
+      wasHanded = me.handoff?.state === 'done' ? me.handoff : undefined
+      didWork = false
+      me.handoff = undefined
+    }
     if (me && isHeld) {
       // Whatever arrived stays in the conversation, unread, until you resume.
       if (me.hold) {
@@ -735,6 +815,7 @@ export const register: Register = (on: any) => {
     if (isHeld && !isLet) return { deny: 'Paused by the user. Stop here; you will be told when to carry on.' }
     const id = e.tool_use_id
     const isMain = main(e)
+    if (isMain) await seen($, e)
     if (HUMAN.has(e.tool)) await wait($, id, e.tool === 'ExitPlanMode' ? 'Has a plan for you to approve' : `Asks: ${String(e.questions?.[0]?.question ?? 'a question')}`)
     else if (isMain && !isPlanTool(e.tool)) {
       const now = await $.clock.now()
@@ -744,7 +825,10 @@ export const register: Register = (on: any) => {
     }
     try {
       const r = await next(e)
-      if (!r?.deny && !r?.isError) noteJob(e, r?.result)
+      if (!r?.deny && !r?.isError) {
+        noteJob(e, r?.result)
+        didWork = true
+      }
       if (isMain && isPlanTool(e.tool) && !r?.deny && !r?.isError) await planTool($, e.tool, e, r?.result).catch((err: unknown) => log($, String(err)))
       return r
     } finally {
@@ -752,6 +836,11 @@ export const register: Register = (on: any) => {
       me.moved = await $.clock.now()
       dirty = true
     }
+  })
+
+  on('skill.prompt', async ($: any, e: any, next: any) => {
+    if (main(e)) await loaded($, e.skill).catch((err: unknown) => log($, String(err)))
+    return next(e)
   })
 
   on('turn.complete', async ($: any, e: any, next: any) => {
@@ -765,6 +854,9 @@ export const register: Register = (on: any) => {
     if (me && commandTurn === e.turnId) {
       commandTurn = undefined
       isLet = false
+      // Claude answered without loading the command: run it the ordinary way, once.
+      if (errand && !errand.isSeen && !errand.isPlain && e.reason === 'answer') plainly($, 'was not loaded')
+      else errand = undefined
       if (me.handoff?.state === 'running') me.handoff.state = e.reason === 'error' ? 'failed' : 'done'
       // Back to a full stop, and checked again.
       if (me.hold) me.hold.isStopped = false
@@ -783,7 +875,10 @@ export const register: Register = (on: any) => {
       me.doing = undefined
       const isOver = me.steps.every(s => s.status === 'done' || s.status === 'skip')
       const lastLine = String(e.answer ?? '').trim().split('\n').pop() ?? ''
-      const isAsk = !e.isAborted && /\?["'”*_)\s]*$/.test(lastLine)
+      // A turn that got nothing done after a handoff leaves the session handed off.
+      if (wasHanded && !didWork && !me.handoff) me.handoff = wasHanded
+      wasHanded = undefined
+      const isAsk = me.handoff?.state !== 'done' && !e.isAborted && /\?["'”*_)\s]*$/.test(lastLine)
       me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver ? 'done' : 'rest'
       me.ask = isAsk ? lastLine.replace(/[*_`#]/g, '').slice(0, 140) : undefined
       try {
@@ -853,7 +948,8 @@ export const register: Register = (on: any) => {
       hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
       run: list => { void press($, list, 'run').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
       handoff: b => void pressHandoff($, b).then(redraw).catch((err: unknown) => log($, String(err))),
-      all: cmd => void runHere($, cmd).then(redraw).catch((err: unknown) => log($, String(err))),
+      // Handed back, so what it sends counts as sent from the press.
+      all: cmd => runHere($, cmd).then(redraw).catch((err: unknown) => log($, String(err))),
       leaveDemo: () => { demoSince = 0; readAt = 0; redraw() },
     })
   })
