@@ -29,7 +29,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.19'
+const VERSION = '0.10.20'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -92,6 +92,10 @@ let wokeAt = 0
 let slept = 0
 let beatAt = 0
 let limitsAt = 0
+/** Whether the app asked for this session's panel lately: only a panel somebody can see reads everybody's records. */
+let renderedAt = 0
+let seenAt = 0
+let lookAt = 0
 /** Many sessions share one store: with five or more alive, or after a refused write, each one reads and writes less often. */
 let alive = 0
 let isSlow = false
@@ -2792,7 +2796,7 @@ async function begin($: any) {
   $.ui.invalidate('ui.render')
   // Sign of life, so a session that was closed mid-step does not look alive.
   $.clock.every(20_000, () => void save($))
-  $.clock.every(500, () => (isSlow && obeys++ % 2 === 1 ? Promise.resolve() : obey($)).catch((err: unknown) => log($, 'pause: ' + String(err))))
+  $.clock.every(500, () => (isSlow && obeys++ % 4 !== 0 ? Promise.resolve() : obey($)).catch((err: unknown) => log($, 'pause: ' + String(err))))
   $.clock.after(300, () => void readApp($).catch((err: unknown) => log($, String(err))))
   // A list the store does not hold yet, such as one begun before this mod ran, is read from the session's own file.
   if (me.steps.length === 0) $.clock.after(100, () => void catchUp($, cwd).catch((err: unknown) => log($, String(err))))
@@ -2817,7 +2821,10 @@ async function begin($: any) {
     if (t - paintAt >= (isSlow ? 2000 : 900)) { paintAt = t; await paint($, t).catch((err: unknown) => log($, 'panel for another: ' + String(err))) }
     if (me && !me.lid && t - askedAt > 5000) void readApp($).catch((err: unknown) => log($, String(err)))
     if (!isShown) return
-    if (demoSince === 0 && t - readAt >= (t < quickUntil || !isSlow ? 900 : 4000)) await readBeats($)
+    const isSeen = seenAt === 1
+    seenAt = 0
+    if (isSeen) lookAt = t
+    if (demoSince === 0 && t - readAt >= (t < quickUntil || !isSlow ? 900 : t - lookAt < 6000 ? 4000 : 20_000)) await readBeats($)
     if (demoSince === 0 && t - limitsAt >= (isSlow ? 5000 : 0)) void ((limitsAt = t), askLimits($, t)).catch((err: unknown) => log($, 'limits: ' + String(err)))
     if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))
     $.ui.invalidate('ui.render')
@@ -3367,6 +3374,8 @@ export const register: Register = (on: any) => {
   on('ui.render', { component: 'Pane' }, async ($: any, e: any, next: any) => {
     if (e.requestId !== PANE) return next(e)
     isShown = true
+    renderedAt = drawnAt > 0 ? drawnAt : renderedAt
+    seenAt = 1
     // The panel is never left empty: when the store is busy or anything else fails, the last drawing stays.
     try {
     if (demoSince === 0 && readAt === 0) await readBeats($).catch((err: unknown) => log($, 'read: ' + String(err)))
