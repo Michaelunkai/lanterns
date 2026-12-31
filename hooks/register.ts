@@ -34,7 +34,7 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.3'
+const VERSION = '0.12.4'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -992,10 +992,18 @@ async function selfNote($: any): Promise<string> {
 }
 
 /** This session has begun a handoff, whoever asked for it: a button, your typing, or /alloff from another session. */
+/** A hand-off ends this session's background work at once: nothing of it runs on, and nothing is waited for. */
+async function stopJobs($: any) {
+  for (const id of [...jobs.keys()]) {
+    const r = await $.tool.call({ tool: 'TaskStop', task_id: id }).catch((err: unknown) => ({ deny: String(err) }))
+    if (!r?.deny) await jobOver($, id).catch(() => undefined)
+  }
+}
 async function handing($: any, isForAll: boolean) {
   const at = await $.clock.now()
   if (isForAll) await put($, 'alloff', at)
   if (!me) return
+  void stopJobs($).catch((err: unknown) => log($, 'jobs at hand-off: ' + String(err)))
   if (turnId === undefined) {
     handingAt = at
     return
@@ -2977,6 +2985,14 @@ export const register: Register = (on: any) => {
     }
     const isErrand = errand !== undefined && !errand.isPlain && commandTurn === undefined && String(e.text ?? '').startsWith('/' + errand.name)
     if (isErrand) isLet = isHeld
+    // Your own /handoff or /alloff, typed or pressed: the reply that runs it is a hand-off from its first moment, whether
+    // or not the app tells of a loaded command. From then on nothing sets this session going again but you.
+    const typed = /^\s*(?:<command-message>\s*|\/)(handoff|alloff)\b/i.exec(String(e.text ?? '')) ?? /<command-name>\s*\/?(handoff|alloff)\s*<\/command-name>/i.exec(String(e.text ?? '').slice(0, 400))
+    if (typed && me && (!isHeld || isLet)) {
+      handingAt = now
+      if (typed[1]!.toLowerCase() === 'alloff') await put($, 'alloff', now).catch(() => undefined)
+      void stopJobs($).catch((err: unknown) => log($, 'jobs at hand-off: ' + String(err)))
+    }
     const isHanding = now - handingAt < 60_000 && (!isHeld || isLet)
     handingAt = 0
     if (isExpected || isErrand || isHanding) {
