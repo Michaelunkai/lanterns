@@ -30,6 +30,10 @@ The very first install is the exception: start a new session in the Code tab, an
 Remove-Item "$HOME\.claude\skills\lanterns" -Recurse
 ```
 
+## If a new version does not show
+
+A session takes a new version when its reply ends, or with your next message. The bottom of the panel names the version it runs, how many running sessions have it, and the reason if a newer one is not there: no answer from GitHub, a release that did not load, or a copy outside the skills folder. **Try again** looks once more at once.
+
 ## Buttons
 
 Every card has **Archive**, **handoff** and **Pause** (or **Resume**), in every state.
@@ -81,7 +85,7 @@ The switch at the bottom of the panel, or `/lanterns detail off`, turns both off
 
 - `/lanterns`: open the panel
 - `/lanterns demo`: sample sessions
-- `/lanterns check`: copy a short check of the panel, with states and counts and no names or text
+- `/lanterns check`, or **Copy check** at the bottom: copy which parts have really worked on this computer, when, what failed and why, and what was not tried yet. It has no names, folders or chat text, and it tries nothing out on your sessions
 - `/lanterns auto off` / `auto on`: stop or start opening by itself
 - `/lanterns detail off` / `detail on`: stop or start asking sessions for detailed steps
 - `/lanterns forget`: erase what it learned about your pace

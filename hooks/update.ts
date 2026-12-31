@@ -14,9 +14,11 @@ export type Manifest = { name: string; version: string; engine: string; news: st
 export type Signed = { manifest: string; signature: string }
 export type Bundle = Signed & { files: Record<string, string> }
 export type Progress = {
-  /** When to look next, and how many looks in a row went wrong. */
+  /** When to look next, when a look last went well, and how many in a row went wrong, and why. */
   next: number
+  looked?: number
   fails?: number
+  err?: string
   /** The commit that was looked at last. */
   seen?: string
   /** placing: its files are being written. trying: the entry is swapped, and no session has reported on it yet. */

@@ -599,3 +599,14 @@ test('pressed in an idle session, that one goes last and everything else first',
   const w = new World(); w.oldOnes = many(30, w); const panel = await w.boot('panel'); await w.advance(8000)
   await panel.press('sweep'); await w.advance(10_000); expect(w.archived.length).toBe(31); expect(w.archived.at(-1)).toBe('panel')
 }, 60_000)
+
+// ---- the check ----
+test('the check says what has worked here, what failed and what was not tried, without a name or a word of a chat', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); a.title = 'Secret title'; await a.speak('A private sentence'); await busy(w, 'b'); await w.advance(3000)
+  await panel.press('hold-b'); await w.advance(5000); await panel.press('hold-b'); await w.advance(8000); await panel.type('a', 'Hidden demand'); await w.advance(20_000)
+  await panel.press('check'); for (let i = 0; i < 50; i++) await w.advance(100); let t = w.copied.at(-1)!
+  expect(t).toMatch(/8 Pause: worked at/); expect(t).toMatch(/8 Resume: worked at/); expect(t).toMatch(/14 Adding a demand: worked at/); expect(t).toContain('31 Archive one: not tried yet'); expect(t).toMatch(/buttons on (\d) cards: Archive \1, handoff \1, Pause or Resume \1/)
+  expect(t).not.toMatch(/Secret|private|Hidden|C:/); expect(t.length).toBeLessThan(3500)
+  w.noArchive = 'the "Secret title" in C:\\x\\a is locked'; await panel.press('arch-b'); await w.advance(20_000); await panel.press('check'); for (let i = 0; i < 50; i++) await w.advance(100); t = w.copied.at(-1)!
+  expect(t).toMatch(/31 Archive one: failed at \d+:\d+: /); expect(t).not.toMatch(/Secret|C:/); expect(await panel.text()).toContain('Not working on this computer yet')
+}, 60_000)

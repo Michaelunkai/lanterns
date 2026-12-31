@@ -30,7 +30,7 @@ function release(files: Files, v: string, o: { key?: typeof pair; engine?: strin
   return (url: string) => (url.endsWith('/info/refs?service=git-upload-pack') ? { ok: true, status: 200, text: `001e# service=git-upload-pack\n0000015a${head} HEAD\0multi_ack\n003d${head} refs/heads/main\n0000` } : url.endsWith(`/${head}/release/latest.json`) ? { ok: true, status: 200, text: JSON.stringify({ manifest, signature }) } : url.endsWith(`/${head}/release/lanterns.json`) ? { ok: true, status: 200, text: JSON.stringify({ manifest, signature, files: sent }) } : { ok: false, status: 404, text: '' })
 }
 /** Two sessions at work and one at rest on version `v`, in a folder that loads again when its entry changes. */
-async function start(v = '1.0.0', o: { breaks?: boolean } = {}) {
+async function start(v = '1.0.0', o: { isLate?: boolean } = {}) {
   const w = new World()
   w.mod = new Map(Object.entries(build(v)))
   let n = 0
@@ -47,7 +47,12 @@ async function start(v = '1.0.0', o: { breaks?: boolean } = {}) {
     dir = lay()
     swaps.push(JSON.parse(w.mod!.get('.claude-plugin/plugin.json')!).version)
     // As documented: a session that takes messages loads the change by itself. One that cannot be loaded leaves the old code in charge.
-    for (const p of w.procs.values()) if (p.alive) w.after(400, () => void p.update(dir).catch(() => 0))
+    // Late: only once its reply has ended, and one at rest only with its next message.
+    for (const p of w.procs.values()) if (p.alive) {
+      const seen = p.prompts.length, rested = !p.turn, mine = dir
+      const go = () => { if (mine !== dir || !p.alive) return; if (!o.isLate || (rested ? p.prompts.length > seen : !p.turn)) void p.update(dir).catch(() => 0); else w.after(300, go) }
+      w.after(400, go)
+    }
   }
   const a = await w.boot('a'), b = await w.boot('b'), c = await w.boot('c')
   w.web = release(build(v), v)
@@ -107,10 +112,9 @@ test('a release that does not load is taken back, the old one goes on and says s
   await w.advance(75_000)
   expect(on('a')).toBe('1.0.0')
   if (a.turn) { a.turn.isAborted = true; a.turn.stop?.() }
-  await w.advance(1000)
-  await w.advance(20_000)
+  await w.advance(21_000)
   void a.say('Go on')
-  await w.advance(60_000)
+  await w.advance(8000); await a.finish('Done.'); await w.advance(40_000); void a.say('More'); await w.advance(20_000)
   expect(swaps).toEqual(['1.0.1', '1.0.0'])
   expect(a.turn).toBeDefined()
   expect(await a.text()).toContain('1.0.1 was not taken')
@@ -148,4 +152,31 @@ test('turned off, nothing is fetched; and versions compare as numbers', async ()
   expect(isNewer('0.10.0', '0.9.9')).toBe(true)
   expect(isNewer('0.7.0', '0.7.0')).toBe(false)
   expect(await readManifest('{"manifest":"{}","signature":"ab"}', '0.1.0')).toContain('signature')
+})
+
+test('long replies that go on for half an hour do not make a good release look broken: each session takes it when its reply ends', async () => {
+  const { w, a, b, c, on, swaps } = await start('1.0.0', { isLate: true })
+  w.web = release(build('1.0.1'), '1.0.1')
+  await w.advance(1_800_000)
+  expect(swaps).toEqual(['1.0.1']); expect(on('a')).toBe('1.0.0'); expect(a.turn).toBeDefined()
+  expect(await a.text()).toContain('takes it when its reply ends')
+  await a.finish('Done.'); await w.advance(8000); expect(on('a')).toBe('1.0.1')
+  await b.finish('Done too.'); await w.advance(8000); expect(on('b')).toBe('1.0.1')
+  void c.say('Hello'); await w.advance(8000); expect(on('c')).toBe('1.0.1'); expect(swaps).toEqual(['1.0.1'])
+})
+test('a still newer release takes the place of one that nobody has loaded yet', async () => {
+  const { w, a, on, swaps } = await start('1.0.0', { isLate: true })
+  w.web = release(build('1.0.1'), '1.0.1'); await w.advance(120_000)
+  w.web = release(build('1.0.2'), '1.0.2'); await w.advance(400_000)
+  expect(swaps).toEqual(['1.0.1', '1.0.2']); await a.finish('Done.'); await w.advance(8000); expect(on('a')).toBe('1.0.2')
+})
+test('installed by hand while an update waits: the next one still comes', async () => {
+  const { w, on } = await start('1.0.0')
+  w.store.set('upd', { v: { next: 0, state: 'trying', from: '0.9.0', to: '0.9.5', at: w.now - 9000 }, n: 99 })
+  w.web = release(build('1.0.1'), '1.0.1'); await w.advance(130_000); expect(on('a')).toBe('1.0.1')
+})
+test('when GitHub does not answer, the panel says so and Try again works', async () => {
+  const { w, a, on } = await start('1.0.0')
+  w.web = () => ({ ok: false, status: 503, text: '' }); await w.advance(400_000); expect(await a.text()).toContain('New versions cannot be read right now: the server answered 503')
+  w.web = release(build('1.0.1'), '1.0.1'); await a.press('look-now'); await w.advance(60_000); expect(on('a')).toBe('1.0.1')
 })

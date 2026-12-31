@@ -37,6 +37,10 @@ export type Model = {
   /** What arrived with this version, until you have seen it. */
   news: string
   updated?: { v: string; at: number; isBack?: boolean; why?: string }
+  /** How the last look for a new version went. */
+  looking?: { at?: number; fails: number; err?: string; state?: string; to?: string; isOut: boolean }
+  /** Parts whose last try on this computer failed, with the reason. */
+  broken: string[]
   /** What planning has used so far, as reported by the model. */
   plans?: { n: number; in: number; out: number }
   /** Demands whose session has gone. */
@@ -68,6 +72,8 @@ export type Acts = {
   seen: () => void
   look: () => void
   leaveDemo: () => void
+  check: () => void
+  lookNow: () => void
   hold: (list: Beat[]) => void
   run: (list: Beat[]) => void
   handoff: (b: Beat) => void
@@ -566,6 +572,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const olds = mods.filter(b => b.app?.split('@')[0] !== m.version).length
   const running = `Lanterns ${m.version}${mods.length === 0 ? '' : olds === 0 ? `, in ${mods.length === 1 ? 'the one running session' : `all ${mods.length} running sessions`}` : `, in ${mods.length - olds} of ${mods.length} running sessions. The others switch by themselves, at the latest with their next message`}.`
 
+  const l_ = m.looking
+  // Why a newer version is not here, in plain words.
+  const blocked = !m.isUpdating || !l_ ? ''
+    : l_.isOut ? 'This copy does not stand in your skills folder, so it cannot update itself. Run the install line once.'
+    : l_.state === 'trying' && l_.to && l_.to !== m.version ? `Lanterns ${l_.to} is in place. This session takes it when its reply ends, or with your next message.`
+    : l_.fails > 1 ? `New versions cannot be read right now: ${l_.err ?? 'no answer'}.`
+    : m.updated?.isBack ? `${m.updated.v === '?' ? 'The newest version' : m.updated.v} was not taken: ${m.updated.why ?? 'it did not load'}. ${m.version} goes on.` : ''
   const lost = m.lost.length > 0 && Box({
     flexDirection: 'column', backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', rowGap: 'xs',
     children: [
@@ -599,10 +612,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         Box({ flexShrink: 0, children: [pill('fine', m.isFine ? 'Turn off' : 'Turn on', acts.fine)] }),
       ]),
       T(proof, { size: 'caption', color: c.faint }),
+      ...(m.broken.length > 0 ? [col([T('Not working on this computer yet', { size: 'footnote', weight: 'semibold', color: c.ask }), ...m.broken.map(x => T(x, { size: 'caption', color: c.text }))], { backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', rowGap: 'xs' })] : []),
       row([
-        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T([running, m.isUpdating ? 'New versions install themselves.' : 'New versions do not install themselves.', m.updated && !m.updated.isBack ? `Updated to ${m.updated.v} at ${clock(m.updated.at)}.` : m.updated?.isBack && m.updated.v !== '?' ? `${m.updated.v} was not taken: ${m.updated.why ?? 'it did not load'}. ${m.version} goes on.` : ''].filter(Boolean).join(' '), { size: 'caption', color: c.faint })] }),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T([running, m.isUpdating ? 'New versions install themselves.' : 'New versions do not install themselves.', m.updated && !m.updated.isBack ? `Updated to ${m.updated.v} at ${clock(m.updated.at)}.` : ''].filter(Boolean).join(' '), { size: 'caption', color: c.faint })] }),
         Box({ flexShrink: 0, children: [pill('updates', m.isUpdating ? 'Turn off' : 'Turn on', acts.updates)] }),
       ]),
+      blocked !== '' && row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(blocked, { size: 'caption', color: c.ask })] }), Box({ flexShrink: 0, children: [pill('look-now', 'Try again', acts.lookNow)] })]),
+      row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T('Copies which parts have worked on this computer, with no names or chat text.', { size: 'caption', color: c.faint })] }), Box({ flexShrink: 0, children: [pill('check', 'Copy check', acts.check)] })]),
       m.newer !== '' && T(`Lanterns ${m.newer} is installed but has not loaded in this session. Send a message here, or type /reload-plugins.`, { size: 'caption', color: c.ask }),
     ].filter(Boolean),
   })

@@ -11,7 +11,8 @@ import { again, byAge, demandText, FINE_STEPS, firstFigure, isDue, isKept, isKey
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
 import { applyTool, isPlanTool } from './plan'
-import { doing } from './words'
+import { isBroken, noted, PARTS, wordFor, type Proof } from './proof'
+import { clock, doing } from './words'
 import { draw, type Model } from './view'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
@@ -19,7 +20,7 @@ import { appId, isApp, isAtWork, roster, rowsOf, STALE, verdictOf, type AppHold,
 import { demoBeats, demoLearned } from './demo'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.9.0'
+const VERSION = '0.9.1'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -70,6 +71,7 @@ let onDisk = ''
 let isStale = false
 /** Updates by themselves: on unless you turn them off. */
 let isUpdating = true
+let isInstalled_ = true
 let progress: Progress = { next: 0 }
 let isPlacing = false
 let newsSeen = ''
@@ -87,6 +89,8 @@ let sweeping: { done: number; of: number } | undefined
 let undo: Undo | undefined
 let isUndoing = false
 let missedAt = 0
+/** When the present reply began, for telling an update that does not load from one that waits for the reply to end. */
+let beganAt = 0
 let diskAt = 0
 let idleSince = 0
 const HERE = '?'
@@ -239,6 +243,97 @@ async function go($: any, id: string) {
   await save($)
 }
 
+// ---------- what has worked here ----------
+
+/** Notes that a part has done its job on this computer, or why it did not. */
+async function prove($: any, part: string, why?: string) {
+  const now = await $.clock.now()
+  for (let i = 0; i < 4; i++) {
+    const c = await $.store.get('proof', { isVersioned: true })
+    const next = noted((c?.value as Proof | undefined) ?? {}, part, now, why)
+    if ((await $.store.set('proof', next, { ifVersion: c?.version ?? 0 }))?.isSet === false) continue
+    proof = next
+    return
+  }
+}
+/** Watches this session once a second and notes what came of your presses in it. */
+async function witness($: any, now: number) {
+  if (!me) return
+  const mine = demands.get(me.id) ?? []
+  const is = {
+    held: me.hold?.isStopped === true, stuck: me.hold?.stuck, hand: me.handoff?.state, want: me.want && !me.want.no ? { ...me.want } : undefined, no: me.want?.no,
+    in: mine.filter(d => ['taken', 'listed', 'done'].includes(d.state)).map(d => d.id), bad: mine.filter(d => d.state === 'failed' || d.isUnsure).map(d => d.id), planned: mine.filter(d => d.plan === 'done').map(d => d.id), unplanned: mine.filter(d => d.plan === 'none' && !d.isOld).map(d => d.id),
+  }
+  const was = witnessed
+  witnessed = is
+  if (!was) return isTakenOver ? prove($, 'live') : undefined
+  if (is.held && !was.held) await prove($, 'pause')
+  if (is.stuck && is.stuck !== was.stuck && me.hold && now - me.hold.at > 20_000) await prove($, 'pause', String(is.stuck))
+  if (was.held && !me.hold) resumedAt = now
+  if (resumedAt && turnId !== undefined) { resumedAt = 0; await prove($, 'resume') }
+  if (resumedAt && now - resumedAt > 60_000) { resumedAt = 0; await prove($, 'resume', 'no reply began within a minute') }
+  if (is.hand !== was.hand && is.hand === 'done') await prove($, 'handoff')
+  if (is.hand !== was.hand && (is.hand === 'failed' || is.hand === 'missing')) await prove($, 'handoff', is.hand === 'missing' ? 'there is no such command' : 'the command did not run')
+  for (const what of ['model', 'effort'] as const) {
+    if (was.want?.[what] && !me.want) await prove($, what)
+    if (is.no && !was.no && me.want?.[what]) await prove($, what, is.no)
+  }
+  const fresh = (a: string[], b: string[]) => a.some(x => !b.includes(x) && mine.some(d => d.id === x && now - d.at < 3_600_000))
+  if (fresh(is.in, was.in)) await prove($, 'demand')
+  if (fresh(is.bad, was.bad)) await prove($, 'demand', mine.find(d => is.bad.includes(d.id))?.why ?? 'nothing confirmed that it arrived')
+  if (fresh(is.planned, was.planned)) await prove($, 'plan')
+  if (isFine && fresh(is.unplanned, was.unplanned)) await prove($, 'plan', 'the small model gave no plan')
+}
+let proof: Proof = {}
+let witnessed: { held: boolean; stuck?: unknown; hand?: string; want?: Want; no?: string; in: string[]; bad: string[]; planned: string[]; unplanned: string[] } | undefined
+let resumedAt = 0
+/** The panel as it was last drawn, to count what really stands on it. */
+let drawn: unknown
+/** What a paste to Claude needs: states, counts and times. No names, no folders, no text of yours. */
+async function report($: any): Promise<string> {
+  await readApp($)
+  const now = await $.clock.now()
+  proof = ((await $.store.get('proof')) as Proof | undefined) ?? proof
+  const w = world(now)
+  const cards = cardsNow(now)
+  const ids = new Set(cards.map(b => b.id))
+  const engine = String((await $.session.version().catch(() => undefined))?.base ?? '?')
+  const live = w.beats.filter(b => now - b.at <= STALE && b.app)
+  const versions = new Map<string, number>()
+  for (const b of live) { const v = b.app!.split('@')[0]!; versions.set(v, (versions.get(v) ?? 0) + 1) }
+  const found = new Set<string>()
+  const walk = (x: any): void => { if (x?.props?.key !== undefined) found.add(String(x.props.key)); if (Array.isArray(x?.children)) x.children.forEach(walk); if (Array.isArray(x?.props?.children)) x.props.children.forEach(walk) }
+  walk(drawn)
+  const keys = [...found]
+  const n = (p: string) => keys.filter(k => k.startsWith(p)).length
+  const has = (k: string) => keys.includes(k)
+  const boxes = n('box-')
+  const low = cards.filter(b => { if (!b.due) return false; const l = leftOf(b.due, reading(b, now)); return l.total + 1000 < Object.values(l.steps).reduce((x, y) => x + y, 0) }).length
+  const p = progress
+  const ago = (t: number | undefined) => (t === undefined ? 'never' : `${Math.round((now - t) / 1000)}s ago`)
+  const wk = limits.find(l => l.kind === 'seven_day')
+  const own = isInstalled($)
+  return [
+    `Lanterns ${VERSION} check, ${platform}, Claude Code ${engine}, ${clock(now)}`,
+    `21 versions in running sessions: ${[...versions].map(([v, k]) => `${v} x${k}`).join(', ') || 'none'}; sessions without the panel: ${cards.filter(b => b.ver === undefined).length}; on the disk ${onDisk || 'unread'}`,
+    `22 updates: ${isUpdating ? 'on' : 'off'}${own ? '' : ', but this copy is not in the skills folder'}, looked ${ago(p.looked)}, failed looks ${p.fails ?? 0}${p.err ? ` (${p.err})` : ''}, state ${p.state ?? 'none'}${p.to ? ` ${p.from} to ${p.to}` : ''}${p.last ? `, last ${p.last.v} ${p.last.isBack ? `not taken: ${p.last.why}` : 'taken'} ${ago(p.last.at)}` : ''}${p.bad?.length ? `, turned down ${p.bad.join(' ')}` : ''}`,
+    `1-3 panel: ${boxes} cards drawn, ${cards.length} expected; app list ${lastAnswer.replace(/[^\w ,.:()'-]/g, ' ')}; opens by itself ${isAuto ? 'on' : 'off'}`,
+    `buttons on ${boxes} cards: Archive ${n('arch-')}, handoff ${n('hand-')}, Pause or Resume ${n('hold-')}, add field ${n('add-')}; at the top: pause all ${has('all') ? 'yes' : 'no'}, alloff ${has('all-alloff') ? 'yes' : 'no'}, handall ${has('all-handall') ? 'yes' : 'no'}, archive all ${has('sweep') ? 'yes' : 'no'}`,
+    `4-6 minutes: ${cards.filter(b => b.due).length} of ${cards.length} cards have a clock, ${low} below their own steps; learned from ${learned.steps.length} steps, ${learned.turns.length} replies`,
+    `18 model known on ${cards.filter(b => b.model).length}, effort on ${cards.filter(b => b.effort).length} of ${cards.length}`,
+    `24 messages shown on ${n('said-') || cards.filter(b => b.says?.length).length} of ${cards.length} cards`,
+    `25-26 weekly limit: ${wk ? `${wk.pct}% used, heard ${ago(wk.at)}, reset time ${wk.resets ? 'known' : 'missing'}` : 'no figure yet'}`,
+    ...PARTS.map(([no, part, name]) => `${no} ${name}: ${wordFor(proof[part], clock)}`),
+    `cards: ${cards.map(b => `${b.state}${b.steps.length ? ` ${b.steps.filter(x => x.status === 'done').length}/${b.steps.length}` : ' no list'}${b.jobs?.length ? ` jobs ${b.jobs.length}` : ''} v${b.app?.split('@')[0] ?? 'none'}`).join('; ') || 'none'}`,
+    `app: ${(w.rows ?? []).filter(isAtWork).length} at work of ${(w.rows ?? []).length} open; records ${w.beats.length}, off the panel ${w.beats.filter(b => !ids.has(b.id)).length}; own id ${me?.lid ? 'known' : 'missing'}; demands ${[...demands.values()].flat().map(d => d.state).join(' ') || 'none'}`,
+  ].join('\n')
+}
+async function copyReport($: any) {
+  const text = await report($)
+  const did = await $.ui.copy({ text }).catch(() => undefined)
+  $.ui.toast(did?.isCopied === false || did === undefined ? 'It could not reach the clipboard.' : 'Copied the check. Paste it to Claude.')
+}
+
 // ---------- updates by themselves ----------
 
 const rootOf = ($: any) => slash(String($.plugin.root))
@@ -254,16 +349,20 @@ async function setProgress($: any, fn: (p: Progress) => Progress | undefined): P
 }
 /** Runs every few seconds in each session. Which one does the work is settled in the store. */
 async function keepCurrent($: any) {
+  isInstalled_ = isInstalled($)
   if (isRetired || isPlacing || !isInstalled($)) return
   const now = await $.clock.now()
   progress = ((await $.store.get('upd')) as Progress | undefined) ?? progress
+  // Installed by hand meanwhile, or by a version that is gone: that try is over.
+  if (progress.state === 'trying' && VERSION !== progress.to && VERSION !== progress.from && now - progress.at! > 5000) await setProgress($, p => (p.state === 'trying' ? { ...p, state: undefined, seen: undefined } : undefined))
   if (progress.state === 'trying') {
     if (VERSION === progress.to) return settled($, now)
-    // A session that has taken a message since and still runs the old code shows that the new one does not load.
-    if (VERSION === progress.from && turnedAt > progress.at! + 20_000 && now - (missedAt ||= now) > 10_000) await giveUp($, now, 'it did not load')
-    return
+    // Claude Code loads changed code when a reply ends. So only a whole reply, begun and ended since, with the old code still
+    // here, shows that the new one does not load. A long reply that began before says nothing.
+    if (VERSION === progress.from && missedAt > progress.at! && now - missedAt > 20_000) return giveUp($, now, 'it did not load')
+    // Where nobody has written for long, a still newer one may take its place.
+    if (now - progress.at! < 180_000) return
   }
-  missedAt = 0
   const isStuck = progress.state === 'placing' && now - progress.at! > 20_000
   if (!isUpdating || (now < progress.next && !isStuck) || (progress.state === 'placing' && !isStuck)) return
   if (!(await setProgress($, p => (p.next === progress.next && p.at === progress.at ? { ...p, next: now + EVERY } : undefined)))) return
@@ -271,6 +370,7 @@ async function keepCurrent($: any) {
     const refs = await $.http.fetch(REFS)
     const head = refs.ok ? headIn(refs.text) : undefined
     if (!head) throw new Error(`the server answered ${refs.status}`)
+    await noteLook($, now)
     if (head === progress.seen && !isStuck) return
     const got = await $.http.fetch(`${FILES}${head}/release/latest.json`)
     if (!got.ok) throw new Error(`the server answered ${got.status}`)
@@ -280,6 +380,7 @@ async function keepCurrent($: any) {
       await setProgress($, p => ({ ...p, seen: head, fails: 0, state: undefined, ...(/not newer/.test(m) ? {} : { last: { v: '?', at: now, isBack: true, why: m } }) }))
       return
     }
+    if (progress.state === 'trying' && m.version === progress.to) return
     if (progress.bad?.includes(m.version)) return void (await setProgress($, p => ({ ...p, seen: head })))
     const engine = String((await $.session.version().catch(() => undefined))?.base ?? '')
     if (engine && isNewer(m.engine, engine)) return void (await setProgress($, p => ({ ...p, seen: head, last: { v: m.version, at: now, isBack: true, why: `it needs Claude Code ${m.engine}` } })))
@@ -295,22 +396,32 @@ async function keepCurrent($: any) {
   } catch (err) {
     log($, 'update: ' + String(err))
     // The further apart, the more often it went wrong, so a server that is busy is left in peace.
-    await setProgress($, p => (p.state === 'trying' ? undefined : { ...p, state: undefined, fails: (p.fails ?? 0) + 1, next: now + Math.min(30, 2 ** (p.fails ?? 0)) * 60_000 }))
+    await setProgress($, p => (p.state === 'trying' ? undefined : { ...p, state: undefined, err: String(err).replace(/^Error: /, '').slice(0, 100), fails: (p.fails ?? 0) + 1, next: now + Math.min(30, 2 ** (p.fails ?? 0)) * 60_000 }))
   } finally {
     isPlacing = false
   }
+}
+async function noteLook($: any, now: number) {
+  await setProgress($, p => ({ ...p, looked: now, err: undefined }))
+}
+/** Your press: whatever was turned down before is looked at again, now. */
+async function lookNow($: any) {
+  await setProgress($, p => (p.state === 'trying' || p.state === 'placing' ? undefined : { ...p, bad: undefined, seen: undefined, fails: 0, next: 0 }))
+  await keepCurrent($)
 }
 /** The new version runs: this says so, once, and clears away what it replaced. */
 async function settled($: any, now: number) {
   const { from, to } = progress
   if (!(await setProgress($, p => (p.state === 'trying' && p.to === to ? { ...p, state: undefined, last: { v: to!, at: now } } : undefined)))) return
   log($, `updated from ${from} to ${to}`)
+  await prove($, 'update')
   // Sessions still on the old code may read their files once more, so those stay for a while.
   $.clock.after(600_000, () => void tidy($, rootOf($), [VERSION]).catch((err: unknown) => log($, 'tidy: ' + String(err))))
 }
 async function giveUp($: any, now: number, why: string) {
   const { from, to } = progress
   if (!from || !to || !(await setProgress($, p => (p.state === 'trying' && p.to === to ? { ...p, state: undefined, bad: [...(p.bad ?? []), to].slice(-20), last: { v: to, at: now, isBack: true, why } } : undefined)))) return
+  await prove($, 'update', `${to} ${why}`)
   await takeBack($, rootOf($), from)
 }
 
@@ -557,7 +668,7 @@ function plainly($: any, why: string) {
 }
 
 async function loaded($: any, skill: unknown) {
-  if (errand && isNamed(skill, errand.name)) errand.isSeen = true
+  if (errand && !errand.isSeen && isNamed(skill, errand.name)) { errand.isSeen = true; void prove($, errand.cmd).catch(() => undefined) }
   if (isNamed(skill, 'alloff')) await handing($, true)
   else if (isNamed(skill, 'handoff')) await handing($, false)
 }
@@ -565,12 +676,12 @@ async function loaded($: any, skill: unknown) {
 /** Signs in a tool call that a command was loaded. A skill's file read by hand counts as loading it. */
 async function seen($: any, e: any) {
   if (e.tool === 'Skill') {
-    if (errand && isNamed(e.skill, errand.name)) errand.isSeen = true
+    if (errand && !errand.isSeen && isNamed(e.skill, errand.name)) { errand.isSeen = true; void prove($, errand.cmd).catch(() => undefined) }
     return
   }
   const file = /skills[\\/]+([\w-]+)[\\/]+SKILL\.md/i.exec(String(e.file_path ?? e.command ?? ''))?.[1]
   if (!file) return
-  if (errand && isNamed(file, errand.name)) errand.isSeen = true
+  if (errand && !errand.isSeen && isNamed(file, errand.name)) { errand.isSeen = true; void prove($, errand.cmd).catch(() => undefined) }
   // /alloff has every session follow the handoff command by reading it.
   if (!isNamed(file, 'handoff') || me?.handoff?.state === 'running') return
   const at = (await $.store.get('alloff')) as number | undefined
@@ -697,6 +808,8 @@ async function pressArchive($: any, b: Beat) {
       await $.clock.sleep(700)
       no = await archiveFar($, lid)
     }
+    if (no !== undefined) await prove($, 'archive', no)
+    else await prove($, 'archive')
     if (no !== undefined) return tell($, `"${b.title}" was not archived: ${no}.${isOn ? ' Its work is stopped, and Resume starts it again.' : ''}`, true)
     if (b.id !== me?.id) await noteUndo($, [{ lid, title: b.title, recs }], await $.clock.now())
     rows = rows?.filter(r => r.lid !== lid)
@@ -793,6 +906,8 @@ async function sweep($: any) {
     const total = gone.length + (isOwnIdle && !isShort ? 1 : 0)
     const parts = [n('running') + (me && !isOwnIdle && (turnId !== undefined || jobs.size > 0 || helpers.size > 0) ? 1 : 0), n('paused') + (isHeld ? 1 : 0), n('asks') + (me?.state === 'ask' ? 1 : 0), n('unread')]
     const said = [parts[0] ? `${parts[0]} running` : '', parts[1] ? `${parts[1]} paused` : '', parts[2] ? `${parts[2]} waiting for you` : '', parts[3] ? `${parts[3]} it could not ${refusals.length ? `archive (${refusals[0]})` : 'read'}` : ''].filter(Boolean)
+    if (gone.length > 0) await prove($, 'sweep')
+    else if (isShort || refusals.length > 0) await prove($, 'sweep', refusals[0] ?? 'the app gave no list')
     if (gone.length > 0 || isOwnIdle) await noteUndo($, isOwnIdle && !isShort ? [...gone, { lid: me!.lid!, title: me!.title }] : gone, await $.clock.now())
     for (const g of gone) {
       verdicts.set(g.lid, { word: 'gone', at: await $.clock.now() })
@@ -1545,6 +1660,7 @@ async function readBeats($: any) {
   isFine = (await $.store.get('fine')) !== false
   limits = ((await $.store.get('lim')) as Limit[] | undefined) ?? limits
   undo = (await $.store.get('undo')) as Undo | undefined
+  proof = ((await $.store.get('proof')) as Proof | undefined) ?? proof
   isUpdating = (await $.store.get('updates')) !== false
   newsSeen = String((await $.store.get('newsSeen')) ?? '')
   used = ((await $.store.get('used')) as string[] | undefined) ?? used
@@ -1908,7 +2024,8 @@ function modelNow(now: number): Model {
   drawnAt = now
   const choices = (b: { model?: string }) => offer(said, [...new Set([...used, ...(b.model ? [b.model] : [])])], refused)
   const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
-  const common = { now, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
+  const common = { now, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
+    broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   const beats = cardsNow(now).map(b0 => {
     const c = b0.due ? undefined : clocks.get(b0.id)
@@ -2060,6 +2177,7 @@ async function begin($: any) {
     beatAt = t
     // The earlier copy may still write once while it finishes: this one has the last word.
     if (dirty || (isTakenOver && t - loadedAt < 30_000)) await save($, !dirty)
+    await witness($, t)
     if (t - diskAt > 10_000) {
       diskAt = t
       const text = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).catch(() => '')
@@ -2117,6 +2235,7 @@ export const register: Register = (on: any) => {
       return next(e)
     }
     turnId = e.turnId
+    beganAt = now
     hasInput = true
     const added = (demands.get(me?.id ?? '') ?? []).find(d => isOpenDemand(d) && String(e.text ?? '').includes(markOf(d)))
     if (added) takenIn.set(added.id, e.turnId)
@@ -2337,6 +2456,8 @@ export const register: Register = (on: any) => {
       return next(e)
     }
     if (e.turnId === turnId || turnId === HERE) turnId = undefined
+    // Begun after an update was put in place, and ended: by now the new code should be here.
+    if (progress.state === 'trying' && beganAt > progress.at! + 5000) missedAt = await $.clock.now()
     if (me?.want?.model && e.reason === 'error' && !isSame(base.model, me.want.model)) me.want = { at: me.want.at, isTold: true, no: `The reply failed on ${modelLabel(me.want.model)}, so it is back on ${modelLabel(base.model)}` }
     if (me && commandTurn === e.turnId) {
       commandTurn = undefined
@@ -2439,20 +2560,7 @@ export const register: Register = (on: any) => {
       return {}
     }
     if (a === 'check') {
-      await readApp($)
-      const now = await $.clock.now()
-      const w = world(now)
-      const shown = new Set(roster(w).show.map(b => b.id))
-      // States and counts only: no names, no folders, no text of yours.
-      const lines = [
-        `Lanterns ${VERSION}, on the disk ${onDisk || 'unread'}, ${isTakenOver ? 'took over live' : 'loaded at the start'}, ${platform}, app list: ${lastAnswer.replace(/[^\w ,.:()'-]/g, ' ')}, own id ${me?.lid ? 'known' : 'missing'}`,
-        ...(w.rows ?? []).map((r, i) => `app ${i + 1}: ${r.state || '-'}${r.isRunning ? ' running' : ''}, record ${w.beats.some(b => b.lid === r.lid) ? 'yes' : 'no'}`),
-        ...w.beats.map((b, i) => `record ${i + 1}: v${b.ver ?? 1} ${b.state}, seen ${Math.round((now - b.at) / 1000)}s ago, ${b.lid ? (w.rows?.some(r => r.lid === b.lid) ? 'in list' : verdicts.get(b.lid)?.word ?? 'not in list') : 'no app id'}, ${b.steps.length} steps, ${b.due ? 'clock' : 'no clock'}, ${b.model ? 'model known' : 'no model'}, ${b.effort ?? 'no effort'}, ${b.want ? 'change waiting' : 'no change'}, ${shown.has(b.id) ? 'shown' : 'hidden'}${b.id === me?.id ? ', this one' : ''}`),
-        `demands: ${[...demands.values()].flat().map(d => `${d.state}${d.isUnsure ? ' unsure' : ''} plan ${d.plan}${d.tries ? ` tries ${d.tries}` : ''}`).join('; ') || 'none'}; plans: ${plans ? `${plans.n}, about ${Math.round((plans.in + plans.out) / plans.n)} tokens each` : 'none yet'}`,
-        `learned: ${learned.steps.length} steps, ${learned.turns.length} replies; app names ${said.length} models; detail ${isFine ? 'on' : 'off'}`,
-      ].slice(0, 80)
-      const did = await $.ui.copy({ text: lines.join('\n') }).catch(() => undefined)
-      $.ui.toast(did?.isCopied === false || did === undefined ? 'It could not reach the clipboard.' : 'Copied a short check of the panel. Paste it to Claude.')
+      await copyReport($)
       return {}
     }
     demoSince = a === 'demo' ? await $.clock.now() : 0
@@ -2474,7 +2582,7 @@ export const register: Register = (on: any) => {
     isShown = true
     if (demoSince === 0 && readAt === 0) await readBeats($)
     const redraw = () => $.ui.invalidate('ui.render')
-    return draw($.ui.resolve(e), modelNow(await $.clock.now()), e.props.bodyColumns ?? 50, e.props.placement, {
+    drawn = draw($.ui.resolve(e), modelNow(await $.clock.now()), e.props.bodyColumns ?? 50, e.props.placement, {
       toggle: id => { open = open === id ? '' : id; void keep($); redraw() },
       jump: b => void jump($, b),
       add: (b, text) => void pressDemand($, b, text).then(redraw).catch((err: unknown) => log($, String(err))),
@@ -2496,6 +2604,9 @@ export const register: Register = (on: any) => {
       // Handed back, so what it sends counts as sent from the press.
       all: cmd => runHere($, cmd).then(redraw).catch((err: unknown) => log($, String(err))),
       leaveDemo: () => { demoSince = 0; readAt = 0; redraw() },
+      check: () => void copyReport($).catch((err: unknown) => log($, String(err))),
+      lookNow: () => void lookNow($).then(redraw).catch((err: unknown) => log($, String(err))),
     })
+    return drawn
   })
 }
