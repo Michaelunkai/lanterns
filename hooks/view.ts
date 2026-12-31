@@ -745,7 +745,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] }),
       top,
       ...(isDrawn ? [Box({ flexDirection: 'row', columnGap: 'sm', children: [allButton && Box({ flexGrow: 3, flexShrink: 1, width: '40%', minWidth: 0, flexDirection: 'column', children: [allButton] }), Box({ flexGrow: 2, flexShrink: 1, width: '25%', minWidth: 0, flexDirection: 'column', children: [commands] }), Box({ flexGrow: 2, flexShrink: 1, width: '30%', minWidth: 0, flexDirection: 'column', children: [clearing] })].filter(Boolean) })] : [meters, allButton, commands, clearing]),
-      engines,
       said,
       lost,
       sky,
