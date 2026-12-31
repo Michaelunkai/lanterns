@@ -34,7 +34,7 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.6'
+const VERSION = '0.12.7'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
