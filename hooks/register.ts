@@ -34,7 +34,7 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.4'
+const VERSION = '0.12.5'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -1051,6 +1051,21 @@ async function runHere($: any, cmd: string) {
   if (!name) return say(`There is no /${cmd} command on this computer, so nothing was sent.`, true)
   const wasBusy = turnId !== undefined && !isHeld
   errand = { name, cmd, isSeen: false, isPlain: false, at: now }
+  // alloff: the order itself is given here and now, by the owner's own script, before any reply starts. Every running
+  // session then hands off at its next action, whichever session this button was pressed in and whatever that
+  // session is allowed to run. The command still runs afterwards for this session's own hand-off and the idle ones.
+  if (cmd === 'alloff') {
+    const root = await rootOfConfig($).catch(() => '')
+    const script = `${root}/skills/alloff/order.mjs`
+    if (root !== '' && (await $.fs.exists(script).catch(() => false)) === true) {
+      await put($, 'alloff', now).catch(() => undefined)
+      const r = (await $.process.run(['node', script, 'write', ''], { timeoutMs: 20_000 }).catch((err: unknown) => ({ exitCode: 1, stdout: '', stderr: String(err) }))) as { exitCode?: number; stdout?: string; stderr?: string }
+      const line = String(r?.stdout ?? '').split('\n').find(l => l.trim() !== '') ?? String(r?.stderr ?? '').trim().slice(0, 160)
+      const isGiven = /ORDER STAMPED/.test(line)
+      say(isGiven ? 'alloff: the order is given. Every running session hands off at its next action.' : `alloff: the order could not be given here (${line.slice(0, 120) || 'no answer'}). The command runs in this session instead.`, !isGiven)
+      void prove($, 'alloff', isGiven ? undefined : 'the order script gave no stamp').catch(() => undefined)
+    }
+  }
   // /handall starts sessions, which the app allows only in a turn of yours. A command after a reply that was
   // cut short is not one, so a running reply is never ended for it: the command goes into that reply.
   if (cmd === 'handall' && wasBusy) {
