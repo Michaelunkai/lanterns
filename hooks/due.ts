@@ -5,7 +5,7 @@ import type { Demand } from './demand'
 import { wordsOf, type Basis, type Estimate, type Step } from './estimate'
 const MIN = 60_000
 
-export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' | 'demand' }
+export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' | 'demand' | 'job' }
 /** A demand you added, timed apart until the session has its steps in its own list. `first`: the figure it came with. */
 export type Add = { id: string; ms: number; first: number; steps?: number[] }
 export type Due = {
@@ -33,31 +33,32 @@ export type Due = {
   finished: number
   history: number
 }
-export type Left = { total: number; isOver: boolean; isStepOver: boolean; steps: Record<number, number>; close: number; adds: Record<string, { ms: number; steps: number[] }> }
+export type Left = { total: number; isOver: boolean; /** The step under way outlasts its time: this is the least that is left. */ isHeld: boolean; isStepOver: boolean; steps: Record<number, number>; close: number; adds: Record<string, { ms: number; steps: number[] }> }
 
 /** Enough time in this share of cases. Higher means fewer sessions run over, and more finish early. */
-export const ENOUGH = { list: 0.7, reply: 0.7 }
+export const ENOUGH = { list: 0.6, reply: 0.7 }
 /** New facts bring the finish forward once even this share of cases would be done sooner. */
-export const SOONER = 0.9
+export const SOONER = 0.8
 export const CLOSING = 45_000
 const sum = (o: Record<number, number>) => Object.values(o).reduce((s, v) => s + v, 0)
 const addsOf = (d: { adds?: Add[] }) => (d.adds ?? []).reduce((s, a) => s + a.ms, 0)
 const whole = (ms: number) => (ms < 0.75 * MIN ? ms : Math.max(1, Math.round(ms / MIN)) * MIN)
 
-/** What a card shows at a reading of the clock. Every number falls with it, and they add up. */
+/**
+ * What a card shows at a reading of the clock. Coming steps keep their whole time, whatever the one
+ * under way does, so the total is never less than the steps still to do. A step past its time first
+ * uses up what was saved for that, and then the total stands still. It never rises by itself.
+ */
 export function leftOf(d: Due, t: number): Left {
-  const total = Math.max(0, d.end - t)
-  const step = d.now ? d.now.end - t : 0
-  const rest = Math.max(0, total - Math.max(0, step))
   const todo = sum(d.todo) + addsOf(d)
-  // A step past its time takes it from what was saved, then from what comes after, so the finish stays where it was.
-  const share = todo > 0 ? Math.min(1, rest / todo) : 0
-  const steps: Record<number, number> = {}
-  for (const [id, ms] of Object.entries(d.todo)) steps[Number(id)] = ms * share
-  if (d.now) steps[d.now.id] = Math.max(0, Math.min(step, total))
+  // Until this reading the step under way and the time saved for overruns last.
+  const own = Math.max(0, d.end - todo - t)
+  const steps: Record<number, number> = { ...d.todo }
+  if (d.now) steps[d.now.id] = Math.max(0, Math.min(own, d.now.end - t))
   const adds: Left['adds'] = {}
-  for (const a of d.adds ?? []) adds[a.id] = { ms: a.ms * share, steps: (a.steps ?? []).map(ms => ms * share) }
-  return { total, isOver: total <= 0, isStepOver: d.now !== undefined && step <= 0, steps, close: Math.max(0, rest - todo), adds }
+  for (const a of d.adds ?? []) adds[a.id] = { ms: a.ms, steps: a.steps ?? [] }
+  const total = own + todo
+  return { total, isOver: total <= 0, isHeld: own <= 0 && todo > 0, isStepOver: d.now !== undefined && d.now.end <= t, steps, close: own - (d.now ? steps[d.now.id]! : 0), adds }
 }
 
 const base = (e: Estimate, kind: Due['kind']) => ({ kind, basis: e.basis, isRough: e.isRough, finished: e.finished, history: e.history })
@@ -253,4 +254,22 @@ export function withDemands(d: Due | undefined, list: Demand[], t: number): Due 
   const todo: Record<number, number> = {}
   for (const id of Object.keys(d.todo)) todo[Number(id)] = left!.steps[Number(id)]!
   return { ...d, end, todo, close: left!.close, now: d.now, lo: d.lo + by, hi: Math.max(end, d.hi + by), adds, plus }
+}
+
+/**
+ * The clock of a session whose reply is over while something of its own still runs in the background.
+ * That is the first open step at work, so the step lasts at least as long as the job has left.
+ * `left`: what the job still needs. Longer than the clock had set aside is new work, and is said as such.
+ */
+export function withJob(d: Due, steps: Step[], left: number, t: number): Due {
+  const first = steps.find(s => s.status === 'now') ?? steps.find(s => s.status === 'todo')
+  if (!first || d.kind !== 'list') return d
+  const now = leftOf(d, t)
+  const todo = { ...d.todo }
+  const own = now.steps[first.id] ?? 0
+  delete todo[first.id]
+  const ms = Math.max(own, left)
+  const end = t + now.total + (ms - own)
+  const more = ms - own
+  return { ...d, end, now: { id: first.id, end: t + ms }, todo, hi: Math.max(end, d.hi), ...(more > 0.5 * MIN ? { plus: { ms: more, n: 0, at: t, why: 'job' as const } } : {}) }
 }

@@ -4,7 +4,7 @@ import type { Beat } from './beat'
 /** What the person last asked of one session, in the store so a restart cannot lose it. */
 export type Order = { want: 'pause' | 'run'; at: number; /** A run order one side has taken on: nobody else acts on it. */ isTaken?: boolean }
 
-export type Job = { kind: 'command' | 'watch' | 'helper' | 'workflow'; what: string }
+export type Job = { kind: 'command' | 'watch' | 'helper' | 'workflow'; what: string; /** When it began, and how long it is taken to last. */ at?: number; ms?: number }
 export type Hold = {
   at: number
   /** Everything has really stopped. Until then the panel says "Pausing". */

@@ -18,9 +18,13 @@ export type Step = {
   b?: number
   /** Ticked off together with others: its time is a share, not a measurement. */
   isBatch?: boolean
+  /** Steps that share one stretch of time carry the same number. */
+  g?: number
+  /** How long the session itself expects it to take, where its list says so. */
+  h?: number
 }
 /** One finished step to learn from. Words are kept as numbers, never as text. */
-export type Sample = { k: number; w: number[]; y: number; g: number; /** 1 to 3: early, middle or late in its list. */ p?: number; /** How many steps its list had. */ n?: number }
+export type Sample = { k: number; w: number[]; y: number; g: number; /** 1 to 3: early, middle or late in its list. */ p?: number; /** How many steps its list had. */ n?: number; /** Log of the time the session gave it beforehand. */ h?: number }
 /** One scored prediction. `c`, `s`: log error and spread before correction, which the next
  * corrections are built from. `e`, `h`: log error and whether it was done by then, of what was on screen. */
 export type Score = { c: number; s: number; e: number; h: 0 | 1 }
@@ -38,6 +42,8 @@ export type Learned = {
   added: number
   /** Log ms that your added demands came to once planned, for the first figure of the next one. */
   asks?: number[]
+  /** Finished background jobs: what they were, as numbers, and their log length. */
+  jobs?: Sample[]
 }
 export const emptyLearned = (): Learned => ({ v: 1, steps: [], turns: [], scores: [], first: 0, added: 0 })
 
@@ -220,6 +226,13 @@ export function priorOf(l: Learned): Prior {
   return p
 }
 
+/** How the times a session writes beside its steps compare with what those steps took. At first they are taken as twice too long. */
+function hints(l: Learned): { shift: number; sd: number } {
+  const d = l.steps.filter(x => x.h !== undefined).map(x => x.y - x.h!)
+  const shift = (d.reduce((a, v) => a + v, 0) - 0.5 * 10) / (d.length + 10)
+  return { shift, sd: Math.sqrt((d.reduce((a, v) => a + (v - shift) ** 2, 0) + 10 * 0.9 ** 2) / (d.length + 10)) }
+}
+
 /** Ranges start this much wider, until enough of them have been checked. */
 const UNPROVEN = 1.35
 
@@ -249,8 +262,8 @@ function adjust(r: Range, c: { shift: number; stretch: number }, gain = 1): Rang
   }
 }
 
-/** A finished step whose own time is known: long enough to be work, not ticked in a batch. */
-export const isMeasured = (s: Step) => s.status === 'done' && !s.isBatch && s.a !== undefined && s.b !== undefined && s.b - s.a >= 3000
+/** A finished step with a time to learn from: its own, or its share of a stretch that covered several. */
+export const isMeasured = (s: Step) => s.status === 'done' && s.a !== undefined && s.b !== undefined && s.b - s.a >= 3000
 
 /**
  * Time left for a list of steps at `now` on the session's working clock.
@@ -269,6 +282,13 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
   const expect = (s: Step) => p.mean(kindOf(s.text), wordsOf(s.text)) + p.place(placeOf(live.indexOf(s), live.length)) + fineness(live.length)
   const vw = p.within ** 2
   const vb = p.between ** 2
+  // A time the session wrote beside a step says most about the odd long one. It counts by how well such times have held.
+  const said = hints(l)
+  const blend = (s: Step) => {
+    if (!s.h) return { m: 0, k: 0, sd: p.within }
+    const k = vw / (vw + said.sd ** 2)
+    return { m: Math.log(s.h) + said.shift, k, sd: Math.sqrt(1 / (1 / vw + 1 / said.sd ** 2)) }
+  }
   let sum = 0
   let weight = 0
   done.forEach((s, i) => {
@@ -284,6 +304,7 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
   const paceSd = Math.sqrt(paceVar)
 
   const mean = open.map(expect)
+  const own = open.map(blend)
   const rnd = stream(steps.length * 7919 + open.length * 104729 + 17)
   const each: number[][] = open.map(() => [])
   const totals: number[] = []
@@ -301,16 +322,17 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
     const u = grid[cell]!
     let t = 0
     open.forEach((s, i) => {
-      const m = mean[i]! + u
+      const { k, sd } = own[i]!
+      const m = (1 - k) * (mean[i]! + u) + k * own[i]!.m
       const spent = s.status === 'now' ? Math.max(0, now - (s.a ?? now)) : 0
       let left: number
       if (spent > 1000) {
-        const passed = phi((Math.log(spent) - m) / p.within)
+        const passed = phi((Math.log(spent) - m) / sd)
         longP += passed / DRAWS
-        left = Math.exp(m + p.within * probit(Math.min(0.9999, passed + (1 - passed) * rnd()))) - spent
+        left = Math.exp(m + sd * probit(Math.min(0.9999, passed + (1 - passed) * rnd()))) - spent
         // Far past anything seen before, what is left grows with what has gone by.
         left = Math.max(left, passed > 0.99 ? spent * 0.3 * rnd() : 1000)
-      } else left = Math.exp(m + p.within * probit(rnd()))
+      } else left = Math.exp(m + sd * probit(rnd()))
       each[i]!.push(left)
       t += left
     })
@@ -384,7 +406,7 @@ export function estimateTail(since: number, finished: number): Estimate {
 /** Adds a session's newly finished steps. */
 export function learnSteps(l: Learned, steps: Step[], group: number, all: Step[] = steps): Learned {
   const list = all.filter(s => s.status !== 'skip')
-  const fresh = steps.filter(isMeasured).map(s => ({ k: kindOf(s.text), w: wordsOf(s.text), y: Math.log(s.b! - s.a!), g: group, p: placeOf(Math.max(0, list.findIndex(x => x.id === s.id)), list.length), n: list.length }))
+  const fresh = steps.filter(isMeasured).map(s => ({ k: kindOf(s.text), w: wordsOf(s.text), y: Math.log(s.b! - s.a!), g: group, p: placeOf(Math.max(0, list.findIndex(x => x.id === s.id)), list.length), n: list.length, ...(s.h ? { h: Math.log(s.h) } : {}) }))
   return fresh.length === 0 ? l : { ...l, steps: [...l.steps, ...fresh].slice(-KEEP) }
 }
 export function learnTurn(l: Learned, ms: number, asked = ''): Learned {
@@ -392,6 +414,32 @@ export function learnTurn(l: Learned, ms: number, asked = ''): Learned {
   const y = Math.log(ms)
   return { ...l, turns: [...l.turns, y].slice(-300), replies: [...(l.replies ?? []), { k: kindOf(asked), w: wordsOf(asked), y, g: 0 }].slice(-300) }
 }
+const JOB0 = Math.log(8 * MIN)
+/** How long a background job lasts: as the session says, or as long as the same command took before, or a common length. */
+export function jobLength(what: string, l: Learned, said?: number): { ms: number; from: 'said' | 'before' | 'guess' } {
+  const w = wordsOf(what)
+  const near = (l.jobs ?? []).map(x => ({ y: x.y, like: x.w.filter(v => w.includes(v)).length / Math.max(1, Math.sqrt(w.length * x.w.length)) })).filter(x => x.like >= 0.6)
+  if (said) return { ms: said, from: 'said' }
+  if (near.length > 0) return { ms: Math.exp(near.reduce((a, x) => a + x.like * x.y, 0) / near.reduce((a, x) => a + x.like, 0)), from: 'before' }
+  const all = (l.jobs ?? []).map(x => x.y)
+  return { ms: Math.exp((4 * JOB0 + all.reduce((a, v) => a + v, 0)) / (4 + all.length)), from: 'guess' }
+}
+export const learnJob = (l: Learned, what: string, ms: number): Learned => (ms < 5000 ? l : { ...l, jobs: [...(l.jobs ?? []), { k: kindOf(what), w: wordsOf(what), y: Math.log(ms), g: 0 }].slice(-120) })
+
+const UNIT: Record<string, number> = { s: 1000, m: MIN, h: 60 * MIN }
+/** The longest time a text gives for something that runs or is waited for, such as "about 70 minutes". */
+export function statedTime(text: string): number | undefined {
+  let best: number | undefined
+  for (const line of text.split(/(?<=[.!?:;])\s+|\n+/)) {
+    if (!/\b(run|runs|running|under way|takes?|wait\w*|finish\w*|background|until|eta|left|remain\w*|expect\w*|test\w*|build\w*)\b/i.test(line) || /\b(took|ago|after|earlier|every|timeout)\b/i.test(line)) continue
+    for (const m of line.matchAll(/(\d+(?:\.\d+)?)(?:\s*(?:-|to|–)\s*(\d+(?:\.\d+)?))?[\s-]*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/gi)) {
+      const ms = Number(m[2] ?? m[1]) * UNIT[m[3]![0]!.toLowerCase()]!
+      if (ms >= 60_000 && ms <= 24 * 60 * MIN) best = Math.max(best ?? 0, ms)
+    }
+  }
+  return best
+}
+
 export type Guess = { at: number; raw: Range; shown: Range }
 /** Scores the predictions made along the way, once the whole list is finished. */
 export function learnPlan(l: Learned, guesses: Guess[], end: number, first: number, count: number): Learned {

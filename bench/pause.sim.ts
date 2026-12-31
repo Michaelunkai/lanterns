@@ -274,7 +274,7 @@ const shown = async (p: any, id: string) => {
   const t = words(c); const head = words(c.children[0]).split('\n')
   const steps: Record<string, number> = {}
   const f = (x: any): void => { if (String(x?.props?.key ?? '').startsWith('s-')) { const w = words(x).split('\n'); if (/min|h/.test(w.at(-1)!)) steps[w[1]!] = mins(w.at(-1)!) } (x?.children ?? []).forEach?.(f) }; f(c)
-  return { total: mins(head.find(l => /^(~?\d+ (min|h)|under 1 min)/.test(l)) ?? ''), steps, plus: /\+\d+ min, .*/.exec(t)?.[0], isOver: /running over/.test(t), t }
+  return { total: mins(head.find(l => /^(~?\d+ (min|h)|under 1 min)/.test(l)) ?? ''), steps, plus: /\+\d+ min, .*/.exec(t)?.[0], isOver: /^(finishing|at least)$/m.test(head.join('\n')) || /at least|finishing/.test(head.join(' ')), t }
 }
 test('ten reads nine a minute later, on every panel, with no event from the session; it stands still while it waits or is paused', async () => {
   const w = new World(); const panel = await w.boot('panel'); const other = await w.boot('other'); const a = await busy(w, 'a'); await w.advance(3000)
@@ -305,7 +305,7 @@ test('over many sessions no drawn number ever rises without added work, and none
       const isMore = now.plus !== undefined && now.plus !== seen?.plus
       if (isMore) plusses++
       if (seen && !isMore) { if (now.total > seen.total) { rises++; console.log('rise', k, seen.total, now.total, now.plus) } for (const [n, m] of Object.entries(now.steps)) if (seen.steps[n] !== undefined && m > seen.steps[n]) { rises++; console.log('step rise', k, n, seen.steps[n], m) } }
-      if (!seen || now.total !== seen.total || isMore) since = w.now
+      if (!seen || now.total !== seen.total || isMore || seen.isOver) since = w.now
       else if (!now.isOver && now.total > 1 && w.now - since > 66_000) { stuck++; console.log('stuck', k, now.total, now.t) }
       seen = now
     }
@@ -321,7 +321,10 @@ test('work past its time holds under a minute and says so; splitting steps adds 
   await panel.type('a', 'Also add a dark theme'); await w.advance(20_000)
   await a.tool('TodoWrite', { todos: ['Read it', 'Build the scanner core', 'Build the scanner menu', 'Test it on one page', 'Test it on ten pages', 'Add a dark theme', 'Check the dark theme'].map((content, i) => ({ content, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' })) }); await w.advance(1000)
   const more = (await shown(panel, 'a'))!; expect(more.total).toBeGreaterThan(cut.total); expect(more.plus).toMatch(/\+\d+ min, 3 steps added/)
-  await w.advance(6 * 3_600_000); const over = (await shown(panel, 'a'))!; expect(over.total).toBe(1); expect(over.isOver).toBe(true); expect(await panel.text()).toContain('Finishing, running over')
+  await w.advance(6 * 3_600_000); const over = (await shown(panel, 'a'))!; expect(over.isOver).toBe(true)
+  // The four steps to come keep their time, and the text says so.
+  expect(over.total).toBeGreaterThanOrEqual(Object.values(over.steps).reduce((x, y) => x + y, 0) - 3); expect(over.total).toBeGreaterThan(4)
+  expect(await panel.text()).toMatch(/at least \d+ min/); expect(await panel.text()).not.toMatch(/running over|No sign of life|longer than usual/)
 })
 // ---- extra demands ----
 const asked = (a: any, text: string) => [...a.entered, ...a.prompts].filter((x: string) => x.includes(text))
@@ -515,4 +518,44 @@ test('each session is asked once for finer steps, without a turn of its own, aga
   // One already under way hears it beside the next result.
   const b = await busy(w, 'b'); await w.advance(60_000); expect(b.notes.length).toBe(1); expect(b.prompts.length).toBe(1)
   const v = new World(); v.store.set('fine', { v: false, n: 1 }); const c = await v.boot('c'); void c.say('Go', 1e9, undefined, true); await v.advance(60_000); expect(c.notes.length).toBe(0)
+})
+
+// ---- honest minutes ----
+test('five of twelve done, the reply over and a 70 minute test run in the background: the list stays, and so does its time', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('Do the twelve things'); await w.advance(1000)
+  const list = (n: number) => a.tool('TodoWrite', { todos: Array.from({ length: 12 }, (_, i) => ({ content: `${['Read', 'Build', 'Test', 'Fix'][i % 4]} part ${i + 1}`, status: i < n ? 'completed' : i === n ? 'in_progress' : 'pending' })) })
+  for (let i = 0; i <= 5; i++) { await list(i); await w.advance(20_000) }
+  await a.shell('bg1', 'npm run test:all')
+  await a.finish('The full test run takes about 70 minutes. I go on by myself when it ends.'); await w.advance(6000)
+  const first = (await shown(panel, 'a'))!
+  expect(first.total).toBeGreaterThanOrEqual(70); expect(first.t).toContain('Step 6 of 12'); expect(first.t).not.toContain('No step list')
+  let last = first.total
+  for (let i = 0; i < 100; i++) { await w.advance(60_000); const n = (await shown(panel, 'a'))!; expect(n.total).toBeLessThanOrEqual(last); expect(n.total).toBeGreaterThanOrEqual(6); expect(n.t).not.toMatch(/running over|No sign of life|under 1 min left/); last = n.total }
+}, 60_000)
+test('the total is never less than the steps left, on any card at any time', async () => {
+  let low = 0, looks = 0
+  for (let k = 0; k < 10; k++) {
+    let seed = k * 131 + 9; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+    const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('Go'); const n = 6 + Math.floor(rnd() * 14)
+    for (let i = 0; i <= n; i++) {
+      await a.tool('TodoWrite', { todos: Array.from({ length: n }, (_, j) => ({ content: `${['Read', 'Fix', 'Test', 'Build'][j % 4]} thing ${j}`, status: j < i ? 'completed' : j === i ? 'in_progress' : 'pending' })) })
+      for (let q = 0, m = rnd() < 0.15 ? 40 : 1 + Math.floor(rnd() * 5); q < m; q++) {
+        await w.advance(rnd() * 40_000); const b: any = [...w.store.entries()].find(([x]) => x === 's:a')?.[1]; const c = (await shown(panel, 'a')); if (!c || !Number.isFinite(c.total)) continue; looks++
+        // Each figure is rounded by itself, so half a minute for each step is allowed.
+        const sum = Object.values(c.steps).reduce((x, y) => x + y, 0); if (c.total < sum - Math.ceil(Object.keys(c.steps).length / 2) - 1) { low++; console.log(k, c.total, sum) } void b
+      }
+    }
+  }
+  expect(looks).toBeGreaterThan(200); expect(low).toBe(0)
+}, 120_000)
+test('the latest five messages of a session, in its own words, newest first', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a')
+  for (let i = 1; i <= 7; i++) { await a.speak(`Message ${i}: **bold** <b>x</b> שלום`); await w.advance(3000) }
+  const t = (await shown(panel, 'a'))!.t; expect([...t.matchAll(/Message (\d)/g)].map(x => x[1])).toEqual(['7', '6', '5', '4', '3']); expect(t).toContain('Message 7: **bold** <b>x</b> שלום')
+})
+test('the weekly figure follows the newest one any session has heard, in the middle of a reply', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const b = await busy(w, 'b')
+  a.limits = [{ kind: 'seven_day', percentUsed: 25, resetsAt: new Date(w.now + 3e8).toISOString() }]; await a.speak('One'); await w.advance(2000); expect(await panel.text()).toContain('25% used, 75% left')
+  b.limits = [{ kind: 'seven_day', percentUsed: 26, resetsAt: new Date(w.now + 3e8).toISOString() }]; await b.speak('Two'); await w.advance(2000); expect(await panel.text()).toContain('26% used, 74% left')
+  await a.speak('Three'); await w.advance(2000); expect(await panel.text()).toContain('26% used, 74% left')
 })

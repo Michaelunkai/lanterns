@@ -2,7 +2,7 @@
 // A drawing depends only on the spirit, its mood and its progress, never on the clock,
 // so a redraw every second leaves a running animation alone.
 
-export type Mood = 'work' | 'ask' | 'rest' | 'done' | 'quiet' | 'plain' | 'hold'
+export type Mood = 'work' | 'ask' | 'rest' | 'done' | 'plain' | 'hold'
 export type Look = 'dark' | 'light'
 
 type Spirit = { name: string; a: string; b: string; c: string; ink: string }
@@ -69,7 +69,7 @@ function face(k: number, s: Spirit, m: Mood): string {
         ? `<path d="M${x - 3} ${y + 1}q3 -4.6 6 0" stroke="${s.ink}" stroke-width="2.1" stroke-linecap="round" fill="none"/>`
         : `<g><ellipse cx="${x}" cy="${y}" rx="2.6" ry="3.5" fill="${s.ink}"><animate attributeName="ry" dur="${3.7 + k * 0.4}s" repeatCount="indefinite" keyTimes="0;.93;.96;1" values="3.5;3.5;.4;3.5"/></ellipse><circle cx="${x + 0.9}" cy="${y - 1.3}" r=".95" fill="#fff"/></g>`
   const mouth =
-    m === 'ask' || m === 'quiet'
+    m === 'ask'
       ? `<circle cx="32" cy="${y + 6.4}" r="1.7" fill="${s.ink}"/>`
       : m === 'rest' || m === 'hold'
         ? ''
@@ -78,14 +78,14 @@ function face(k: number, s: Spirit, m: Mood): string {
   return eye(25.5) + eye(38.5) + mouth + blush
 }
 
-const TONE = { ask: '#FFB224', done: '#3FCF8E', quiet: '#F5794E', hold: '#8C9BFF' }
+const TONE = { ask: '#FFB224', done: '#3FCF8E', hold: '#8C9BFF' }
 
 /** One spirit in its ring of progress. `pct` is 0 to 1, or undefined for no ring figure. */
 export function figure(kind: number, mood: Mood, pct: number | undefined, look: Look, size = 72): string {
   const k = kind % SPIRITS.length
   const s = SPIRITS[k]!
   const [behind, front] = EXTRA(k, s)
-  const ring = mood === 'ask' ? TONE.ask : mood === 'done' ? TONE.done : mood === 'quiet' ? TONE.quiet : mood === 'hold' ? TONE.hold : s.b
+  const ring = mood === 'ask' ? TONE.ask : mood === 'done' ? TONE.done : mood === 'hold' ? TONE.hold : s.b
   const R = 41
   const C = 2 * Math.PI * R
   const p = mood === 'done' ? 1 : Math.round((pct ?? 0) * 50) / 50
@@ -129,10 +129,10 @@ export function segments(marks: ('done' | 'now' | 'todo')[], part: number, color
   const n = Math.max(1, marks.length)
   const gap = n > 24 ? 1 : 3
   const w = (width - gap * (n - 1)) / n
-  const hasTimes = w >= 30 && times.some(t => t !== '')
-  const H = hasTimes ? 21 : 6
+  const hasTimes = w >= 34 && times.some(t => t !== '')
+  const H = hasTimes ? 24 : 6
   const ink = (m: string) => (look === 'dark' ? (m === 'now' ? '#F3F4FB' : '#8A91AE') : m === 'now' ? '#1B1E2C' : '#676D85')
-  const label = (i: number, m: string) => (hasTimes && times[i] ? `<text x="${(i * (w + gap) + w / 2).toFixed(1)}" y="18" text-anchor="middle" font-size="10.5" font-weight="${m === 'now' ? 600 : 400}" fill="${ink(m)}">${esc(times[i]!)}</text>` : '')
+  const label = (i: number, m: string) => (hasTimes && times[i] ? `<text x="${(i * (w + gap) + w / 2).toFixed(1)}" y="20" text-anchor="middle" font-size="12.5" font-weight="${m === 'now' ? 600 : 400}" fill="${ink(m)}">${esc(times[i]!)}</text>` : '')
   const body = marks
     .map((m, i) => {
       const x = (i * (w + gap)).toFixed(1)
@@ -160,7 +160,7 @@ export function horizon(lanes: Lane[], ticks: { at: number; text: string }[], sp
   let lastX = -99
   const grid = ticks
     .filter(t => { const at = x(t.at); if (at - lastX < 52) return false; lastX = at; return true })
-    .map(t => `<path d="M${x(t.at).toFixed(1)} 4V${H - 22}" stroke="${line}" stroke-opacity=".1" stroke-dasharray="2 4"/><text x="${Math.min(right - 2, x(t.at)).toFixed(1)}" y="${H - 7}" fill="${ink}" font-size="11" text-anchor="middle">${esc(t.text)}</text>`)
+    .map(t => `<path d="M${x(t.at).toFixed(1)} 4V${H - 22}" stroke="${line}" stroke-opacity=".1" stroke-dasharray="2 4"/><text x="${Math.min(right - 2, x(t.at)).toFixed(1)}" y="${H - 7}" fill="${ink}" font-size="13" text-anchor="middle">${esc(t.text)}</text>`)
     .join('')
   const body = lanes
     .map((l, i) => {

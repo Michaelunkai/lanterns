@@ -76,12 +76,12 @@ test('steps, the working clock and learning', async ($, on) => {
   await todo('completed', 'in_progress')
   const me = () => w.saved.get('s:cli-self') as any
   expect(me().steps[0].b - me().steps[0].a).toBe(240_000)
-  expect((w.saved.get('learned') as any).steps.length).toBe(1)
   await w.clock.advance(60_000)
   await todo('completed', 'completed')
   await $.turn.complete({ answer: 'All done.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' } as any)
   expect(me().state).toBe('done')
-  expect((w.saved.get('learned') as any).scores.length).toBeGreaterThan(0)
+  expect((w.saved.get('learned5') as any).steps.length).toBe(2)
+  expect((w.saved.get('learned5') as any).scores.length).toBeGreaterThan(0)
 })
 
 test('a reply that ends on a question needs you', async ($, on) => {

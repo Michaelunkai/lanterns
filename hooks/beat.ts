@@ -62,6 +62,8 @@ export type Beat = {
   told?: number
   /** The next steps it adds are old ones cut finer, not new work. */
   isCutting?: boolean
+  /** The last messages it wrote in its own chat, oldest first. */
+  says?: { at: number; text: string }[]
   ctx?: number
   limits?: { kind: string; pct: number }[]
 }

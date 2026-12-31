@@ -19,6 +19,8 @@ export type Model = {
   armed: string
   note?: { text: string; isBad: boolean }
   learned: Learned
+  /** Your plan's limits, each as last heard from the server. */
+  limits: { kind: string; pct: number; resets?: number; at: number }[]
   demands: Map<string, Demand[]>
   /** Demands that could not even be saved, with their words. */
   unsaved: { sid: string; text: string; why: string }[]
@@ -73,8 +75,6 @@ const INK = {
 /** A spirit's colour, readable as text on a light card too. */
 const tint = (k: number, look: Look) => (look === 'dark' ? SPIRITS[k]!.b : SPIRITS[k]!.c)
 
-const QUIET = 4 * 60_000
-
 type Seen = { b: Beat; mood: Mood; due?: Due; time?: Left; press: Press; kind: number; pct: number; done: number; total: number; isGone: boolean }
 
 /** What the left button of a card does now: pause it, resume it, or wait for one of those. Every card has one. */
@@ -95,7 +95,8 @@ export function moodOf(b: Beat, now: number): { mood: Mood; isGone: boolean } {
   if (isGone) return { mood: 'rest', isGone }
   if (b.state === 'ask') return { mood: 'ask', isGone }
   if (b.state === 'rest') return { mood: b.jobs?.length || b.helpers > 0 ? 'plain' : 'rest', isGone }
-  return { mood: now - b.moved > QUIET ? 'quiet' : 'work', isGone }
+  // Silence is no fault: a long command or a long thought says nothing for a while.
+  return { mood: 'work', isGone }
 }
 
 /** Gives each session its own spirit, and never the same one twice while there are enough. */
@@ -112,22 +113,23 @@ export function assign(beats: Beat[]): Map<string, number> {
   return out
 }
 
-const ORDER: Record<Mood, number> = { ask: 0, work: 1, quiet: 1, plain: 2, hold: 2, rest: 3, done: 4 }
+const ORDER: Record<Mood, number> = { ask: 0, work: 1, plain: 2, hold: 2, rest: 3, done: 4 }
 
 export function draw(ui: any, m: Model, columns: number, placement: string, acts: Acts): any {
   const { Box, Text, Button, Svg, Input, Select } = ui
   const canPick = typeof Select === 'function'
   const c = INK[m.look]
   const canSvg = typeof Svg === 'function'
-  const px = Math.max(260, Math.min(1100, Math.round(columns * 8)))
+  const px = Math.max(260, Math.min(2000, Math.round(columns * 8)))
   const isNarrow = columns < 44
-  const T = (text: string, p: Record<string, unknown> = {}) => Text({ color: c.soft, ...p, children: [text] })
+  const UP: Record<string, string> = { caption: 'footnote', footnote: 'body', body: 'heading', heading: 'title', title: 'title' }
+  const T = (text: string, p: Record<string, unknown> = {}) => Text({ color: c.soft, ...p, size: UP[String(p.size ?? 'footnote')], children: [text] })
   const row = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', ...p, children: children.filter(Boolean) })
   const col = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'column', ...p, children: children.filter(Boolean) })
   const pill = (key: string, label: string, onPress: () => void, isMain = false) =>
     Button({
       key, label, plain: true, onPress,
-      children: [Box({ backgroundColor: isMain ? c.ask : c.lift, borderStyle: 'round', borderColor: isMain ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [Text({ color: isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : c.text, size: 'footnote', weight: 'medium', children: [label] })] })],
+      children: [Box({ backgroundColor: isMain ? c.ask : c.lift, borderStyle: 'round', borderColor: isMain ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [Text({ color: isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : c.text, size: 'body', weight: 'medium', children: [label] })] })],
     })
 
   const kinds = assign(m.beats)
@@ -145,11 +147,12 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   })
   seen.sort((x, y) => ORDER[x.mood] - ORDER[y.mood] || (x.time?.total ?? 9e9) - (y.time?.total ?? 9e9) || y.b.moved - x.b.moved)
 
-  const busy = seen.filter(s => s.mood === 'work' || s.mood === 'quiet' || s.mood === 'ask')
+  const busy = seen.filter(s => s.mood === 'work' || s.mood === 'ask')
   // Only a clock that runs has a finish time: one that waits for you or is paused stands still.
-  const timed = seen.filter(s => s.time && (s.mood === 'work' || s.mood === 'quiet' || s.mood === 'plain'))
+  const timed = seen.filter(s => s.time && (s.mood === 'work' || s.mood === 'plain'))
   const last = timed.length ? Math.max(...timed.map(s => s.time!.total)) : undefined
-  const over = timed.filter(s => s.time!.isOver).length
+  // One whose present step outlasts its time stands still at the least that is left.
+  const isLeast = timed.some(s => s.time!.isHeld)
   const asks = seen.filter(s => s.mood === 'ask').length
   const works = busy.length - asks
   const helds = seen.filter(s => s.mood === 'hold').length
@@ -162,7 +165,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       flexDirection: 'column', backgroundColor: c.page, padding: 'sm', rowGap: 'xs',
       children: [
         row(seen.slice(0, 5).map(s => (canSvg ? Svg({ source: figure(s.kind, s.mood, s.pct, m.look, 34), alt: s.b.title, width: 34, height: 34 }) : T('●', { color: tint(s.kind, m.look) }))), { columnGap: 'xs' }),
-        T(asks ? `${asks} ${asks === 1 ? 'needs' : 'need'} you` : last !== undefined ? (last <= 0 ? 'Finishing, running over' : `All done in ${left(last)}`) : works ? `${works} working` : 'All quiet', { color: asks ? c.ask : c.text, size: 'footnote', weight: 'semibold' }),
+        T(asks ? `${asks} ${asks === 1 ? 'needs' : 'need'} you` : last !== undefined ? (last <= 0 ? 'Finishing now' : `All done in ${left(last)}`) : works ? `${works} working` : 'All quiet', { color: asks ? c.ask : c.text, size: 'footnote', weight: 'semibold' }),
       ],
     })
   }
@@ -170,13 +173,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // ---- top ----
   const askLeft = seen.filter(s => s.mood === 'ask' && s.time && s.time.total > 0).reduce((n, s) => Math.max(n, s.time!.total), 0)
   const headline =
-    last !== undefined ? (last <= 0 ? 'Finishing, running over' : `${isNarrow ? 'Done' : 'All done'} around ${clock(m.now + last)}`)
+    last !== undefined ? (last <= 0 ? 'Finishing now' : `${isNarrow ? 'Done' : 'All done'} ${isLeast ? 'after' : 'around'} ${clock(m.now + last)}`)
     : asks ? 'Waiting for you'
     : busy.length ? `${busy.length} ${busy.length === 1 ? 'session' : 'sessions'} at work`
     : helds ? `${helds} ${helds === 1 ? 'session' : 'sessions'} paused`
     : seen.length ? 'Only background work' : 'Nothing is running'
   const sub = last !== undefined
-    ? [last > 0 ? `in ${left(last)}` : 'later than planned', over > 0 && last > 0 ? `${over} running over` : '', asks ? `${asks} more after you answer` : '', helds ? `${helds} paused` : ''].filter(Boolean).join(', ')
+    ? [last > 0 ? `${isLeast ? 'at least' : 'in'} ${left(last)}` : 'the last words', asks ? `${asks} more after you answer` : '', helds ? `${helds} paused` : ''].filter(Boolean).join(', ')
     : asks ? (askLeft > 0 ? `${left(askLeft)} of work left once you answer` : 'It goes on once you answer')
     : busy.length ? 'Timing it now'
     : helds ? 'Nothing runs until you press Resume' : seen.length ? 'No session is on a reply right now' : 'A session shows here while it works, waits for you or is paused'
@@ -211,7 +214,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const ink = isArmed ? '#2B1A00' : color
     return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
       key: 'all-' + cmd, label: isArmed ? `Press again to run your /${cmd} command` : `${cmd}: runs your /${cmd} command`, plain: true, onPress: () => acts.all(cmd),
-      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: 12, height: 12 }), Text({ color: isArmed ? ink : c.text, size: 'footnote', weight: 'semibold', wrap: 'truncate-end', children: [isArmed ? (isNarrow ? 'Press again' : `Press again: ${cmd}`) : cmd] })].filter(Boolean) })],
+      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: 12, height: 12 }), Text({ color: isArmed ? ink : c.text, size: 'body', weight: 'semibold', wrap: 'truncate-end', children: [isArmed ? (isNarrow ? 'Press again' : `Press again: ${cmd}`) : cmd] })].filter(Boolean) })],
     })] })
   }
   const commands = Box({ flexDirection: 'row', columnGap: 'sm', children: [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')] })
@@ -229,7 +232,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       ? m.choices(b ?? {}).map(c => ({ value: c.id, label: c.label }))
       : (b ? m.levels(wants(b, 'model')) : ['low', 'medium', 'high', 'xhigh', 'max'].filter(l => alive.some(x => m.levels(wants(x, 'model')).includes(l)))).map(l => ({ value: l, label: levelName(l) }))
     const hit = value === undefined ? undefined : list.find(o => (what === 'model' ? isSame(o.value, value) : o.value === value))
-    if (hit) return { options: list, value: hit.value }
+    // The model in use is named exactly, also where the app's list only says the newest of its family.
+    if (hit) return { options: what === 'model' && value !== undefined && /\d/.test(value) ? list.map(o => (o === hit ? { ...o, label: modelLabel(value) } : o)) : list, value: hit.value }
     // What is not known is called that, never guessed.
     const none = b ? (what === 'effort' && list.length === 0 && b.model ? 'No effort setting' : value !== undefined ? (what === 'model' ? modelLabel(value) : levelName(value)) : `Unknown ${what}`) : value === undefined ? (what === 'model' ? 'Mixed models' : 'Mixed effort') : what === 'model' ? modelLabel(value) : levelName(value)
     return { options: [{ value: '', label: none }, ...list], value: '' }
@@ -282,7 +286,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const now = b.steps.find(x => x.status === 'now')
     const color = isAsk ? '#FFB224' : mood === 'hold' ? '#8C9BFF' : mood === 'done' ? '#3FCF8E' : SPIRITS[s.kind]!.b
     const t = reading(b, m.now)
-    const isBusy = mood === 'work' || mood === 'quiet' || isAsk
+    const isBusy = mood === 'work' || isAsk
     const isHeld = mood === 'hold'
     const hand = b.handoff
     const unheard = m.asks.get(b.id)
@@ -294,17 +298,19 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : mood === 'done' ? `took ${span(working(b, m.now))}`
       : !time ? ''
       : isAsk ? 'once you answer'
-      : isOver ? 'running over'
+      : isOver ? 'finishing'
+      : time.isHeld ? 'at least'
       : `done at ${clock(m.now + time.total)}`
     // Only added work moves the finish back, and then this says so.
     const plus = due?.plus && t - due.plus.at < 300_000 && t >= due.plus.at ? due.plus : undefined
-    const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : `${plus.n ? `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}` : 'new work'}`}`
+    const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : plus.why === 'job' ? 'background job' : `${plus.n ? `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}` : 'new work'}`}`
     // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
     const added = (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && !due?.took?.includes(d.id)).flatMap(d => {
       const a = time?.adds[d.id]
       return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
     })
     const askedFor = m.now - (m.orders.get(b.id)?.at ?? m.now)
+    const aside = `In the background: ${b.jobs?.[0] ?? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'}`}`
     const line =
       isAsked ? (m.now - unheard.at > 15_000 ? 'It does not answer, so /handoff did not run.' : 'Asking it to hand off')
       : hand?.state === 'waiting' ? 'Ending the reply, then /handoff'
@@ -314,7 +320,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : hand?.state === 'done' && !isHeld ? (s.total > s.done ? `Handed off with ${s.total - s.done} steps left` : 'Handed off')
       : s.press === 'pausing' && !isHeld ? (askedFor > 15_000 ? 'It does not answer. Open it and press Stop.' : 'Asking it to stop')
       : isAsk ? (b.ask ?? 'Waiting for your answer')
-      : mood === 'plain' ? `In the background: ${b.jobs?.[0] ?? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'}`}`
+      : mood === 'plain' && !now ? aside
       : isBusy && b.ver === undefined && b.steps.length === 0 ? 'Its steps show here once the panel has loaded in it'
       : isHeld && s.press === 'pausing' ? (b.hold?.stuck ? `Still stopping: ${b.hold.stuck}` : 'Stopping its work and helpers')
       : now ? `${isHeld ? 'Stopped at step' : 'Step'} ${s.done + 1} of ${s.total + added.length}: ${now.text}`
@@ -327,8 +333,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       isHeld && hand?.state === 'done' ? 'Handed off, still paused'
       : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
       : b.isCut ? 'Cut off in the middle. Resume picks it up.'
-      : mood === 'quiet' ? `No sign of life for ${ticking(m.now - b.moved)}`
-      : isBusy && now ? [time && nowLeft !== undefined ? (time.isStepOver ? 'this step is running over' : `this step ${left(nowLeft)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
+      : mood === 'plain' && now ? `${aside}. It goes on by itself when that ends.`
+      : isBusy && now ? [time && nowLeft !== undefined ? (time.isStepOver ? `${ticking(working(b, m.now) - (now.a ?? 0))} on this step so far` : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step, about ${left(nowLeft)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
       : isBusy && b.steps.length > 0 && added.length === 0 && !b.steps.some(x => x.status === 'todo') ? 'Every step is ticked; finishing the reply'
       : isBusy && b.steps.length === 0 && added.length === 0 && time ? 'No step list, so this is for the whole reply'
       : ''
@@ -340,7 +346,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
 
     const cell = [
               T(big, { color: isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : mood === 'rest' ? c.faint : m.look === 'dark' ? c.text : c.text, size: isNarrow ? 'body' : 'heading', weight: 'bold', tabular: true, wrap: 'truncate-end' }),
-              small !== '' && T(small, { size: 'caption', color: isOver && !isAsk ? c.slow : c.faint, tabular: true, wrap: 'truncate-end' }),
+              small !== '' && T(small, { size: 'caption', color: c.faint, tabular: true, wrap: 'truncate-end' }),
               more ? T(more, { size: 'caption', color: c.ask, tabular: true, wrap: 'truncate-end' }) : due?.isRough && time && !isHeld && !isOver && T('first guess', { size: 'caption', color: c.slow, wrap: 'truncate-end' }),
             ]
 
@@ -358,7 +364,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
               // A narrow panel has no room for a third column, so the time stands under the title.
               isNarrow && row(cell, { columnGap: 'sm', flexWrap: 'wrap' }),
               T(line, { color: isAsk ? c.ask : c.soft, size: 'footnote', maxLines: 2 }),
-              third !== '' && T(third, { color: mood === 'quiet' || (time?.isStepOver && !isAsk && !isHeld) ? c.slow : c.faint, size: 'caption', wrap: 'truncate-end', tabular: true }),
+              third !== '' && T(third, { color: c.soft, size: 'caption', maxLines: 2, tabular: true }),
             ], { flexGrow: 1, flexShrink: 1, minWidth: 0, rowGap: 0 }),
             !isNarrow && col(cell, { alignItems: 'flex-end', flexShrink: 0 }),
           ], { columnGap: 'md' }),
@@ -375,7 +381,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const mark = press === undefined ? c.faint : isRun ? ink : kind === 'hand' ? (m.look === 'dark' ? '#6FE3E1' : '#0C7C80') : m.look === 'dark' ? '#AAB5FF' : '#3F4DB8'
       return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
         key, label, plain: true, onPress: press ?? (() => {}),
-        children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isRun ? (m.look === 'dark' ? '#4FDDA0' : '#0E7A4B') : c.lift, borderStyle: 'round', borderColor: isRun ? (m.look === 'dark' ? '#7CF0BE' : '#0E7A4B') : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, mark), alt: '', width: 12, height: 12 }), Text({ color: ink, size: 'footnote', weight: 'semibold', wrap: 'truncate-end', children: [text] })].filter(Boolean) })],
+        children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isRun ? (m.look === 'dark' ? '#4FDDA0' : '#0E7A4B') : c.lift, borderStyle: 'round', borderColor: isRun ? (m.look === 'dark' ? '#7CF0BE' : '#0E7A4B') : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, mark), alt: '', width: 12, height: 12 }), Text({ color: ink, size: 'body', weight: 'semibold', wrap: 'truncate-end', children: [text] })].filter(Boolean) })],
       })] })
     }
     const isHanding = isAsked ? m.now - unheard!.at <= 15_000 : hand?.state === 'waiting' || hand?.state === 'running'
@@ -406,14 +412,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         const e = time?.steps[x.id]
         if (x.status !== 'skip') n++
         const at =
-          x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? `${x.isBatch ? 'about ' : ''}${span(x.b - x.a)}` : '')
+          x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? `${x.isBatch && x.b - x.a >= 45_000 ? 'about ' : ''}${span(x.b - x.a)}` : '')
           : x.status === 'skip' ? 'dropped'
           : e === undefined ? (x.status === 'now' ? ticking(w - (x.a ?? w)) : '')
-          : x.status === 'now' ? (time!.isStepOver ? 'running over' : `${left(e)} left`) : left(e)
+          : x.status === 'now' ? (time!.isStepOver ? `${ticking(w - (x.a ?? w))} so far` : `${left(e)} left`) : left(e)
         return [row([
           Box({ flexShrink: 0, children: [T(isOpen && x.status !== 'skip' ? `${mark[x.status]} ${n}` : mark[x.status], { color: x.status === 'done' ? c.ok : x.status === 'now' ? tint(s.kind, m.look) : c.faint, size: 'footnote', tabular: true })] }),
           Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(x.text, { color: x.status === 'now' ? c.text : x.status === 'done' || x.status === 'skip' ? c.faint : c.soft, size: 'footnote', weight: x.status === 'now' ? 'semibold' : 'regular', ...(isOpen ? {} : { maxLines: 2 }) })] }),
-          Box({ flexShrink: 0, children: [T(at, { color: x.status === 'now' ? (time?.isStepOver ? c.slow : c.text) : c.faint, size: 'footnote', tabular: true })] }),
+          Box({ flexShrink: 0, children: [T(at, { color: x.status === 'now' ? c.text : c.faint, size: 'footnote', tabular: true })] }),
         ], { key: `s-${x.id}`, alignItems: 'flex-start' } as any), ...acted(x)]
       }), rest.length > 0 && T(`and ${rest.length} more, ${left(rest.reduce((n, x) => n + (time?.steps[x.id] ?? 0), 0))}. Press the card for every step.`, { size: 'caption', color: c.faint }),
       ...(isOpen ? added : added.slice(0, 6)).map(x => row([
@@ -423,6 +429,15 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       ], { key: x.key, alignItems: 'flex-start' } as any)),
       !isOpen && added.length > 6 && T(`and ${added.length - 6} more added. Press the card for every step.`, { size: 'caption', color: c.faint }),
       isOpen && time && next.length > 0 && !time.isOver && T('The total also keeps time for steps that run long and for the closing words.', { size: 'caption', color: c.faint })]
+    }
+    // What the session itself wrote last, newest first, in its own words and as plain text.
+    const words = () => {
+      const l = [...(b.says ?? [])].reverse()
+      if (l.length === 0) return undefined
+      return col(l.map((x, i) => row([
+        Box({ flexShrink: 0, children: [T(clock(x.at), { size: 'caption', color: c.faint, tabular: true })] }),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(isOpen ? x.text : x.text.replace(/\s+/g, ' ').slice(0, 400), { size: 'caption', color: i === 0 ? c.text : c.soft, ...(isOpen ? {} : { maxLines: i === 0 ? 2 : 1 }) })] }),
+      ], { key: `say-${b.id}-${x.at}-${i}`, alignItems: 'flex-start' } as any)), { rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
     }
     const why = !due ? '' :
       due.basis === 'session' ? `Timed from ${due.finished} finished ${due.finished === 1 ? 'step' : 'steps'} here and ${due.history} from before.`
@@ -482,7 +497,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           row([pill(`resave-${b.id}`, 'Try again', () => acts.add(b, x.text)), pill(`copy-${b.id}`, 'Copy', () => acts.copy(x.text)), pill(`forget-${b.id}`, 'Remove', () => acts.keep(x.text))]),
         ], { rowGap: 'xs' })),
         // A new key after each one empties the field without touching what you are typing meanwhile.
-        Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '+', placeholder: isNarrow ? 'Add a demand' : 'Add a demand on top, then press Enter', submitLabel: 'Add', ...(isOpen ? { rows: 2 } : {}), onSubmit: (text: string) => acts.add(b, text) }),
+        Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '+', placeholder: 'Add a demand', submitLabel: 'Add', ...(isOpen ? { rows: 2 } : {}), onSubmit: (text: string) => acts.add(b, text) }),
       ], { rowGap: 'xs' })
     }
     return Box({
@@ -490,6 +505,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       flexDirection: 'column', backgroundColor: isAsk ? c.askCard : isHeld ? c.holdCard : c.card, borderStyle: 'round', borderColor: isAsk ? c.askLine : isHeld ? c.holdLine : c.line, paddingX: 'md', paddingY: 'sm', rowGap: 'sm',
       children: [
         head,
+        words(),
         (added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo'))) && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
         Box({ flexDirection: 'row', columnGap: 'sm', children: [handoff, toggle] }),
@@ -501,13 +517,20 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   }
 
   // ---- bottom ----
-  const limits = [...m.beats].filter(b => b.limits?.length).sort((x, y) => y.at - x.at)[0]?.limits ?? []
-  const names: Record<string, string> = { five_hour: '5 hours', seven_day: 'Week' }
-  const gauges = limits.filter(l => names[l.kind]).map(l =>
-    col([
-      row([T(names[l.kind]!, { size: 'caption' }), T(`${Math.round(l.pct)}% used`, { size: 'caption', color: l.pct >= 85 ? c.slow : c.faint, tabular: true })], { justifyContent: 'space-between' }),
-      canSvg && Svg({ source: gauge(l.pct / 100, l.pct >= 85 ? '#F5794E' : SPIRITS[4]!.b, m.look, Math.round(px / 2 - 40)), alt: `${Math.round(l.pct)}% used` }),
-    ], { flexGrow: 1, rowGap: 'xs' }))
+  const names: Record<string, string> = { seven_day: 'This week', five_hour: 'These 5 hours' }
+  const day = (t: number) => `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(t).getDay()]} ${clock(t)}`
+  const gauges = ['seven_day', 'five_hour'].flatMap(k => m.limits.filter(l => l.kind === k)).map(l => {
+    const isAnew = l.resets !== undefined && l.resets <= m.now
+    const used = Math.round(l.pct)
+    const age = m.now - l.at
+    const note = isAnew ? `began anew at ${day(l.resets!)}; the new figure comes with the next answer`
+      : [l.resets ? `resets ${l.resets - m.now < 20 * 3_600_000 ? clock(l.resets) : day(l.resets)}` : '', age > 60_000 ? `heard ${left(age)} ago` : ''].filter(Boolean).join(', ')
+    return col([
+      row([T(names[l.kind]!, { size: 'caption', weight: 'semibold', color: c.text }), T(isAnew ? '' : `${used}% used, ${Math.max(0, 100 - used)}% left`, { size: 'caption', color: used >= 85 ? c.slow : c.text, tabular: true })], { justifyContent: 'space-between' }),
+      canSvg && Svg({ source: gauge(isAnew ? 0 : l.pct / 100, used >= 85 ? '#F5794E' : SPIRITS[4]!.b, m.look, Math.round(isNarrow ? px - 40 : px / 2 - 40)), alt: `${used}% used` }),
+      note !== '' && T(note, { size: 'caption', color: c.faint, tabular: true }),
+    ], { flexGrow: 1, flexShrink: 1, minWidth: 0, rowGap: 'xs' })
+  })
   const r = record(m.learned)
   const proof = r
     ? `Checked against ${r.n} finished estimates: typically off by ${r.factor.toFixed(1)} times, and ${Math.round(r.held * 100)}% were done by the time shown.`
@@ -536,6 +559,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' }),
       m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] }),
       top,
+      gauges.length > 0 && Box({ flexDirection: isNarrow ? 'column' : 'row', columnGap: 'lg', rowGap: 'sm', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', children: gauges }),
       allButton,
       commands,
       engines,
@@ -544,7 +568,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       sky,
       seen.length === 0 && col([canSvg && Svg({ source: unlit(m.look), alt: 'An unlit lantern', width: 120, height: 120 }), T('Sessions show here by themselves while they run.', { size: 'footnote' })], { alignItems: 'center', rowGap: 'sm', paddingY: 'lg' }),
       ...seen.map(card),
-      gauges.length > 0 && Box({ flexDirection: 'row', columnGap: 'lg', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', children: gauges }),
       row([
         Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.isFine ? 'Detailed steps are on: each session is asked once for a finely cut list, about 90 tokens. Each added demand is planned by a small model' + (m.plans?.n ? `, so far about ${Math.round((m.plans.in + m.plans.out) / m.plans.n)} tokens each.` : '.') : 'Detailed steps are off: sessions write their lists as they like.', { size: 'caption', color: c.faint })] }),
         Box({ flexShrink: 0, children: [pill('fine', m.isFine ? 'Turn off' : 'Turn on', acts.fine)] }),

@@ -6,7 +6,14 @@ const S: Record<string, Step['status']> = {
   pending: 'todo', in_progress: 'now', completed: 'done', cancelled: 'skip', deleted: 'skip',
 }
 const st = (v: unknown): Step['status'] => S[String(v)] ?? 'todo'
-const clean = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
+const TIME = /\s*[([]\s*(?:~|about |ca\.? )?\s*(\d+(?:\.\d+)?)\s*(s|sec|m|min|mins|minutes?|h|hours?)\s*[)\]]\s*$/i
+const clean = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(TIME, '').slice(0, 220)
+/** The session's own guess at a step, written at its end like (~3 min). It is read here and left out of the text. */
+const guessIn = (v: unknown): { h?: number } => {
+  const m = TIME.exec(String(v ?? '').replace(/\s+/g, ' ').trim())
+  const ms = m ? Number(m[1]) * ({ s: 1000, m: 60_000, h: 3_600_000 } as Record<string, number>)[m[2]![0]!.toLowerCase()]! : 0
+  return ms >= 1000 && ms <= 86_400_000 ? { h: ms } : {}
+}
 
 const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
@@ -19,20 +26,26 @@ function move(s: Step, to: Step['status'], at: number): Step {
 }
 
 /**
- * Steps ticked off together: one block of time covered them all, so it is shared
- * out evenly and none of them is used to learn from.
+ * Times for steps that have just been ticked. Together, or one right after another with nothing done
+ * in between, means the work was over before: one stretch of time covered them all, and they share it.
+ * Taken as measured, such ticks would say that steps take seconds. `acts`: what was done since the last tick.
  */
-function shareBatch(before: Step[], after: Step[], at: number): Step[] {
+export function ticked(before: Step[], after: Step[], at: number, acts?: number): Step[] {
   const was = new Map(before.map(s => [s.id, s.status]))
   const fresh = after.filter(s => s.status === 'done' && was.get(s.id) !== 'done')
-  if (fresh.length < 2) {
-    // A step that went straight from "to do" to "done" has no start of its own.
-    return after.map(s => (s.status === 'done' && s.a === undefined ? { ...s, a: s.b ?? at, isBatch: true } : s))
-  }
-  const from = Math.min(...fresh.map(s => s.a ?? at))
-  const each = Math.max(0, at - from) / fresh.length
-  let i = 0
-  return after.map(s => (fresh.includes(s) ? { ...s, a: from + each * i, b: from + each * ++i, isBatch: true } : s))
+  if (fresh.length === 0) return after
+  const past = after.filter(s => s.status === 'done' && !fresh.includes(s) && s.b !== undefined)
+  const last = past.reduce<Step | undefined>((m, s) => (!m || s.b! > m.b! ? s : m), undefined)
+  const mates = acts === 0 && last && at - last.b! < 60_000 ? past.filter(s => s === last || (s.g !== undefined && s.g === last.g)) : []
+  const all = [...mates, ...fresh]
+  // One that went straight from "to do" to "done" began where the last one ended.
+  const start = (s: Step) => s.a ?? last?.b ?? at
+  if (all.length === 1) return after.map(s => (s === fresh[0] ? { ...s, a: start(s), b: at, ...(s.a === undefined ? { isBatch: true } : {}) } : s))
+  const from = Math.min(...all.map(start))
+  const each = Math.max(0, at - from) / all.length
+  const g = mates.length > 0 ? last!.g ?? last!.id : fresh[0]!.id
+  const order = after.filter(s => all.includes(s))
+  return after.map(s => { const i = order.indexOf(s); return i < 0 ? s : { ...s, a: from + each * i, b: from + each * (i + 1), isBatch: true, g } })
 }
 
 function replaceAll(old: Step[], raw: unknown, at: number): Step[] {
@@ -41,17 +54,18 @@ function replaceAll(old: Step[], raw: unknown, at: number): Step[] {
   const items = raw.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
   let n = old.reduce((m, s) => Math.max(m, s.id), 0)
   const next = items.map((x): Step => {
-    const text = clean(x.content ?? x.text ?? x.step ?? x.title)
+    const raw_ = x.content ?? x.text ?? x.step ?? x.title
+    const text = clean(raw_)
     const i = pool.findIndex(s => norm(s.text) === norm(text))
     const kept = i >= 0 ? pool.splice(i, 1)[0]! : undefined
-    const base: Step = kept ? { ...kept, text } : { id: ++n, text, status: 'todo' }
+    const base: Step = { ...(kept ? { ...kept, text } : { id: ++n, text, status: 'todo' as const }), ...guessIn(raw_) }
     return move(base, st(x.status), at)
   })
   return next.filter(s => s.text !== '')
 }
 
 /** Applies one tool call. Returns the same array when the call was not about the list. */
-export function applyTool(steps: Step[], tool: string, args: Record<string, unknown>, result: unknown, at: number): Step[] {
+export function applyTool(steps: Step[], tool: string, args: Record<string, unknown>, result: unknown, at: number, acts?: number): Step[] {
   let next = steps
   if (tool.endsWith('__update_plan')) {
     if (Array.isArray(args.items)) next = replaceAll(steps, args.items, at)
@@ -76,14 +90,14 @@ export function applyTool(steps: Step[], tool: string, args: Record<string, unkn
     const id = Number.isFinite(given) ? given : m ? Number(m[1]) : steps.reduce((x, s) => Math.max(x, s.id), 0) + 1
     // A list whose every step is over is finished work: a new task starts a new list.
     const open = steps.some(s => s.status === 'todo' || s.status === 'now')
-    next = [...(open ? steps.filter(s => s.id !== id) : []), { id, text, status: 'todo' }]
+    next = [...(open ? steps.filter(s => s.id !== id) : []), { id, text, status: 'todo', ...guessIn(args.subject ?? args.description) }]
   } else if (tool === 'TaskUpdate') {
     const id = Number(args.taskId ?? args.id)
     next = steps.map(s =>
-      s.id !== id ? s : move(typeof args.subject === 'string' ? { ...s, text: clean(args.subject) } : s, args.status === undefined ? s.status : st(args.status), at),
+      s.id !== id ? s : move(typeof args.subject === 'string' ? { ...s, text: clean(args.subject), ...guessIn(args.subject) } : s, args.status === undefined ? s.status : st(args.status), at),
     )
   } else return steps
-  return shareBatch(steps, next, at)
+  return ticked(steps, next, at, acts)
 }
 
 export const isPlanTool = (t: string) =>

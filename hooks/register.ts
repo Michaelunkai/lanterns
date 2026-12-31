@@ -6,10 +6,10 @@
 // makes plans the steps of a demand you add, beside the session. Both have a switch.
 import type { Register } from 'claude-code'
 import { reading, working, type Act, type Beat } from './beat'
-import { leftOf, nextList, shifted, startReply, withDemands, type Due } from './due'
+import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due } from './due'
 import { again, byAge, demandText, FINE_STEPS, firstFigure, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
-import { emptyLearned, estimate, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
+import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
 import { applyTool, isPlanTool } from './plan'
 import { doing } from './words'
 import { draw, type Model } from './view'
@@ -19,7 +19,7 @@ import { appId, isApp, roster, rowsOf, STALE, verdictOf, type AppHold, type Row,
 import { demoBeats, demoLearned } from './demo'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.7.1'
+const VERSION = '0.8.0'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -50,6 +50,7 @@ let isShown = false
 let isAuto = true
 let setting: Promise<void> | undefined
 /** What this session's copy hands to the next one when an update loads in the middle of its work. */
+export type Limit = { kind: string; pct: number; resets?: number; at: number }
 type Live = {
   /** The process it ran in, by a mark in that process's own environment. */
   proc: string; run: string; turnId?: string; commandTurn?: string; isLet: boolean; isShown: boolean; isSummed: boolean; open: string; carry: string; handingAt: number
@@ -73,6 +74,13 @@ let progress: Progress = { next: 0 }
 let isPlacing = false
 let newsSeen = ''
 let turnedAt = 0
+/** What was done since a step was last ticked: ticks with nothing in between share one stretch of time. */
+let sinceTick = 0
+/** When this computer came back from sleep, as far as this session can tell. */
+let wokeAt = 0
+let slept = 0
+let beatAt = 0
+let limits: Limit[] = []
 let missedAt = 0
 let diskAt = 0
 let idleSince = 0
@@ -298,6 +306,42 @@ async function giveUp($: any, now: number, why: string) {
   const { from, to } = progress
   if (!from || !to || !(await setProgress($, p => (p.state === 'trying' && p.to === to ? { ...p, state: undefined, bad: [...(p.bad ?? []), to].slice(-20), last: { v: to, at: now, isBack: true, why } } : undefined)))) return
   await takeBack($, rootOf($), from)
+}
+
+// ---------- what it says, and your limits ----------
+
+/** The session's own words between its actions, as it wrote them. The last five are kept, for its card. */
+async function heard($: any, answer: unknown, usage: unknown) {
+  const now = await $.clock.now()
+  const text = String(answer ?? '').trim()
+  if (me && text) {
+    me.says = [...(me.says ?? []), { at: now, text: text.slice(0, 3000) }].slice(-5)
+    dirty = true
+  }
+  if (usage) await readLimits($).catch((err: unknown) => log($, String(err)))
+}
+/** The figures the server sent with an answer, of whichever session heard them last. A session that has heard nothing new changes nothing. */
+let limitsSeen = ''
+async function readLimits($: any, given?: any[]) {
+  const got = given ?? (await $.session.usage().catch(() => undefined))?.rateLimits
+  if (!Array.isArray(got) || got.length === 0) return
+  const now = await $.clock.now()
+  const key = JSON.stringify(got)
+  const isNews = key !== limitsSeen
+  limitsSeen = key
+  const c = await $.store.get('lim', { isVersioned: true })
+  const next = [...((c?.value as Limit[] | undefined) ?? [])]
+  for (const x of got) {
+    if (typeof x?.percentUsed !== 'number') continue
+    const l: Limit = { kind: String(x.kind), pct: x.percentUsed, ...(Date.parse(x.resetsAt) ? { resets: Date.parse(x.resetsAt) } : {}), at: now }
+    const i = next.findIndex(o => o.kind === l.kind)
+    if (i < 0) next.push(l)
+    // Within one window use only grows, so a lower figure is an older one, unless the window has begun anew.
+    else if (l.pct >= next[i]!.pct || (l.resets ?? 0) > (next[i]!.resets ?? 0) + 60_000 || (isNews && now - next[i]!.at > 600_000)) next[i] = l
+  }
+  limits = next
+  if ((await $.store.set('lim', next, { ifVersion: c?.version ?? 0 }))?.isSet === false) limitsSeen = ''
+  $.ui.invalidate('ui.render')
 }
 
 // ---------- the countdown ----------
@@ -1166,9 +1210,9 @@ const wordsFor = (text: string) => ({ k: kindOf(text), w: wordsOf(text) })
 
 async function change($: any, fn: (l: Learned) => Learned) {
   for (let i = 0; i < 4; i++) {
-    const held = await $.store.get('learned', { isVersioned: true })
+    const held = await $.store.get('learned5', { isVersioned: true })
     const next = fn((held?.value as Learned | undefined) ?? emptyLearned())
-    const r = await $.store.set('learned', next, { ifVersion: held?.version ?? 0 })
+    const r = await $.store.set('learned5', next, { ifVersion: held?.version ?? 0 })
     if (r?.isSet !== false) {
       learned = next
       return
@@ -1179,19 +1223,43 @@ async function change($: any, fn: (l: Learned) => Learned) {
 /** Remembers what a tool left running, so a pause can end it and a resume can name it. */
 function noteJob(e: any, result: any) {
   const id = result?.backgroundTaskId ?? result?.taskId
+  const at = beatAt || loadedAt
   if (e.tool === 'TaskStop') jobs.delete(String(e.task_id ?? e.shell_id))
   else if (typeof id !== 'string') return
-  else if (e.tool === 'Bash' || e.tool === 'PowerShell') jobs.set(id, { kind: 'command', what: String(e.command ?? e.description).slice(0, 160) })
-  else if (e.tool === 'Monitor') jobs.set(id, { kind: 'watch', what: String(e.description ?? e.command ?? 'a watch').slice(0, 160) })
-  else if (e.tool === 'Workflow') jobs.set(id, { kind: 'workflow', what: String(result.workflowName ?? result.summary ?? 'a workflow').slice(0, 160) })
+  else if (e.tool === 'Bash' || e.tool === 'PowerShell') jobs.set(id, { kind: 'command', what: String(e.command ?? e.description).slice(0, 160), at })
+  else if (e.tool === 'Monitor') jobs.set(id, { kind: 'watch', what: String(e.description ?? e.command ?? 'a watch').slice(0, 160), at })
+  else if (e.tool === 'Workflow') jobs.set(id, { kind: 'workflow', what: String(result.workflowName ?? result.summary ?? 'a workflow').slice(0, 160), at })
+}
+
+/** What the background work of this session still needs, by what the session says of it, by the same work before, or by a common length. */
+function jobsLeft(now: number, said: string): number {
+  const stated = statedTime(said)
+  // A watch lasts as long as what it watches.
+  const work = [...jobs.values()].filter(j => j.kind !== 'watch')
+  const all = (work.length ? work : [...jobs.values()]).map(j => {
+    const from = jobLength(j.what, learned, stated ?? statedTime(j.what))
+    j.ms = from.ms
+    // A time given at the end of a reply is meant from there, or is the whole length: the longer reading is the safe one.
+    return stated ? stated : Math.max(60_000, (j.at ?? now) + from.ms - now)
+  })
+  return Math.max(0, ...all)
+}
+/** A finished job says how long the next one like it will take. */
+async function jobOver($: any, id: string) {
+  const j = jobs.get(id)
+  jobs.delete(id)
+  if (j?.at && j.kind !== 'watch') await change($, l => learnJob(l, j.what, beatAt - j.at!)).catch(() => undefined)
 }
 
 async function planTool($: any, tool: string, args: Record<string, unknown>, result: unknown) {
   if (!me) return
   const t = working(me, await $.clock.now())
   const before = me.steps
-  me.steps = applyTool(before, tool, args, result, t)
+  me.steps = applyTool(before, tool, args, result, t, sinceTick)
   if (me.steps === before) return
+  const isTick = me.steps.some(s => s.status === 'done' && before.find(x => x.id === s.id)?.status !== 'done')
+  const isLate = isTick && sinceTick === 0 && before.some(s => s.status === 'done')
+  if (isTick) sinceTick = 0
   const isGrown = me.steps.some(s => isOpen(s) && !before.some(x => x.id === s.id))
   const isNew = me.steps.length > 0 && !me.steps.some(s => s.status === 'done') && !before.some(s => s.status === 'todo' || s.status === 'now')
   if (isNew) {
@@ -1199,7 +1267,10 @@ async function planTool($: any, tool: string, args: Record<string, unknown>, res
     guesses = []
   }
   if (me.steps.every(s => s.status !== 'done')) me.first = me.steps.length
-  const fresh = me.steps.filter(s => s.status === 'done' && !counted.has(s.id))
+  const isListOver = me.steps.every(s => s.status === 'done' || s.status === 'skip')
+  // The latest ticks may still turn out to share their time with the next ones, so they are learned from one tick later.
+  const end = Math.max(0, ...me.steps.filter(s => s.status === 'done').map(s => s.b ?? 0))
+  const fresh = me.steps.filter(s => s.status === 'done' && !counted.has(s.id) && (isListOver || (!isLate && s.b !== end)))
   fresh.forEach(s => counted.add(s.id))
   const e = estimate(me.steps, t, learned)
   me.due = nextList(me.due, before, me.steps, e, t, isAdding ? 'more' : me.isCutting ? 'cut' : undefined, (demands.get(me.id) ?? []).filter(d => d.state === 'taken').map(d => d.id))
@@ -1209,7 +1280,7 @@ async function planTool($: any, tool: string, args: Record<string, unknown>, res
     guesses = []
   }
   if (e.total && e.raw) guesses.push({ at: t, raw: e.raw, shown: { ...e.total, mid: Math.max(5000, leftOf(me.due, t).total) } })
-  const isOver = me.steps.length > 0 && me.steps.every(s => s.status === 'done' || s.status === 'skip')
+  const isOver = me.steps.length > 0 && isListOver
   await save($)
   await listed($, me.due.took, me.id, await $.clock.now())
   if (fresh.length === 0) return
@@ -1247,6 +1318,8 @@ async function readBeats($: any) {
     const b = all[i]
     if (!b || b.v !== 1 || !Array.isArray(b.steps)) continue
     // A paused session is kept until you resume it, however long that takes.
+    // Just back from sleep, a session that was alive before has not had the time to say so yet.
+    if (now - wokeAt < 90_000 && b.at > wokeAt - slept - STALE && b.at < wokeAt) b.at = now
     if (now - b.at > KEEP && !b.hold) await $.store.delete(keys[i])
     else out.push(b)
   }
@@ -1268,9 +1341,10 @@ async function readBeats($: any) {
   const far = ((await $.store.keys()) as string[]).filter(k => k.startsWith('l:'))
   const all3 = await Promise.all(far.map(k => $.store.get(k) as Promise<AppHold | undefined>))
   holds = new Map(far.flatMap((k, i) => (all3[i] ? [[k.slice(2), all3[i]!] as [string, AppHold]] : [])))
-  learned = ((await $.store.get('learned')) as Learned | undefined) ?? learned
+  learned = ((await $.store.get('learned5')) as Learned | undefined) ?? learned
   look = (await $.store.get('look')) === 'light' ? 'light' : 'dark'
   isFine = (await $.store.get('fine')) !== false
+  limits = ((await $.store.get('lim')) as Limit[] | undefined) ?? limits
   isUpdating = (await $.store.get('updates')) !== false
   newsSeen = String((await $.store.get('newsSeen')) ?? '')
   used = ((await $.store.get('used')) as string[] | undefined) ?? used
@@ -1531,10 +1605,10 @@ async function findOwnFile($: any) {
 /** Once per computer, at once: learn from the sessions you already ran, so the first numbers mean something. */
 async function readHistory($: any) {
   const now = await $.clock.now()
-  const was = await $.store.get('history4', { isVersioned: true })
+  const was = await $.store.get('history5', { isVersioned: true })
   const old = was?.value as { at: number; isDone?: boolean } | undefined
   if (old?.isDone || (old && now - old.at < 10 * 60_000)) return
-  if ((await $.store.set('history4', { at: now }, { ifVersion: was?.version ?? 0 }))?.isSet === false) return
+  if ((await $.store.set('history5', { at: now }, { ifVersion: was?.version ?? 0 }))?.isSet === false) return
   const root = slash(String((await $.session.info()).configRoot ?? '')) + '/projects'
   const files: { path: string; id: string; at: number; size: number }[] = []
   if (await $.fs.exists(root)) for (const d of await $.fs.list(root)) {
@@ -1548,10 +1622,10 @@ async function readHistory($: any) {
   const newest = files.filter(f => f.id !== me?.id && f.size < 12_000_000).sort((a, b) => b.at - a.at).slice(0, 80)
   // The latest few first, for a number within moments; then all of them, oldest first, as they happened.
   const key = (x: { y: number; g: number }) => x.g + ':' + x.y
-  const start = ((await $.store.get('learned')) as Learned | undefined) ?? emptyLearned()
+  const start = ((await $.store.get('learned5')) as Learned | undefined) ?? emptyLearned()
   // Scores of versions before the countdown measured something else.
   const oldScores = start.scores.length
-  for (const k of ['history2', 'history3']) await $.store.delete(k)
+  for (const k of ['history2', 'history3', 'history4']) await $.store.delete(k)
   const known = new Set([...start.steps, ...(start.replies ?? [])].map(key))
   let isFirst = true
   for (const batch of newest.length > 12 ? [newest.slice(0, 8), newest] : [newest]) {
@@ -1574,7 +1648,7 @@ async function readHistory($: any) {
     isFirst = false
     for (const x of [...l.steps, ...(l.replies ?? [])]) known.add(key(x))
   }
-  await $.store.set('history4', { at: now, isDone: true })
+  await $.store.set('history5', { at: now, isDone: true })
   log($, `learned from ${newest.length} past sessions`)
 }
 
@@ -1621,7 +1695,7 @@ function cardsNow(now: number): Beat[] {
       const s = standings.get(b.lid)?.s
       b = { ...b, model: a?.model ?? s?.model ?? b.model, effort: a?.effort, want: holds.get(b.lid)?.want }
       // Its own file says where it stands; the clock runs on from the last line while it works.
-      if (s) b = { ...b, isRead: true, steps: b.steps.length > 0 && !isApp(b) ? b.steps : s.steps, first: s.first, ms: s.ms, turn: s.turn, since: b.state === 'work' ? Math.min(now, s.at) : undefined, asked: { k: kindOf(s.asked), w: wordsOf(s.asked) }, acts: s.acts }
+      if (s) b = { ...b, isRead: true, steps: b.steps.length > 0 && !isApp(b) ? b.steps : s.steps, first: s.first, ms: s.ms, turn: s.turn, since: b.state === 'work' ? Math.min(now, s.at) : undefined, asked: { k: kindOf(s.asked), w: wordsOf(s.asked) }, acts: s.acts, says: s.says }
       b.due = undefined
     }
     const p = picked.get(b.id)
@@ -1634,7 +1708,7 @@ function modelNow(now: number): Model {
   drawnAt = now
   const choices = (b: { model?: string }) => offer(said, [...new Set([...used, ...(b.model ? [b.model] : [])])], refused)
   const common = { now, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
-  if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
+  if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   const beats = cardsNow(now).map(b0 => {
     const c = b0.due ? undefined : clocks.get(b0.id)
     const b = c ? { ...b0, due: c.due, stood: c.stood } : b0
@@ -1644,7 +1718,7 @@ function modelNow(now: number): Model {
   })
   // Demands for a session that has left the panel are shown until you have seen them.
   const lost = [...demands].filter(([id]) => !beats.some(b => b.id === id)).flatMap(([id, l]) => l.filter(d => d.state === 'failed' || d.isUnsure || (isDue(d, now) && now - d.at > 15_000)).map(d => ({ id, d })))
-  return { ...common, orders, asks, demands, lost, beats, learned, self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos' }
+  return { ...common, orders, asks, demands, lost, beats, learned, limits, self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos' }
 }
 
 async function catchUp($: any, cwd: string) {
@@ -1664,6 +1738,7 @@ async function catchUp($: any, cwd: string) {
   if (me.steps.some(isOpen)) me.due = nextList(undefined, [], me.steps, estimate(me.steps, t, learned), t)
   else if (me.due) me.due = shifted(me.due, t - wasAt)
   me.acts ??= s.acts
+  me.says ??= s.says
   counted = new Set(me.steps.filter(x => x.status === 'done').map(x => x.id))
   await save($)
 }
@@ -1756,7 +1831,7 @@ async function begin($: any) {
   newsSeen = String((await $.store.get('newsSeen')) ?? '')
   used = ((await $.store.get('used')) as string[] | undefined) ?? []
   await bringOver($, id, id, me.lid, me.title).catch((err: unknown) => log($, String(err)))
-  learned = ((await $.store.get('learned')) as Learned | undefined) ?? learned
+  learned = ((await $.store.get('learned5')) as Learned | undefined) ?? learned
   look = (await $.store.get('look')) === 'light' ? 'light' : 'dark'
   const row = ((await menu($)) as { key: string; options?: string[] }[] | undefined)?.find(x => /^model$/i.test(x.key))
   if (row?.options?.length) said = choicesIn({ models: row.options })
@@ -1780,6 +1855,8 @@ async function begin($: any) {
   $.clock.every(1000, async () => {
     if (isRetired) return
     const t = await $.clock.now()
+    if (beatAt > 0 && t - beatAt > 30_000) { wokeAt = t; slept = t - beatAt }
+    beatAt = t
     // The earlier copy may still write once while it finishes: this one has the last word.
     if (dirty || (isTakenOver && t - loadedAt < 30_000)) await save($, !dirty)
     if (t - diskAt > 10_000) {
@@ -1939,13 +2016,21 @@ export const register: Register = (on: any) => {
           ranOn($, e, undefined)
           r = yield* next(e)
         }
+        await heard($, r?.answer, r?.usage)
         const answered = r?.usage?.model
         if (parseable(answered) && !isSame(answered, me?.model)) ranOn($, { ...x, index: 0 }, answered)
         return r
       }
       dirty = true
     }
-    return yield* next(e)
+    const r2: any = yield* next(e)
+    if (r2?.usage) await readLimits($)
+    return r2
+  })
+  // The app says when a limit has moved.
+  on('session.measure', async ($: any, e: any, next: any) => {
+    if (Array.isArray(e.rateLimits)) await readLimits($, e.rateLimits).catch((err: unknown) => log($, String(err)))
+    return next(e)
   })
 
   // A permission question: the clock stops from the question until the tool runs or is refused.
@@ -1983,6 +2068,7 @@ export const register: Register = (on: any) => {
       const old = me.acts?.step === step ? me.acts : { step, n: 0, list: [] }
       act = { what: doing(e.tool, e) }
       me.acts = { step, n: old.n + 1, list: [...old.list, act].slice(-12) }
+      sinceTick++
     }
     try {
       let r = await next(e)
@@ -2081,13 +2167,20 @@ export const register: Register = (on: any) => {
       const isAsk = me.handoff?.state !== 'done' && !e.isAborted && /\?["'”*_)\s]*$/.test(lastLine)
       me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver ? 'done' : 'rest'
       me.ask = isAsk ? lastLine.replace(/[*_`#]/g, '').slice(0, 140) : undefined
-      // Background work has a countdown of its own, on the wall clock.
+      // The reply is over, but the list is not: a background job is the step under way, so the clock runs on with it.
+      const isAway = me.state === 'rest' && jobs.size > 0 && me.steps.some(isOpen)
+      if (isAway && me.due) {
+        clockOn(now)
+        me.due = withJob(me.due, me.steps, jobsLeft(now, String(e.answer ?? '')), working(me, now))
+      } else
+      // Background work without a list has a countdown of its own, on the wall clock.
       if (me.state === 'rest' && jobs.size > 0) me.due = startReply({ ...estimateTurn(0, learned, wordsFor([...jobs.values()][0]!.what)), isRough: true }, now, 'jobs', me.due && shifted(me.due, now - me.ms))
       else if (!me.steps.some(isOpen)) me.due = isAsk || me.due?.adds?.length ? demandsOnly(me.due, me.ms) : me.due
       try {
         const u = await $.session.usage()
         me.ctx = u.context?.percent
-        me.limits = (u.rateLimits ?? []).map((x: any) => ({ kind: x.kind, pct: x.percentUsed }))
+        me.limits = undefined
+        await readLimits($, u.rateLimits)
       } catch {
         // figures are a bonus
       }
@@ -2107,9 +2200,9 @@ export const register: Register = (on: any) => {
       for (const t of e.background_tasks) {
         if (/complete|fail|stop|kill/i.test(String(t.status))) continue
         live.add(t.id)
-        if (!jobs.has(t.id)) jobs.set(t.id, { kind: t.type === 'shell' ? 'command' : t.type === 'subagent' ? 'helper' : t.type === 'workflow' ? 'workflow' : 'watch', what: String(t.command ?? t.description ?? t.name ?? t.type).slice(0, 160) })
+        if (!jobs.has(t.id)) jobs.set(t.id, { kind: t.type === 'shell' ? 'command' : t.type === 'subagent' ? 'helper' : t.type === 'workflow' ? 'workflow' : 'watch', what: String(t.command ?? t.description ?? t.name ?? t.type).slice(0, 160), at: beatAt })
       }
-      for (const id of [...jobs.keys()]) if (!live.has(id)) jobs.delete(id)
+      for (const id of [...jobs.keys()]) if (!live.has(id)) await jobOver($, id)
     }
     return next(e)
   })
@@ -2135,7 +2228,7 @@ export const register: Register = (on: any) => {
       return {}
     }
     if (a === 'forget') {
-      await $.store.set('learned', emptyLearned())
+      await $.store.set('learned5', emptyLearned())
       learned = emptyLearned()
       $.ui.toast('Everything it had learned about your pace is gone.')
       return {}

@@ -88,11 +88,15 @@ The switch at the bottom of the panel, or `/lanterns detail off`, turns both off
 
 Every update has to take effect in running sessions, with no restart. [CONTRIBUTING.md](CONTRIBUTING.md) says how, and `release/build.sh` refuses one that would not.
 
+## What each card shows
+
+The last five messages the session wrote in its own chat, newest first, in its own words. Press the card to read them whole. Your weekly and 5-hour limits stand at the top, with how much is used and left: the newest figure any session has heard from the server, which sends one with each answer. All of it is read on this computer and uses no tokens.
+
 ## How the time left works
 
-Each step's length is predicted from similar steps you finished before, from its place in the list, and from how this session's own steps are going. Quick first steps count for little, because looking around says little about the heavy work after it. The rest of the list is simulated 300 times, and the clock is set to a time that is enough in 7 of 10 of those runs.
+Each step's length is predicted from similar steps you finished before, from its place in the list, and from how this session's own steps are going. Quick first steps count for little, because looking around says little about the heavy work after it. The rest of the list is simulated 300 times, and the clock is set to a time that is enough in 6 of 10 of those runs.
 
-**It counts down like a clock.** Ten minutes read nine a minute later, for the session, for the running step and in every panel. New facts can bring the finish forward. Only added work can move it back, and the card then says so, such as "+4 min, 2 steps added". Splitting a step into parts adds nothing. When the work outlasts the clock, the card holds at "under 1 min" and says it is running over. The clock stands still while a session waits for you or is paused.
+**It counts down like a clock.** Ten minutes read nine a minute later, for the session, for the running step and in every panel. New facts can bring the finish forward. Only added work can move it back, and the card then says so, such as "+4 min, 2 steps added". Splitting a step into parts adds nothing. The total is never less than the steps still to do. When the step under way outlasts its time, the coming ones keep theirs: the total stands still, reads "at least 12 min", and the step shows how long it has run. A background job the list waits for is timed too, by what the session says of it or by the same command before. The clock stands still while a session waits for you or is paused.
 
 That rule has a price. A number that may never rise cannot correct itself upward, so in the middle of a job it is further off than one that is guessed anew all the time.
 
@@ -100,8 +104,8 @@ Every running session has a number, from about a second after it starts. With li
 
 All figures here are from **synthetic** sessions, in `bench/RESULTS.txt`:
 
-- At the start the clock was typically off by 1.9 times, mostly showing too much. Halfway it was off by 2.7 times.
-- 63% of the lists were done before the clock ran out, typically with 8 minutes left on it. 37% ran over.
+- On sessions made to the shape of real use (many small steps, steps ticked late, background jobs of an hour), the clock was typically off by 1.6 times at the start and 2.2 halfway. 24% ran past it, for 2% of the job.
+- On that set the version before 0.8.0 showed less than its own steps needed 83,071 times. Now it never does.
 - After quick first steps the estimate used to be off by 2.4 times and far too low. It is now off by 1.8.
 - In 3,243 looks at drawn cards no number rose without added work. The same test on version 0.3.0 found 63 rises.
 - An added demand is typically off by 2.4 times at the key press, when only its words are known, and by 1.7 once its steps are planned, if the plan names the right steps.
