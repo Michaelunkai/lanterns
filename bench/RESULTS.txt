@@ -53,3 +53,9 @@ after 10 sessions      at the press off x2.36, 14.2 min | planned off x1.72, 8.5
 
 Added demands on the drawn cards (bench/pause.sim.ts): the step and its minutes stand there at the press, the planned steps as soon as
 the small model has answered. How long a real answer takes was not measured.
+
+
+Updates in running sessions (bench/live.sim.ts and bun bench/adds.ts), a stand-in that reloads a mod the way the docs describe
+From 0.5.0 and from 0.4.0 to 0.6.0, and from 0.6.0 to a next version: 15 checks each. A reply goes on, a pause holds, a question stays open,
+a demand on its way arrives once, the minutes go on falling, and sessions on two versions share the panel.
+600 random rounds, 200 of them starting on 0.5.0, with 993 updates and 1162 crash events in between: 2486 demands added, 0 lost, 0 doubled, 0 changed.

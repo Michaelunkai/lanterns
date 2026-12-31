@@ -25,12 +25,21 @@ export class World {
     const w = this
     const old = w.procs.get(id)
     const p: any = { id, requests: 0, prompts: old?.prompts ?? [], ranCommands: old?.ranCommands ?? [], routes: [], isPressing: false, isOrdered: false, noSelf: opt.noSelf, last: undefined, bg: new Map(), agents: new Map(), turn: undefined, alive: true, stubborn: opt.stubborn ?? 0, mine: [], lid: opt.lid ?? 'local_' + id, set: old?.set ?? { model: 'claude-opus-5-6', effort: 'medium' }, ranOn: [], entered: [], queue: [], notes: [], messages: old?.messages ?? [], file: old?.file ?? [], asked: 0, origins: [], inForce: 'medium' }
+    p.env = {}; p.panes = []
     w.procs.set(id, p)
     const hooks: any[] = []
     const el = (type: string) => (q: any) => ({ type, props: q, children: q.children ?? [] })
     const fire = (ev: string, e: any, bottom: any) => {
       const chain = hooks.filter(h => h.ev === ev && Object.entries(h.m ?? {}).every(([k, v]) => e[k] === v))
-      const run = (i: number, x: any): any => (i < chain.length ? chain[i].fn($, x, (y: any) => run(i + 1, y)) : bottom(x))
+      const run = (i: number, x: any): any => {
+        if (i >= chain.length) return bottom(x)
+        const { copy, fn } = chain[i]!
+        copy.open++
+        const over = () => { if (--copy.open === 0 && copy.isReplaced) copy.drop() }
+        const got = fn(copy.$, x, (y: any) => run(i + 1, y))
+        if (typeof got?.next === 'function') return (async function* () { try { return yield* got } finally { over() } })()
+        return Promise.resolve(got).finally(over)
+      }
       return run(0, e)
     }
     const copy = (v: any) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
@@ -43,8 +52,8 @@ export class World {
         delete: async (k: string, o?: any) => { const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isDeleted: false, version: c?.n ?? 0 }; w.store.delete(k); return { isDeleted: true, version: 0 } }, keys: async () => [...w.store.keys()],
       },
       session: { messages: async () => p.messages.map((text: string) => ({ role: 'user', text })), id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', transcriptPath: w.noFile ? undefined : '/t/' + id + '.jsonl', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: [] }) },
-      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, fs: { exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => w.dir(f) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : undefined) }, process: { run: async () => ({}) },
-      ui: { open: async () => ({ isPlaced: true }), toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => 0, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input'), Select: el('Select') }), copy: async () => ({ isCopied: true }) },
+      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, fs: { exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { if (f === '/plugin/.claude-plugin/plugin.json') return JSON.stringify({ version: w.onDisk }); const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => w.dir(f) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : p.env[k]), set: async (k: string, v: string) => { p.env[k] = v; return {} } }, plugin: { name: 'lanterns', root: '/plugin' }, process: { run: async () => ({}) },
+      ui: { open: async (x: any) => { p.panes = [{ id: x.id }]; return { isPlaced: true } }, panes: async () => p.panes, toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => 0, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input'), Select: el('Select') }), copy: async () => ({ isCopied: true }) },
       config: { list: async () => [] },
       agent: { list: async () => [...p.agents.values()] },
       model: { complete: async (q: any) => {
@@ -89,7 +98,7 @@ export class World {
     }
     // A closed process never gets another answer. With a fuse set, it closes in the middle of a call: before it took effect, or just after.
     for (const [ns, o] of Object.entries($) as [string, any][]) for (const [k, f] of Object.entries(o) as [string, any][]) {
-      if (ns === 'ui' || ns === 'clock' && k !== 'now') continue
+      if (ns === 'ui' || ns === 'plugin' || ns === 'clock' && k !== 'now') continue
       o[k] = (...a: any[]) => {
         const never = new Promise(() => 0)
         if (!p.alive) return never
@@ -109,9 +118,40 @@ export class World {
       if (name === 'handall') { if (isYours) w.started += w.saved; else w.refusals++ }
       if (name === 'alloff') for (const q of w.procs.values()) if (q !== p && q.alive && (q.turn || q.bg.size || q.agents.size)) { q.isOrdered = true; if (!q.turn) void q.say('ordered', 3) }
     }
-    w.loading++
-    const mod = await import(HOOKS + '/register.ts?p' + ++n).finally(() => w.loading--)
-    mod.register((ev: string, m: any, f?: any) => void hooks.push({ ev, m: f ? m : undefined, fn: f ?? m }), {})
+    /** One loaded copy of the mod. An update puts a new one beside it: the old one's repeating timers stop, and it is let go once its hooks have returned. */
+    const load_ = async (dir: string) => {
+      const unit: any = { open: 0, isReplaced: false, isGone: false, every: [] as any[], after: [] as any[], hooks: [] as any[] }
+      unit.drop = () => { unit.isGone = true; unit.after.forEach((t: any) => t.cancel()) }
+      unit.$ = {}
+      for (const [ns, o] of Object.entries($) as [string, any][]) {
+        unit.$[ns] = {}
+        for (const [k, f] of Object.entries(o) as [string, any][]) unit.$[ns][k] = typeof f !== 'function' ? f : (...a: any[]) => {
+          if (unit.isGone && ns !== 'ui') return Promise.reject(new Error('refused: the hooks module that made the call is no longer loaded'))
+          const got = f(...a)
+          if (ns === 'clock' && (k === 'every' || k === 'after')) unit[k].push(got)
+          return got
+        }
+      }
+      w.loading++
+      const mod = await import(dir + '/register.ts?p' + ++n).finally(() => w.loading--)
+      mod.register((ev: string, m: any, f?: any) => void unit.hooks.push({ ev, m: f ? m : undefined, fn: f ?? m, copy: unit }), {})
+      return unit
+    }
+    let unit = await load_(w.dirOf(id))
+    hooks.push(...unit.hooks)
+    /** What saving new code does in a running session. */
+    p.update = async (dir: string) => {
+      const next = await load_(dir)
+      if (!p.alive) return
+      const old = unit
+      unit = next
+      hooks.splice(0, hooks.length, ...next.hooks)
+      old.isReplaced = true
+      old.every.forEach((t: any) => t.cancel())
+      if (old.open === 0) old.drop()
+      p.updates = (p.updates ?? 0) + 1
+      await Promise.race([fire('session.start', { cwd: '/x' }, async (e: any) => e), p.gone])
+    }
     const sleep = (ms: number, t: any) => new Promise<void>(r => { const x = w.after(ms, r); t.stop = () => { x.dead = true; r() } })
     /** A loop as the engine runs it: requests and tools until its work is done or it is cut. */
     const loop = async (t: any, agentId?: string, most = 1e9) => {
@@ -142,6 +182,7 @@ export class World {
     /** Into the conversation and the session's own file. A summary takes it out of the first, never out of the second. */
     p.hear = (text: string, isQueued = false) => { if (!(isQueued && w.isShyOfQueue)) p.messages.push(text); p.file.push(isQueued ? { type: 'attachment', attachment: { type: 'queued_command', prompt: text } } : { type: 'user', message: { role: 'user', content: text } }) }
     p.compact = async () => { p.messages.splice(0, p.messages.length, 'This session is being continued from a previous conversation.'); await fire('classic.PostCompact', {}, async () => ({})) }
+    p.fire = fire
     p.typed = async (cmd: string) => { await load(cmd); await p.say('/' + cmd, 3) }
     p.tool = (tool: string, args: any, result: any = 'ok') => fire('tool.call', { tool, tool_use_id: 'x' + ++n, ...args }, async () => ({ result })).then((r: any) => { p.notes.push(...(r?.context ?? [])); return r })
     p.ask = (q: string) => void (p.isAsked = true, fire)('tool.call', { tool: 'AskUserQuestion', tool_use_id: 'q', questions: [{ question: q }] }, () => new Promise(() => 0))
@@ -164,7 +205,7 @@ export class World {
     return p
   }
   isBlunt = () => false
-  toolMs = 5000; loading = 0; isFull = false; noFile = false; isShyOfQueue = false; planner: 'ok' | 'down' | 'throw' | 'junk' = 'ok'; planMs = 2500; plans: any[] = []
+  onDisk = '0.6.0'; dirOf = (_id: string) => HOOKS; toolMs = 5000; loading = 0; isFull = false; noFile = false; isShyOfQueue = false; planner: 'ok' | 'down' | 'throw' | 'junk' = 'ok'; planMs = 2500; plans: any[] = []
   planSteps = (_q: string) => ['Write the new part', 'Join it to what is there', 'Run its test']
   /** The app's own small file per session, and through it the file of a session without this mod. */
   hasDisk = false

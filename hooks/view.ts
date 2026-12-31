@@ -22,6 +22,9 @@ export type Model = {
   demands: Map<string, Demand[]>
   /** Demands that could not even be saved, with their words. */
   unsaved: { sid: string; text: string; why: string }[]
+  version: string
+  /** A version that stands on the disk but has not loaded in this session. */
+  newer: string
   /** What planning has used so far, as reported by the model. */
   plans?: { n: number; in: number; out: number }
   /** Demands whose session has gone. */
@@ -504,6 +507,11 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     ? `Checked against ${r.n} finished estimates: typically off by ${r.factor.toFixed(1)} times, and ${Math.round(r.held * 100)}% were done by the time shown.`
     : 'Still learning your pace. Its real accuracy shows here once some lists are finished.'
 
+  // Updates load by themselves. This says how far one has got.
+  const mods = m.beats.filter(b => b.ver !== undefined && m.now - b.at <= STALE)
+  const olds = mods.filter(b => b.app?.split('@')[0] !== m.version).length
+  const running = `Lanterns ${m.version}${mods.length === 0 ? '' : olds === 0 ? `, in ${mods.length === 1 ? 'the one running session' : `all ${mods.length} running sessions`}` : `, in ${mods.length - olds} of ${mods.length} running sessions. The others switch by themselves, at the latest with their next message`}.`
+
   const lost = m.lost.length > 0 && Box({
     flexDirection: 'column', backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', rowGap: 'xs',
     children: [
@@ -535,6 +543,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         Box({ flexShrink: 0, children: [pill('fine', m.isFine ? 'Turn off' : 'Turn on', acts.fine)] }),
       ]),
       T(proof, { size: 'caption', color: c.faint }),
+      T(running, { size: 'caption', color: c.faint }),
+      m.newer !== '' && T(`Lanterns ${m.newer} is installed but has not loaded in this session. Send a message here, or type /reload-plugins.`, { size: 'caption', color: c.ask }),
     ].filter(Boolean),
   })
 }

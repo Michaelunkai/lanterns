@@ -1,12 +1,14 @@
 // Thousands of random additions, with processes that close at any call, reboots, summaries, pauses,
 // questions, refusals, several panels at once and a planner that fails. Each demand has to stand
 // in its session's conversation exactly once and word for word.
+// Updates load in the middle of it all too: FROM=<folder of the version before> starts sessions on that one.
 //   bun bench/adds.ts [worlds] [first seed]      HOOKS=<folder> tests another version
 import { World } from './world'
 const worlds = Number(process.argv[2] ?? 1000), from = Number(process.argv[3] ?? 1)
+const HERE = import.meta.dir + '/../hooks', FROM = process.env.FROM
 const isOld = process.env.IS_OLD === '1'
 const rng = (seed: number) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
-const tally = { added: 0, once: 0, lost: 0, doubled: 0, changed: 0, shown: 0, unproven: 0, false: 0, unsaved: 0, crashes: 0, same: 0 }
+const tally = { added: 0, once: 0, lost: 0, doubled: 0, changed: 0, shown: 0, unproven: 0, false: 0, unsaved: 0, crashes: 0, updates: 0, same: 0 }
 const bad: string[] = []
 const flavours = ['Add a dark theme', 'תוסיף כפתור ייצוא לקובץ', 'Use “curly” and "straight" quotes, \\ and `ticks`', 'Line one\n\n  - line two\n\tline three', 'Ship it 🚀👩‍💻 today', '/handoff is only a word here', '{"steps":["not a plan"]}', '<b>&amp; $& $1 %s</b>', 'x'.repeat(9000), 'Finish.']
 for (let seed = from; seed < from + worlds; seed++) {
@@ -18,6 +20,8 @@ for (let seed = from; seed < from + worlds; seed++) {
   w.isShyOfQueue = chance(0.3)
   w.hasDisk = chance(0.6)
   const ids = ['p1', 'a', 'b', ...(chance(0.5) ? ['p2'] : [])]
+  const versions = new Map<string, string>()
+  if (FROM) w.dirOf = id => versions.get(id) ?? FROM
   const live = (id: string) => w.procs.get(id)?.alive
   const start = async (id: string) => { const p = await w.boot(id, { lid: 'local_' + id }); return p }
   for (const id of ids) { const p = await start(id); if (id[0] !== 'p' || chance(0.4)) void p.say('Do ' + id, chance(0.3) ? 4 : 1e9) }
@@ -31,6 +35,11 @@ for (let seed = from; seed < from + worlds; seed++) {
     const x = R()
     for (const p of w.procs.values()) if (!p.alive) p.fuse = undefined
     const panel = pick(ids.filter(id => id[0] === 'p'))
+    if (!isOld && chance(0.12)) {
+      const id = pick(ids)
+      versions.set(id, HERE)
+      if (live(id)) { tally.updates++; await Promise.race([w.procs.get(id).update(HERE), w.procs.get(id).gone]) }
+    }
     if (x < 0.42) {
       if (!live(panel)) continue
       const p = w.procs.get(panel), to = pick([...ids, ...(plain ? ['z'] : [])])
@@ -48,7 +57,7 @@ for (let seed = from; seed < from + worlds; seed++) {
       if (!isTyped) { p.fuse = undefined; continue }
       if (chance(0.5)) await w.advance(1)
       // Closed before the key press was on the disk: nothing was ever taken.
-      const isIn = isOld ? JSON.stringify([...w.store].filter(([k]) => /^d:/.test(k))).length > size : [...w.store.keys()].some(k => k.startsWith('a:') && !before.has(k))
+      const isIn = isOld ? JSON.stringify([...w.store].filter(([k]) => /^d:/.test(k))).length > size : [...w.store.keys()].some(k => k.startsWith('a:') && !before.has(k)) || (FROM !== undefined && JSON.stringify([...w.store].filter(([k]) => /^d:/.test(k))).length > size)
       if (!isIn && !p.alive) { tally.unsaved++; continue }
       if (twin) tally.same++
       adds.push({ to: target, text, token })
@@ -66,7 +75,7 @@ for (let seed = from; seed < from + worlds; seed++) {
   // Then everything is opened again, set going and left alone for a while.
   for (const p of w.procs.values()) p.fuse = undefined
   w.dropNext = 0
-  for (const id of ids) if (!live(id)) await start(id)
+  for (const id of ids) { versions.set(id, HERE); if (!live(id)) await start(id); else if (FROM) await w.procs.get(id).update(HERE) }
   await w.advance(4000)
   for (const id of ids) w.store.set('p:' + id, { v: { want: 'run', at: w.now }, n: 9999 + (w.store.get('p:' + id)?.n ?? 0) })
   await w.advance(3000)
@@ -76,6 +85,11 @@ for (let seed = from; seed < from + worlds; seed++) {
   for (const id of ids) { const p = w.procs.get(id); if (p.alive && !p.turn) void p.say('Carry on', 12) }
   await w.advance(150_000)
   for (const id of ids) { const p = w.procs.get(id); if (p.turn) { await p.tool('Read', { file_path: 'x' }) } }
+  await w.advance(120_000)
+  // What a reply under way was still holding is settled once that reply ends.
+  for (const id of ids) { const p = w.procs.get(id); if (p.alive && p.turn) { p.turn.isAborted = true; p.turn.stop?.() } }
+  await w.advance(90_000)
+  for (const id of ids) { const p = w.procs.get(id); if (p.alive && !p.turn) void p.say('Carry on', 12) }
   await w.advance(120_000)
   for (const token of new Set(adds.map(a => a.token))) {
     const own = adds.filter(a => a.token === token), { to, text } = own[0]!

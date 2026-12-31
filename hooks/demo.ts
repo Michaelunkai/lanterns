@@ -17,7 +17,7 @@ function steps(list: [string, number][], done: number, spent: number): { steps: 
 export function demoBeats(now: number, start: number, held: Set<string>): Beat[] {
   const live = now - start
   const make = (i: number, title: string, folder: string, model: string, state: Beat['state'], s: { steps: Step[]; ms: number }, more: Partial<Beat> = {}): Beat => ({
-    v: 1, ver: 3, id: `demo-${i}`, lid: `local_demo${i}`, title, folder, model, state, at: now, moved: now - 3000, startedAt: start - (60 - i) * MIN, ms: s.ms + (state === 'work' ? live : 0), turn: 0,
+    v: 1, ver: 3, app: '0.6.0@0', id: `demo-${i}`, lid: `local_demo${i}`, title, folder, model, state, at: now, moved: now - 3000, startedAt: start - (60 - i) * MIN, ms: s.ms + (state === 'work' ? live : 0), turn: 0,
     steps: s.steps, first: s.steps.length, helpers: 0, ctx: 20 + i * 11, ...more,
   })
   const all = [

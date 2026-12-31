@@ -18,7 +18,9 @@ You need Claude Code 2.1.335 or newer (type `/status` in the Code tab to see it)
 
 It runs [`install.ps1.txt`](install.ps1.txt), which downloads the panel into that folder, checks every file, replaces an older copy, and removes what it downloaded. What the panel learned about your pace stays.
 
-Start a new session in the Code tab and the panel opens by itself, in every session from then on. Sessions that were already open pick it up after a restart of the app. Try `/lanterns demo` to see it with five sample sessions.
+**No restart is needed.** Claude Code reloads a mod in `~/.claude/skills` when its code changes. In each running session the new version takes over from the one before and goes on where that one was: replies, pauses, countdowns and demands under way carry on. A session at rest may switch only with its next message. The bottom of the panel shows the version and in how many running sessions it is. If a session does not switch, type `/reload-plugins` in it. If a new version fails to load, the one before goes on and the panel says so.
+
+The very first install is the exception: start a new session in the Code tab, and the panel opens by itself, in every session from then on. Try `/lanterns demo` to see it with five sample sessions.
 
 ## Uninstall
 
@@ -79,6 +81,10 @@ The switch at the bottom of the panel, or `/lanterns detail off`, turns both off
 - `/lanterns auto off` / `auto on`: stop or start opening by itself
 - `/lanterns detail off` / `detail on`: stop or start asking sessions for detailed steps
 - `/lanterns forget`: erase what it learned about your pace
+
+## Working on it
+
+Every update has to take effect in running sessions, with no restart. [CONTRIBUTING.md](CONTRIBUTING.md) says how, and `release/build.sh` refuses one that would not.
 
 ## How the time left works
 

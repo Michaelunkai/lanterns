@@ -8,6 +8,8 @@ export type Beat = {
   v: 1
   /** 2: this session obeys Pause and Resume. 3: it takes its added demands itself, each by its own record. */
   ver?: number
+  /** The version that wrote this and when it loaded, as in 0.6.0@1767190000000. */
+  app?: string
   id: string
   /** The desktop app's id for the session, once known. */
   lid?: string
