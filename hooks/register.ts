@@ -34,7 +34,7 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.11.1'
+const VERSION = '0.11.2'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -2658,6 +2658,8 @@ function cardsNow(now: number): Beat[] {
     // Its list stands in its own file, and its own record does not have it yet.
     const f = b.id === me?.id ? undefined : filed.get(b.id)
     if (f && f.steps.length > 0 && !b.steps.some(s => isOpen(s) && !s.isGuess) && (b.filed === undefined || b.filed < f.m)) b = { ...b, steps: f.steps, first: f.first, due: undefined }
+    // A title written by an older version from a typed command still carries its markup.
+    if (b.title.includes('<command-')) b = { ...b, title: plainTitle(b.title) }
     const p = picked.get(b.id)
     if (p && (now - p.at > 15_000 || (b.want?.at ?? 0) >= p.at)) picked.delete(b.id)
     else if (p) b = { ...b, want: { ...(b.want?.no ? {} : b.want), ...p } }
