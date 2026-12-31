@@ -27,7 +27,8 @@ export type Need = {
 }
 export type Reply = { at: number; act: 'allow' | 'deny' | 'wider' | 'answers' | 'text'; n?: number; answers?: Record<string, string>; text?: string; isTaken?: boolean }
 
-export const needKey = (id: string) => 'n:' + id
+/** A question of the question tool stays open for as long as Claude waits, so it stands apart from the asks that are taken down (see asked.ts). */
+export const needKey = (id: string) => (id.startsWith('q~') ? 'aq:' : 'n:') + id
 export const replyKey = (id: string) => 'r:' + id
 const MOST = 60_000
 const flat = (v: unknown) => String(v ?? '').replace(/\r\n/g, '\n').slice(0, MOST)
