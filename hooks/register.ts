@@ -28,7 +28,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.12'
+const VERSION = '0.10.13'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -588,12 +588,19 @@ async function lull($: any, isLong: boolean): Promise<boolean> {
   return r !== undefined
 }
 /** Shows the ask on every panel and waits for your press, beside the app's own question. Whichever is answered first counts. */
+const ASK_HERE = 120_000
 async function askHere($: any, need: Need, e: any): Promise<Record<string, unknown> | undefined> {
   await put($, needKey(need.id), need)
   dirty = true
   let short = 0
+  // While this waits, the app does not show its own question, so the session looks as if nothing were asked.
+  // It says so in its own chat, and after two minutes without your press the app's own question takes over,
+  // there and on your phone.
+  try { $.ui.log('Lanterns: this waits for your Allow or Deny on its card in the panel. Without a press, the question appears here in 2 minutes.') } catch { /* no window */ }
+  const until = (await $.clock.now()) + ASK_HERE
   try {
     for (;;) {
+      if ((await $.clock.now()) > until) return undefined
       if ((await $.store.get(needKey(need.id))) === undefined) return undefined
       const got = (await $.store.get(replyKey(need.id))) as Reply | undefined
       if (got) {
@@ -2149,6 +2156,13 @@ async function readBeats($: any) {
   for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('n:'))) {
     const n = (await $.store.get(k)) as Need | undefined
     if (!n) continue
+    // A permission that has waited here past its two minutes is given back to the app's own question, also for a
+    // session whose older copy would wait without end: with the record gone, its wait ends.
+    if (n.kind !== 'reply' && n.kind !== 'other' && n.use !== 'note' && n.use !== 'form' && now - n.at > ASK_HERE + 15_000) {
+      await drop($, k)
+      await drop($, replyKey(n.id))
+      continue
+    }
     const b = n.sid === me?.id ? me : out.find(b => b.id === n.sid)
     // A closed session asks nothing any more. The question that ended a reply can still be answered once it is open.
     if (!b || (b.id !== me?.id && now - b.at > STALE && now - n.at > STALE)) {
