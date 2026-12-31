@@ -1916,7 +1916,8 @@ async function pressDemand($: any, b: Beat, text: string) {
   unsaved = unsaved.filter(x => x.sid !== b.id || x.text !== words)
   // First of all into the session's ledger, the file every hand-off is checked against: whatever happens to the demand
   // after this line, a hand-off of that session names it.
-  await rootOfConfig($).then(root => noteWords($, root, b.id, { at, kind: 'panel', text: words })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
+  // (Started here and not waited for: the card shows the demand at the press.)
+  void rootOfConfig($).then(root => noteWords($, root, b.id, { at, kind: 'panel', text: words })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
   try {
     if (words.length > MOST) throw new Error(`it is longer than ${MOST.toLocaleString('en-US')} characters`)
     await put($, keyOf(id), d, { ifVersion: 0 })
