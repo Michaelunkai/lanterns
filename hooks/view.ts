@@ -8,6 +8,7 @@ import { percentOf } from './percent'
 import { race } from './race'
 import { isSame, levelName, modelLabel, type Choice } from './models'
 import type { Ask, Order } from './pause'
+import type { Need, Reply } from './needs'
 import { STALE } from './roster'
 import { brief, clock, left, span, ticking } from './words'
 
@@ -23,6 +24,10 @@ export type Model = {
   learned: Learned
   /** Your plan's limits, each as last heard from the server. */
   limits: { kind: string; pct: number; resets?: number; at: number }[]
+  /** What each session that has stopped needs from you, answers under way, and picks half made. */
+  needs: Map<string, Need[]>
+  sent: Set<string>
+  picks: Map<string, Record<string, string[]>>
   /** Cards whose session is being archived now. */
   archiving: Set<string>
   /** How many sessions the button at the top would archive. */
@@ -86,6 +91,9 @@ export type Acts = {
   hold: (list: Beat[]) => void
   run: (list: Beat[]) => void
   handoff: (b: Beat) => void
+  /** Your answer to one ask. Nothing but a press or what you type gets here. */
+  answer: (b: Beat, n: Need, reply: Omit<Reply, 'at'>) => void
+  pick: (n: Need, q: string, label: string, isMany: boolean) => void
   archive: (b: Beat) => void
   /** Archives every session in which nothing runs. */
   sweep: () => void
@@ -525,6 +533,50 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         b.want?.no && T(b.want.no, { size: 'caption', color: c.slow }),
       ], { rowGap: 'xs' })
     }
+    // What it needs from you, in full, and your answer to it.
+    const ask = (n: Need) => {
+      const wide = (key: string, label: string, note: string, isOn: boolean, press: () => void) => Button({ key, label: note ? `${label}: ${note}` : label, plain: true, onPress: press, children: [
+        Box({ flexDirection: 'column', backgroundColor: isOn ? (m.look === 'dark' ? '#5A4417' : '#FFE3A8') : c.lift, borderStyle: 'round', borderColor: isOn ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [T(label, { size: 'footnote', weight: 'semibold', color: c.text }), note !== '' && T(note, { size: 'caption' })].filter(Boolean) }),
+      ] })
+      const rows = n.body.split('\n')
+      const isLong = !isOpen && n.kind !== 'question' && rows.length > 40
+      const body = isLong ? rows.slice(0, 40).join('\n') : n.body
+      const has = m.picks.get(n.id) ?? {}
+      const list = n.questions ?? []
+      const isOne = list.length === 1 && !list[0]!.isMany
+      const isWhole = list.every(q => (has[q.q] ?? []).length > 0)
+      const typed = (key: string, label: string, submitLabel: string, onSubmit: (text: string) => void) => Input({ key: `${key}-${n.id}`, label: '', placeholder: label, submitLabel, onSubmit: (text: string) => { if (text.trim()) onSubmit(text) } })
+      const answers = (more: Record<string, string> = {}) => ({ act: 'answers' as const, answers: { ...Object.fromEntries(list.map(q => [q.q, (has[q.q] ?? []).join(', ')])), ...more } })
+      const send = (x: Omit<Reply, 'at'>) => acts.answer(b, n, x)
+      return col([
+        T(n.by ? `${n.head} (its helper: ${n.by})` : n.head, { size: 'footnote', weight: 'semibold', color: c.ask }),
+        n.why && T(n.why, { size: 'caption' }),
+        n.kind !== 'question' && n.body !== '' && Box({ flexDirection: 'column', backgroundColor: m.look === 'dark' ? '#14161F' : '#FFFFFF', borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', ...(n.kind === 'permit' ? { mono: true } : {}), children: [T(body, { size: 'caption', color: c.text })] }),
+        isLong && T(`and ${rows.length - 40} more lines. Press the card to read them all before you allow it.`, { size: 'caption', color: c.ask }),
+        ...(m.sent.has(n.id) && !n.isStuck ? [T('Your answer is on its way.', { size: 'footnote', color: c.ok })]
+          : n.isStuck || n.kind === 'other' ? [T(n.isStuck ? 'Your answer did not reach it from here. The app wants this one answered in the session.' : 'The app takes the answer to this one only in the session.', { size: 'caption' })]
+          : n.kind === 'permit' ? [
+            row([pill(`yes-${n.id}`, 'Allow', () => send({ act: 'allow' }), true), pill(`no-${n.id}`, 'Deny', () => send({ act: 'deny' }))]),
+            ...(n.wider ?? []).map(w => wide(`wider-${n.id}-${w.n}`, w.label, '', false, () => send({ act: 'wider', n: w.n }))),
+            typed('nowhy', 'Or deny, and say what to do instead', 'Deny', text => send({ act: 'deny', text })),
+          ]
+          : n.kind === 'plan' ? [
+            row([pill(`yes-${n.id}`, 'Approve the plan', () => send({ act: 'allow' }), true), pill(`no-${n.id}`, 'Keep planning', () => send({ act: 'deny' }))]),
+            typed('nowhy', 'Or say what to change', 'Send', text => send({ act: 'deny', text })),
+          ]
+          : n.kind === 'question' ? [
+            ...list.flatMap((q, i) => [
+              T(q.isMany ? `${q.q} (pick any number)` : q.q, { size: 'footnote', color: c.text }),
+              ...q.options.map((o, k) => wide(`opt-${n.id}-${i}-${k}`, o.label, o.note, (has[q.q] ?? []).includes(o.label), () => (isOne ? send({ act: 'answers', answers: { [q.q]: o.label } }) : acts.pick(n, q.q, o.label, q.isMany)))),
+              isOne ? typed('own', 'Or answer in your own words', 'Answer', text => send({ act: 'answers', answers: { [q.q]: text } }))
+                : typed(`own${i}`, (has[q.q] ?? []).some(x => !q.options.some(o => o.label === x)) ? `Yours: ${has[q.q]!.join(', ')}`.slice(0, 60) : 'Or in your own words', 'Use', text => acts.pick(n, q.q, text.trim(), false)),
+            ]),
+            !isOne && (isWhole ? row([pill(`send-${n.id}`, list.length > 1 ? 'Send the answers' : 'Send the answer', () => send(answers()), true)]) : T('Pick an answer for each, then send them together.', { size: 'caption' })),
+          ]
+          : [typed('own', 'Write your answer', 'Answer', text => send({ act: 'text', text }))]),
+      ], { key: `need-${n.id}`, rowGap: 'xs' })
+    }
+    const wanting = isAsk ? m.needs.get(b.id) ?? [] : []
     // Demands typed here, and what became of them.
     const mine = m.demands.get(b.id) ?? []
     const demands = () => {
@@ -566,6 +618,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       flexDirection: 'column', backgroundColor: isAsk ? c.askCard : isHeld ? c.holdCard : c.card, borderStyle: 'round', borderColor: isAsk ? c.askLine : isHeld ? c.holdLine : c.line, paddingX: 'md', paddingY: 'sm', rowGap: 'sm',
       children: [
         head,
+        ...wanting.map(ask),
         words(),
         (added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo'))) && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
@@ -574,7 +627,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         engine(),
         demands(),
         (b.go?.no || m.revivals.get(b.id)?.no) && row([pill(`more-${b.id}`, b.go?.no ? 'Go on' : 'Restart', () => acts.go(b), true), T(b.go?.no ? 'Goes on where it stopped. Your answer in the session does the same.' : 'Opens it again where it left off.', { size: 'caption', color: c.faint })]),
-        isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && m.canOpen && row([pill(`go-${b.id}`, isAsk ? 'Answer it' : 'Open session', () => acts.jump(b), isAsk)]),
+        isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && m.canOpen && row([pill(`go-${b.id}`, isAsk && wanting.every(n => n.isStuck || n.kind === 'other') ? 'Answer it' : 'Open session', () => acts.jump(b), isAsk && wanting.every(n => n.isStuck || n.kind === 'other'))]),
       ].filter(Boolean),
     })
   }

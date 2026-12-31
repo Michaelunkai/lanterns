@@ -1,6 +1,7 @@
 // Five made-up sessions, for `/lanterns demo` and for the tests.
 import type { Beat } from './beat'
 import { nextList, startReply } from './due'
+import type { Need } from './needs'
 import { emptyLearned, estimate, estimateTurn, learnSteps, type Learned, type Step } from './estimate'
 const MIN = 60_000
 
@@ -46,3 +47,5 @@ export function demoLearned(): Learned {
   }
   return l
 }
+/** What the sample session that waits needs. */
+export const demoNeeds = new Map<string, Need[]>([['demo-2', [{ v: 1, id: 'demo-need', sid: 'demo-2', kind: 'question', tool: 'AskUserQuestion', head: 'Asks you', body: 'Which certificate should sign the installer?', at: 0, questions: [{ q: 'Which certificate should sign the installer?', head: 'Signing', isMany: false, options: [{ label: 'The new company one', note: 'Valid until 2029, trusted by Windows at once' }, { label: 'The old one', note: 'Runs out in March' }] }] }]]])

@@ -22,10 +22,11 @@ import { isQuick } from './race'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
 import { appId, isApp, isAtWork, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
-import { demoBeats, demoLearned } from './demo'
+import { demoBeats, demoLearned, demoNeeds } from './demo'
+import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.3'
+const VERSION = '0.10.4'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -88,6 +89,13 @@ let slept = 0
 let beatAt = 0
 let limits: Limit[] = []
 let asking: Asking | undefined
+/** What each stopped session needs from you, the answers pressed here, and the ones half made. */
+let needs = new Map<string, Need[]>()
+const sentAt = new Map<string, number>()
+const picks = new Map<string, Record<string, string[]>>()
+const drawnFirst = new Map<string, number>()
+const uses = new Map<string, { tool: string; text: string }>()
+let needCount = 0
 /** Sessions being archived, by card, and the sweep over all that do not run. */
 const archiving = new Map<string, number>()
 let sweeping: { done: number; of: number } | undefined
@@ -232,13 +240,14 @@ function clockOff(now: number) {
 }
 /** A permission check is often answered by the app itself within seconds: it counts as waiting for you only once it really waits. */
 const pendingAsks = new Map<string, string>()
-function waitSoon($: any, id: string, why: string) {
+function waitSoon($: any, id: string, why: string, tool = '', input: unknown = undefined) {
   pendingAsks.set(id, why)
+  uses.set(id, { tool, text: sameText(input) })
   $.clock.after(8000, () => {
     const w = pendingAsks.get(id)
     if (w === undefined) return
     pendingAsks.delete(id)
-    void wait($, id, w).catch((err: unknown) => log($, String(err)))
+    void wait($, id, w, tool, input).catch((err: unknown) => log($, String(err)))
   })
 }
 /** How long the reply, or the step under way, has run. */
@@ -254,9 +263,10 @@ function honest(b: Beat, now: number): Beat {
   if (s) { due = s; longer.set(b.id, { from: b.due.end, due }) }
   return due === b.due ? b : { ...b, due }
 }
-async function wait($: any, id: string, why: string) {
+async function wait($: any, id: string, why: string, tool = '', input: unknown = undefined) {
   if (!me || isHeld) return
   waits.add(id)
+  if (!uses.has(id)) uses.set(id, { tool, text: sameText(input) })
   clockOff(await $.clock.now())
   me.state = 'ask'
   me.ask = why
@@ -264,6 +274,7 @@ async function wait($: any, id: string, why: string) {
 }
 async function go($: any, id: string) {
   pendingAsks.delete(id)
+  if (uses.delete(id)) await settleNeeds($, n => n.use === id)
   if (!me || !waits.delete(id) || waits.size > 0 || isHeld) return
   const now = await $.clock.now()
   me.state = 'work'
@@ -540,6 +551,108 @@ async function giveUp($: any, now: number, why: string) {
   await prove($, 'update', `${to} ${why}`)
   await takeBack($, rootOf($), from)
 }
+
+// ---------- what it needs from you ----------
+
+const sameText = (v: unknown) => {
+  const o = (v ?? {}) as Record<string, unknown>
+  return JSON.stringify(Object.keys(o).filter(k => !['tool', 'tool_use_id', 'agentId', 'turnId'].includes(k)).sort().map(k => [k, o[k]]))
+}
+/** Takes down the asks of this session that are over, however they were answered. */
+async function settleNeeds($: any, which: (n: Need) => boolean) {
+  if (!me) return
+  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith(needKey(me!.id)))) {
+    const n = (await $.store.get(k)) as Need | undefined
+    if (n && n.sid === me.id && !which(n)) continue
+    await $.store.delete(k)
+    if (n) await $.store.delete(replyKey(n.id))
+  }
+}
+/**
+ * A second or so that does not count against the hook's time limit: only time inside a call of the
+ * mods API is left out, and the clock's own sleep is not. Undefined where this computer has no such program.
+ */
+async function lull($: any, isLong: boolean): Promise<boolean> {
+  const cmd = platform === 'windows' ? ['C:\\Windows\\System32\\PING.EXE', '-n', isLong ? '4' : '2', '127.0.0.1'] : ['/bin/sleep', isLong ? '3' : '1']
+  const r = await $.process.run(cmd, { timeoutMs: 20_000 }).catch((err: unknown) => { log($, 'lull: ' + String(err)); return undefined })
+  return r !== undefined
+}
+/** Shows the ask on every panel and waits for your press, beside the app's own question. Whichever is answered first counts. */
+async function askHere($: any, need: Need, e: any): Promise<Record<string, unknown> | undefined> {
+  await $.store.set(needKey(need.id), need)
+  dirty = true
+  let short = 0
+  try {
+    for (;;) {
+      if ((await $.store.get(needKey(need.id))) === undefined) return undefined
+      const got = (await $.store.get(replyKey(need.id))) as Reply | undefined
+      if (got) {
+        const d = decisionOf(need, got, e)
+        if (d) {
+          // Some asks stay with the app whatever a mod says. Then the card says so.
+          if (need.use !== undefined) {
+            const use = need.use
+            $.clock.after(5000, () => void (async () => { if (waits.has(use) && !isRetired) await $.store.set(needKey(need.id), { ...need, isStuck: true }) })().catch(() => undefined))
+          }
+          return d
+        }
+        await $.store.delete(replyKey(need.id))
+      }
+      // Asked for long: a slower look is enough. One that returns at once is no wait at all.
+      const from = await $.clock.now()
+      const isWait = await lull($, from - need.at > 600_000)
+      if (!isWait || (await $.clock.now()) - from < 300) {
+        if (++short > 20) return undefined
+        await $.clock.sleep(400)
+      }
+    }
+  } finally {
+    await $.store.delete(needKey(need.id)).catch(() => undefined)
+    await $.store.delete(replyKey(need.id)).catch(() => undefined)
+  }
+}
+/** Your press on an ask. One that is over already gets nothing. */
+async function pressAnswer($: any, id: string, title: string, reply: Omit<Reply, 'at'>) {
+  const now = await $.clock.now()
+  if (demoSince > 0) return tell($, 'This is sample data, so nothing was answered.')
+  // An ask that slid under the pointer this very moment was not what you aimed at.
+  if (now - (drawnFirst.get(id) ?? 0) < 600) return
+  if ((await $.store.get(needKey(id))) === undefined) return tell($, `"${title}" was already answered in the session, so nothing was sent.`)
+  const did = await $.store.set(replyKey(id), { ...reply, at: now }, { ifVersion: 0 })
+  if (did?.isSet === false) return tell($, 'That one already has its answer.')
+  sentAt.set(id, now)
+  picks.delete(id)
+  quickUntil = now + 10_000
+  // Nobody took it: the session has closed or been updated since it asked. Your press must not lie about that.
+  $.clock.after(9000, () => void (async () => {
+    const left = (await $.store.get(replyKey(id))) as Reply | undefined
+    const n = (await $.store.get(needKey(id))) as Need | undefined
+    if (!n || !left || left.isTaken || isRetired) return
+    await $.store.delete(replyKey(id))
+    await $.store.set(needKey(id), { ...n, isStuck: true })
+    sentAt.delete(id)
+  })().catch(() => undefined))
+}
+/** An answer to a question that ended a reply goes in as your next message. */
+async function answerReply($: any) {
+  if (!me || me.state !== 'ask' || turnId !== undefined || isHeld) return
+  const n = (needs.get(me.id) ?? []).find(n => n.kind === 'reply') ?? replyNeed
+  if (!n) return
+  const c = await $.store.get(replyKey(n.id), { isVersioned: true })
+  const got = c?.value as Reply | undefined
+  if (!got || got.isTaken || !got.text?.trim()) return
+  const mine = await $.store.set(replyKey(n.id), { ...got, isTaken: true }, { ifVersion: c.version })
+  if (mine?.isSet === false) return
+  void $.prompt.submit({ text: got.text, asUser: true, wait: false }).then(
+    async (r: any) => { if (r?.drop !== undefined) await notTaken($, n, got, String(r.drop)) },
+    (err: unknown) => notTaken($, n, got, String(err)),
+  ).catch((err: unknown) => log($, String(err)))
+}
+async function notTaken($: any, n: Need, got: Reply, why: string) {
+  await $.store.delete(replyKey(n.id))
+  if ((await $.store.get(needKey(n.id))) !== undefined) await $.store.set(needKey(n.id), { ...n, why: `Your answer did not go in (${why.slice(0, 100)}). It was: ${got.text}` })
+}
+let replyNeed: Need | undefined
 
 // ---------- what it says, and your limits ----------
 
@@ -1114,7 +1227,7 @@ async function sweep($: any) {
 }
 /** How many sessions the button would archive, as far as is known now. */
 function idleCount(now: number): number {
-  const w = { beats, orders, holds, demands: [...demands.values()].flat(), needs: new Set<string>() }
+  const w = { beats, orders, holds, demands: [...demands.values()].flat(), needs: new Set(needs.keys()) }
   const isOwn = me?.lid !== undefined && turnId === undefined && !isHeld && me.state !== 'ask' && jobs.size === 0 && helpers.size === 0 && !(me.wakes ?? 0) && !me.isCut
   return (rows ?? []).filter(r => r.lid !== me?.lid && !isAtWork(r) && standOf(r.lid, r.cwd, w, now) === 'idle').length + (isOwn ? 1 : 0)
 }
@@ -1451,6 +1564,44 @@ async function press($: any, list: Beat[], want: 'pause' | 'run') {
   await Promise.all(far.map(b => (want === 'pause' ? holdFar($, b, at) : runFar($, b))))
   void readApp($)
   $.ui.invalidate('ui.render')
+}
+
+// ---------- trying it out ----------
+
+// A file in lanterns/try names one press on a session whose title starts with "Lanterns test". Only such a
+// session can be reached this way, so a trial never touches one of yours. One open session takes each file,
+// does what the button does, and writes beside it what happened.
+const TRIAL = /^Lanterns test/
+let triedAt = 0
+async function tryOut($: any, now: number) {
+  if (now - triedAt < 2000 || !me?.lid || isRetired) return
+  triedAt = now
+  const dir = (await rootOfConfig($)) + '/lanterns/try'
+  if (!(await $.fs.exists(dir).catch(() => false))) return
+  for (const f of ((await $.fs.list(dir).catch(() => [])) as { name: string; kind: string }[])) {
+    if (f.kind !== 'file' || !/^[\w-]+\.json$/.test(f.name)) continue
+    if ((await $.store.set('try:' + f.name, now, { ifVersion: 0 }))?.isSet === false) continue
+    const j = JSON.parse(String(await $.fs.read(`${dir}/${f.name}`))) as { do?: string; title?: string; value?: string; text?: string }
+    await $.fs.remove(`${dir}/${f.name}`).catch(() => undefined)
+    await readApp($).catch(() => undefined)
+    await readBeats($)
+    const list = cardsNow(now).filter(b => TRIAL.test(b.title) && (!j.title || b.title === j.title))
+    let said = list.length > 0 ? 'pressed' : 'no such trial session on the panel'
+    try {
+      if (list.length === 0) said = said + ''
+      else if (j.do === 'pause') await press($, list, 'pause')
+      else if (j.do === 'resume') await press($, list, 'run')
+      else if (j.do === 'archive') for (const b of list) await pressArchive($, b)
+      else if (j.do === 'handoff') for (const b of list) await pressHandoff($, b)
+      else if (j.do === 'model' || j.do === 'effort') await pressChange($, list, j.do, String(j.value ?? ''), false)
+      else if (j.do === 'demand') for (const b of list) await pressDemand($, b, String(j.text ?? ''))
+      else said = 'not a press that can be tried'
+    } catch (err) {
+      said = 'failed: ' + String(err).slice(0, 200)
+    }
+    await $.fs.write(`${dir}/${f.name.replace(/\.json$/, '.out')}`, JSON.stringify({ at: now, by: me.title, do: j.do, on: list.map(b => ({ title: b.title, state: b.state, ver: b.app })), said, note: note?.text })).catch(() => undefined)
+  }
+  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('try:'))) if (now - Number((await $.store.get(k)) ?? 0) > HOUR) await $.store.delete(k)
 }
 
 const tell = async ($: any, text: string, isBad = false) => { note = { text, isBad, at: await $.clock.now() } }
@@ -1958,6 +2109,18 @@ async function readBeats($: any) {
     if (!b || b.ver === undefined || now - b.at > STALE) await bringOver($, k.slice(2), k.slice(2), b?.lid ?? (isApp({ id: k.slice(2) }) ? k.slice(6) : undefined), b?.title ?? '')
   }
   await readFiled($, out, now).catch((err: unknown) => log($, 'step files: ' + String(err)))
+  const asked2 = new Map<string, Need[]>()
+  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('n:'))) {
+    const n = (await $.store.get(k)) as Need | undefined
+    if (!n) continue
+    const b = n.sid === me?.id ? me : out.find(b => b.id === n.sid)
+    // A closed session asks nothing any more. The question that ended a reply can still be answered once it is open.
+    if (!b || (b.id !== me?.id && now - b.at > STALE && now - n.at > STALE)) {
+      await $.store.delete(k)
+      await $.store.delete(replyKey(n.id))
+    } else asked2.set(n.sid, [...(asked2.get(n.sid) ?? []), n].sort((a, b) => a.at - b.at))
+  }
+  needs = asked2
   const show = cardsNow(now)
   await keepClocks($, now, show)
   await feedFar($, show)
@@ -2313,7 +2476,9 @@ function modelNow(now: number): Model {
   drawnAt = now
   const choices = (b: { model?: string }) => offer(said, [...new Set([...used, ...(b.model ? [b.model] : [])])], refused)
   const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
-  const common = { now, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
+  const open2 = demoSince > 0 ? demoNeeds : needs
+  for (const l of open2.values()) for (const n of l) if (!drawnFirst.has(n.id)) drawnFirst.set(n.id, now)
+  const common = { now, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
     broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, keeping: { isOn: true }, revivals: new Map(), choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   const beats = cardsNow(now).map(b0 => {
@@ -2474,7 +2639,9 @@ async function begin($: any) {
     feelSleep(t)
     // The earlier copy may still write once while it finishes: this one has the last word.
     if (dirty || (isTakenOver && t - loadedAt < 30_000)) await save($, !dirty)
+    if (me?.state === 'ask' && turnId === undefined) await answerReply($)
     await witness($, t)
+    await tryOut($, t).catch((err: unknown) => log($, 'trial: ' + String(err)))
     if (t - diskAt > 10_000) {
       diskAt = t
       const text = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).catch(() => '')
@@ -2504,6 +2671,13 @@ function actsFor($: any): Acts {
   return {
     toggle: id => { open = open === id ? '' : id; void keep($); redraw() },
     jump: b => void jump($, b),
+    answer: (b, n, reply) => void pressAnswer($, n.id, b.title, reply).then(redraw).catch((err: unknown) => tell($, 'Your answer did not go in: ' + String(err).slice(0, 120), true)),
+    pick: (n, q, label, isMany) => {
+      const old = picks.get(n.id) ?? {}
+      const had = old[q] ?? []
+      picks.set(n.id, { ...old, [q]: isMany ? (had.includes(label) ? had.filter(x => x !== label) : [...had, label]) : [label] })
+      redraw()
+    },
     add: (b, text) => void pressDemand($, b, text).then(redraw).catch((err: unknown) => log($, String(err))),
     keep: text => { unsaved = unsaved.filter(x => x.text !== text); redraw() },
     again: d => void retryDemand($, d).then(redraw).catch((err: unknown) => log($, String(err))),
@@ -2575,6 +2749,8 @@ export const register: Register = (on: any) => {
     turnId = e.turnId
     beganAt = now
     hasInput = true
+    // A new message is the answer, wherever it was written.
+    if (me) await settleNeeds($, () => true)
     const added = (demands.get(me?.id ?? '') ?? []).find(d => isOpenDemand(d) && String(e.text ?? '').includes(markOf(d)))
     if (added) takenIn.set(added.id, e.turnId)
     const isErrand = errand !== undefined && !errand.isPlain && commandTurn === undefined && String(e.text ?? '').startsWith('/' + errand.name)
@@ -2661,6 +2837,7 @@ export const register: Register = (on: any) => {
           me.state = 'work'
           clockOn(me.moved)
         }
+        if (waits.has('note')) await go($, 'note')
         ensureClock(me.moved)
         const x = wanted(e)
         ranOn($, x, undefined)
@@ -2707,7 +2884,7 @@ export const register: Register = (on: any) => {
   // A permission question: the clock stops from the question until the tool runs or is refused.
   on('tool.check', async ($: any, e: any, next: any) => {
     const r = await next(e)
-    if (r?.decision === 'ask' && e.approver !== 'host' && e.tool_use_id) waitSoon($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`)
+    if (r?.decision === 'ask' && e.approver !== 'host' && e.tool_use_id) waitSoon($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`, e.tool, e.input)
     return r
   })
   on('tool.run', async ($: any, e: any, next: any) => {
@@ -2725,7 +2902,7 @@ export const register: Register = (on: any) => {
     const id = e.tool_use_id
     const isMain = main(e)
     if (isMain) await seen($, e)
-    if (HUMAN.has(e.tool)) await wait($, id, e.tool === 'ExitPlanMode' ? 'Has a plan for you to approve' : `Asks: ${String(e.questions?.[0]?.question ?? 'a question')}`)
+    if (HUMAN.has(e.tool)) await wait($, id, e.tool === 'ExitPlanMode' ? 'Has a plan for you to approve' : `Asks: ${String(e.questions?.[0]?.question ?? 'a question')}`, e.tool, e)
     else if (isMain && !isPlanTool(e.tool)) {
       const now = await $.clock.now()
       me.doing = { what: doing(e.tool, e), since: now }
@@ -2865,6 +3042,9 @@ export const register: Register = (on: any) => {
       me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver && jobs.size === 0 ? 'done' : 'rest'
       me.ask = isAsk ? (held ?? lastLine.replace(/[*_`#]/g, '').slice(0, 140)) : undefined
       await turnEnds($, seatOf($), e, countReply)
+      await settleNeeds($, () => true)
+      uses.clear()
+      if (isAsk) await $.store.set(needKey(me.id + '-reply'), { v: 1, id: me.id + '-reply', sid: me.id, kind: 'reply', tool: '', head: 'Asks you', body: held ?? closingOf(String(e.answer ?? '')), at: now } satisfies Need)
       // The reply is over, but the list is not: a background job is the step under way, so the clock runs on with it.
       const isAway = me.state === 'rest' && jobs.size > 0 && me.steps.some(isOpen)
       if (isAway && me.due) {
@@ -2892,6 +3072,47 @@ export const register: Register = (on: any) => {
       if (e.reason === 'answer' && !isAsk) for (const d of demands.get(me.id) ?? []) if (d.state === 'taken' && (!takenIn.has(d.id) || takenIn.get(d.id) === e.turnId)) await editDemand($, d.id, asRead(d, x => ({ ...x, state: 'done', since: now })))
       if (e.reason === 'answer') await change($, l => learnTurn(l, spent, asked)).catch((err: unknown) => log($, String(err)))
     }
+    return next(e)
+  })
+
+  // Claude Code is about to ask you. The app shows its own question as ever; the panel shows it too, and the first answer counts.
+  on('classic.PermissionRequest', async ($: any, e: any, next: any) => {
+    await setUp($)
+    const r = await next(e)
+    if (r?.decision || !me || (isHeld && !isLet)) return r
+    const now = await $.clock.now()
+    const text = sameText(e.tool_input)
+    const use = [...uses].reverse().find(([, u]) => u.tool === e.tool_name && u.text === text)?.[0] ?? [...uses].reverse().find(([, u]) => u.tool === e.tool_name)?.[0]
+    // The app really asks you now: the wait counts from this moment, not after the pause that filters out its own quick answers.
+    for (const [id, why] of [...pendingAsks]) if (use === undefined || id === use) { pendingAsks.delete(id); await wait($, id, why) }
+    const need = { ...needOf(e, me.id, `${me.id}-${now}-${++needCount}`, now), ...(use !== undefined ? { use } : {}) }
+    const decision = await askHere($, need, e).catch((err: unknown) => { log($, 'ask: ' + String(err)); return undefined })
+    return decision ? { ...(r ?? {}), decision } : r
+  })
+  // Asks that only the app can answer are shown all the same.
+  on('classic.Notification', async ($: any, e: any, next: any) => {
+    await setUp($)
+    if (me && !isHeld && turnId !== undefined && e.notification_type === 'permission_prompt') $.clock.after(1500, () => void (async () => {
+      if (!me || isRetired || waits.size > 0 || turnId === undefined) return
+      const at = await $.clock.now()
+      await wait($, 'note', String(e.message))
+      const id = `${me.id}-${at}-${++needCount}`
+      await $.store.set(needKey(id), { v: 1, id, sid: me.id, kind: 'other', tool: '', head: String(e.title ?? 'Asks for your permission'), body: String(e.message ?? ''), at, use: 'note' } satisfies Need)
+    })().catch((err: unknown) => log($, String(err))))
+    return next(e)
+  })
+  on('classic.Elicitation', async ($: any, e: any, next: any) => {
+    await setUp($)
+    if (me && !isHeld) {
+      const at = await $.clock.now()
+      await wait($, 'form', `Asks: ${String(e.message)}`)
+      const id = `${me.id}-${at}-${++needCount}`
+      await $.store.set(needKey(id), { v: 1, id, sid: me.id, kind: 'other', tool: '', head: `${String(e.mcp_server_name)} asks you`, body: String(e.message ?? ''), at, use: 'form' } satisfies Need)
+    }
+    return next(e)
+  })
+  on('classic.ElicitationResult', async ($: any, e: any, next: any) => {
+    await go($, 'form')
     return next(e)
   })
 
