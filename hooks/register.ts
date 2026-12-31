@@ -3390,8 +3390,9 @@ export const register: Register = (on: any) => {
       else errand = undefined
       if (me.handoff?.state === 'running') me.handoff.state = e.reason === 'error' ? 'failed' : 'done'
       if (me.handoff?.state === 'done') {
-        me.handoff.sum = await sumOf($, await rootOfConfig($).catch(() => ''), me.id, me.handoff.at)
-        $.ui.toast(sumLine(me.handoff.sum)!)
+        const over = me.handoff
+        over.sum = await sumOf($, await rootOfConfig($).catch(() => ''), me.id, over.at)
+        $.ui.toast(sumLine(over.sum)!)
       }
       // Back to a full stop, and checked again.
       if (me.hold) me.hold.isStopped = false
