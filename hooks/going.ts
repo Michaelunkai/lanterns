@@ -1,6 +1,7 @@
 // When a session goes on by itself, when it waits, and when it stops. Plain data and plain functions.
 import type { Beat } from './beat'
 import type { Step } from './estimate'
+import { putBack } from './pace'
 
 /** How the last reply ended. Only the session itself writes it, and the next reply clears it. */
 export type End = {
@@ -35,6 +36,8 @@ export type Going = {
   aside?: number
   /** Steps were ticked with no action behind them: asked about once. */
   check?: 'due' | 'asked'
+  /** Missing from a finished list: it is sent on once to put them back. */
+  miss?: string[]
   /** It stands still until you press the button, and why. */
   no?: { why: string; at: number }
 }
@@ -104,6 +107,7 @@ export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: G
   if (g.idle >= MOST) return { do: 'stop', why: 'It went on several times without finishing a step' }
   if (end.why === 'cut' || end.why === 'quiet') return at(PAUSE + 1500, 'Going on where it left off')
   if (g.check === 'due') return at(PAUSE, 'Checking the steps it ticked')
+  if (g.miss?.length && b.state !== 'ask') return at(PAUSE, 'Putting dropped steps back')
   if (open === 0) return { do: 'none' }
   if (end.denied) return { do: 'stop', why: `It was not allowed to do this, and did nothing after it: ${end.denied}` }
   // A question is yours, and so is anything held for your word. A job or a wake-up brings it back by itself.
@@ -135,6 +139,7 @@ export function goText(b: Pick<Beat, 'steps'>, g: Going, isAside = false): strin
   const place = next ? `${open} of ${live.length} steps are open. Next is step ${live.indexOf(next) + 1}: ${cut(next.text, 120)}.` : 'Go on where you left off.'
   const out: string[] = []
   if (g.check === 'due') out.push(`You ticked steps in your last reply without doing anything in it. Check that each one is really done, open again what is not, and go on. ${open ? place : ''}`.trim())
+  else if (g.miss?.length) out.push(putBack(g.miss))
   else if (end.why === 'cut') out.push(`Go on: this session was cut off when its process ended. ${place} Check what was already changed before you repeat anything.${end.lost?.length ? '' : ' Anything that ran in the background then has ended.'}`)
   else if (end.why === 'quiet') out.push(`Go on: the last request got no answer. ${place}`)
   else if (end.why === 'error') out.push(`Go on: the last reply broke off on ${end.error === 'rate_limit' ? 'a usage limit' : end.error === 'max_output_tokens' ? 'the length limit for one answer, so work in smaller parts' : 'a server error'}. ${place}`)
@@ -146,7 +151,7 @@ export function goText(b: Pick<Beat, 'steps'>, g: Going, isAside = false): strin
 }
 /** Whether a message of this kind still has something to do here. One that comes late starts nothing. */
 export const isWanted = (b: Pick<Beat, 'steps' | 'state'>, g: Going | undefined): boolean =>
-  !g || (!g.no && g.end?.why !== 'stopped' && (g.sent !== undefined || (g.end !== undefined && b.state !== 'ask' && (g.end.why !== 'answer' || openOf(b.steps) > 0))))
+  !g || (!g.no && g.end?.why !== 'stopped' && (g.sent !== undefined || (g.end !== undefined && b.state !== 'ask' && (g.end.why !== 'answer' || openOf(b.steps) > 0 || !!g.miss?.length))))
 export const isGoText = (text: unknown) => typeof text === 'string' && text.includes(MARK)
 
 // ---- what a reply leaves ----

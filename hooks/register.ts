@@ -16,6 +16,7 @@ import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
 import { easel, faceKey, FRESH, hang, isOwn, LOOKED, touchKey, wishKey, type Face, type Touch, type Wish } from './relay'
 import { after, fromAnswer, fromApp, isOvertaken, isTurned, merged, TURN, type Asking, type Limit } from './limits'
 import { counted as countReply, waitsForYou, WHOLE } from './going'
+import { asksLeave, missing, putBack, track, untold, wordsOf as missedAs } from './pace'
 import { acted, apiFailed, costs, flip, forgetTerms, go as goNow, idleOver, isIdle, keepGoing, newState, readSwitch, reopened, requestBegins, requestEnds, requestMoves, reviveOthers, stepDone, stopPressed, turnBegins, turnEnds, type Revival, type Seat } from './keeper'
 import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
@@ -867,7 +868,7 @@ async function closeUnseen($: any, now: number) {
   me.state = me.steps.length > 0 && me.steps.every(s => s.status === 'done' || s.status === 'skip') ? 'done' : 'rest'
   const last = ((await $.session.messages().catch(() => undefined)) as { role: string; text: string }[] | undefined)?.at(-1)
   const line = last?.role === 'assistant' ? String(last.text).trim().split('\n').pop() ?? '' : ''
-  if (!QUESTION.test(line)) return
+  if (!QUESTION.test(line) || (me.steps.some(isOpen) && asksLeave(String(last!.text)))) return
   me.state = 'ask'
   me.ask = line.replace(/[*_`#]/g, '').slice(0, 140)
 }
@@ -2135,6 +2136,8 @@ async function planTool($: any, tool: string, args: Record<string, unknown>, res
   const before = me.steps
   me.steps = applyTool(before, tool, args, result, t, sinceTick)
   if (me.steps === before) return
+  // A list being cut finer on request says old things in new words.
+  if (!(me.isCutting && me.steps.length > before.length)) me.dropped = track(me.dropped, before, me.steps)
   const isTick = me.steps.some(s => s.status === 'done' && before.find(x => x.id === s.id)?.status !== 'done')
   const isLate = isTick && sinceTick === 0 && before.some(s => s.status === 'done')
   if (isTick) { sinceTick = 0; stepDone(keeper) }
@@ -3049,7 +3052,7 @@ export const register: Register = (on: any) => {
       clockOff(await $.clock.now())
       if (turnId !== undefined && !me.hold && !me.handoff) me.isCut = true
       // A conversation you cleared is over, and nothing of it goes on in the next one.
-      if (e.reason === 'clear') Object.assign(me, { isCut: undefined, go: undefined, next: undefined, steps: [], first: 0, state: 'rest' })
+      if (e.reason === 'clear') Object.assign(me, { isCut: undefined, go: undefined, next: undefined, steps: [], first: 0, state: 'rest', dropped: undefined, droppedTold: undefined, nudges: undefined })
       if (e.reason === 'clear') me.spent = undefined
       if (me.state !== 'done' && me.state !== 'hold') me.state = 'rest'
       me.helpers = 0
@@ -3146,9 +3149,11 @@ export const register: Register = (on: any) => {
       clockOn(now)
       // Until the app names it, a session goes by what you first asked of it.
       if (!me.lid && me.ms === 0 && String(e.text ?? '').trim()) me.title = plainTitle(added?.text ?? String(e.text))
-      if (me.steps.length > 0 && me.steps.every(s => s.status === 'done' || s.status === 'skip')) {
+      if (me.steps.length > 0 && me.steps.every(s => s.status === 'done' || s.status === 'skip') && !(me.go?.isOn && me.dropped?.length)) {
         me.steps = []
         me.first = 0
+        me.dropped = me.droppedTold = undefined
+        me.nudges = me.nudged = undefined
         counted = new Set()
         guesses = []
       }
@@ -3308,10 +3313,11 @@ export const register: Register = (on: any) => {
       }
       // A step far past its time: asked once to cut it finer, so progress shows and a real block is named.
       const long = me.steps.find(s => s.status === 'now' && !s.isGuess)
-      if (isMain && isFine && long && me.nudged !== long.id && commandTurn === undefined && !me.handoff && r && !r.deny) {
+      if (isMain && isFine && long && me.nudged !== long.id && !me.nudges?.includes(long.id) && commandTurn === undefined && !me.handoff && r && !r.deny) {
         const ran = working(me, await $.clock.now()) - (long.a ?? me.turn)
         if (ran > Math.max(10 * 60_000, 3 * (long.h ?? 0))) {
           me.nudged = long.id
+          me.nudges = [...(me.nudges ?? []), long.id].slice(-200)
           r = { ...r, context: [...(r.context ?? []), longStep(long.text, Math.round(ran / 60_000))] }
         }
       }
@@ -3320,6 +3326,12 @@ export const register: Register = (on: any) => {
         didWork = true
       }
       if (isMain && isPlanTool(e.tool) && !r?.deny && !r?.isError) await planTool($, e.tool, e, r?.result).catch(() => undefined)
+      // Steps that left the list undone: told once, beside a result it reads anyway.
+      const gone = isMain && isFine && commandTurn === undefined && !me.handoff ? untold(me.dropped, me.droppedTold) : []
+      if (gone.length && r && !r.deny) {
+        me.droppedTold = [...(me.droppedTold ?? []), ...gone]
+        r = { ...r, context: [...(r.context ?? []), putBack(gone)] }
+      }
       } catch {
         // the copy was replaced in the middle: the next one takes over
       }
@@ -3430,10 +3442,22 @@ export const register: Register = (on: any) => {
       if (wasHanded && !didWork && !me.handoff) me.handoff = wasHanded
       wasHanded = undefined
       const held = (keeper.isOn || isRunning(queue, me.id)) && !isOver && e.reason === 'answer' ? waitsForYou(String(e.answer ?? '')) : undefined
-      const isAsk = me.handoff?.state !== 'done' && !e.isAborted && (QUESTION.test(lastLine) || held !== undefined)
+      // "Shall I go on?" with steps open is no question of yours: the go that follows answers it.
+      const isAsk = me.handoff?.state !== 'done' && !e.isAborted && (QUESTION.test(lastLine) || held !== undefined) && !(!isOver && asksLeave(String(e.answer ?? '')))
       me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver && jobs.size === 0 ? 'done' : 'rest'
       me.ask = isAsk ? (held ?? lastLine.replace(/[*_`#]/g, '').slice(0, 140)) : undefined
       await turnEnds($, seatOf($), e, countReply)
+      // At every end: demands from the panel that never got a step. A finished list: also what left it undone.
+      let lost: string[] = []
+      if (e.reason === 'answer' && !isAsk && me.steps.length > 0 && !me.handoff && me.go && keeper.isOn) {
+        lost = untold([...(isOver ? me.dropped ?? [] : []), ...missing([], me.steps, demands.get(me.id))], me.droppedTold)
+        if (lost.length) {
+          me.dropped = [...new Set([...(me.dropped ?? []), ...lost])]
+          me.droppedTold = [...(me.droppedTold ?? []), ...lost]
+          me.go.miss = lost
+          me.state = 'rest'
+        }
+      }
       await settleNeeds($, () => true)
       uses.clear()
       if (isAsk) await put($, needKey(me.id + '-reply'), { v: 1, id: me.id + '-reply', sid: me.id, kind: 'reply', tool: '', head: 'Asks you', body: held ?? closingOf(String(e.answer ?? '')), at: now } satisfies Need)
@@ -3463,7 +3487,7 @@ export const register: Register = (on: any) => {
       if (me.state === 'done') await logDay($, [me], 'finished')
       const spent = me.ms - me.turn
       // A small one is often done without a step of its own: its reply is over, and so is it.
-      if (e.reason === 'answer' && !isAsk) for (const d of demands.get(me.id) ?? []) if (d.state === 'taken' && (!takenIn.has(d.id) || takenIn.get(d.id) === e.turnId)) await editDemand($, d.id, asRead(d, x => ({ ...x, state: 'done', since: now })))
+      if (e.reason === 'answer' && !isAsk) for (const d of demands.get(me.id) ?? []) if (d.state === 'taken' && !lost.includes(missedAs(d)) && (!takenIn.has(d.id) || takenIn.get(d.id) === e.turnId)) await editDemand($, d.id, asRead(d, x => ({ ...x, state: 'done', since: now })))
       if (e.reason === 'answer') await change($, l => (me?.asked?.n === undefined ? learnTurn(l, spent, asked) : learnTalk(learnTurn(l, spent, asked), spent, me.asked))).catch((err: unknown) => log($, String(err)))
     }
     return next(e)
