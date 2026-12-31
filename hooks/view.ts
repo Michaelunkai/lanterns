@@ -218,7 +218,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const part = ahead === undefined ? 0 : Math.min(0.97, spent / Math.max(1, spent + ahead))
     return { b, mood, isGone, due, time, press: pressOf(b, m.now, m.orders.get(b.id)), kind: kinds.get(b.id)!, done, total: live.length, pct: percentOf(b, due, time, m.now) ?? (live.length ? (done + part * (now ? 1 : 0)) / live.length : 0) }
   })
-  seen.sort((x, y) => ORDER[x.mood] - ORDER[y.mood] || (x.time?.total ?? 9e9) - (y.time?.total ?? 9e9) || y.b.moved - x.b.moved)
+  // One fixed order, by when each began: cards that changed places as their minutes moved made the panel jump under the pointer.
+  seen.sort((x, y) => x.b.startedAt - y.b.startedAt || (x.b.id < y.b.id ? -1 : 1))
 
   const busy = seen.filter(s => s.mood === 'work' || s.mood === 'ask')
   // Only a clock that runs has a finish time: one that waits for you or is paused stands still.

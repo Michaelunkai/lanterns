@@ -34,7 +34,7 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.11.0'
+const VERSION = '0.11.1'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -265,8 +265,11 @@ function clockOff(now: number) {
 }
 /** A permission check is often answered by the app itself within seconds: it counts as waiting for you only once it really waits. */
 const pendingAsks = new Map<string, string>()
+/** The waits that a permission check began: the only ones a new request to the model proves over. */
+const permits = new Set<string>()
 function waitSoon($: any, id: string, why: string, tool = '', input: unknown = undefined) {
   pendingAsks.set(id, why)
+  permits.add(id)
   uses.set(id, { tool, text: sameText(input) })
   $.clock.after(8000, () => {
     const w = pendingAsks.get(id)
@@ -2528,7 +2531,8 @@ async function metaDirs($: any): Promise<string[]> {
 let looked = 0
 /** Without an answer from the app, its own small file for this session names it. */
 async function findOwnFile($: any) {
-  if (!me || looked++ > 1) return
+  // Tried again and again, a little less often each time: without the app's id a session shows as a second card.
+  if (!me || (looked++ > 1 && looked % 6 !== 0)) return
   for (const dir of await metaDirs($)) {
     for (const f of (await $.fs.list(dir)).slice(-300)) {
       if (!/^local_[\w-]+\.json$/.test(f.name)) continue
@@ -2623,6 +2627,8 @@ async function message($: any, b: Beat, text: string): Promise<string | undefine
 }
 
 let showTries = 0
+/** A first prompt as a title: without the markup a typed command comes wrapped in. */
+const plainTitle = (text: string) => { const m = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/.exec(text); const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? ''; return (m ? `/${m[1]} ${args}` : text.replace(/<[^>]{1,40}>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 60) }
 async function show($: any) {
   isShown = true
   await keep($)
@@ -2850,7 +2856,7 @@ async function begin($: any) {
       if (isStale && isNewer(v, VERSION)) loadNew($, v)
     }
     if (t - paintAt >= (isSlow ? 2000 : 900)) { paintAt = t; await paint($, t).catch((err: unknown) => log($, 'panel for another: ' + String(err))) }
-    if (me && !me.lid && t - askedAt > 5000) void readApp($).catch((err: unknown) => log($, String(err)))
+    if (me && !me.lid && t - askedAt > (t - loadedAt < 60_000 ? 5000 : 10_000)) void readApp($).catch((err: unknown) => log($, String(err)))
     if (!isShown) return
     const isSeen = seenAt === 1
     seenAt = 0
@@ -3002,7 +3008,7 @@ export const register: Register = (on: any) => {
       me.asked = askedOf((added?.text ?? String(e.text ?? '')).slice(0, 2000), me.ms === 0, had)
       clockOn(now)
       // Until the app names it, a session goes by what you first asked of it.
-      if (!me.lid && me.ms === 0 && String(e.text ?? '').trim()) me.title = (added?.text ?? String(e.text)).trim().replace(/\s+/g, ' ').slice(0, 60)
+      if (!me.lid && me.ms === 0 && String(e.text ?? '').trim()) me.title = plainTitle(added?.text ?? String(e.text))
       if (me.steps.length > 0 && me.steps.every(s => s.status === 'done' || s.status === 'skip')) {
         me.steps = []
         me.first = 0
@@ -3038,6 +3044,15 @@ export const register: Register = (on: any) => {
         if (isTakenOver) await lookAgain($)
         // Loaded in the middle of a turn, the panel learns of it here.
         turnId = e.turnId
+        // A request to the model can only go out once every tool call has its answer: nothing asks for permission any more,
+        // also where a hook refused the tool and nothing ever said that the question was over.
+        pendingAsks.clear()
+        if (permits.size > 0) {
+          for (const id of permits) { waits.delete(id); uses.delete(id) }
+          permits.clear()
+          await settleNeeds($, n => n.kind === 'permit').catch(() => undefined)
+          if (waits.size === 0 && me.state === 'ask' && !isHeld) { me.ask = undefined; me.state = 'work'; clockOn(me.moved) }
+        }
         // A step means that no question is open any more, whoever saw its answer.
         if ((me.isCut || isTakenOver) && me.state !== 'work' && !me.handoff) {
           waits.clear()
