@@ -33,6 +33,7 @@ import { steady as unraised } from './steady'
 import { askedOf, learnTalk } from './talks'
 import { appId, isApp, isAtWork, isDead, isUnder, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned, demoNeeds } from './demo'
+import { answerable, heldFor, questionsIn, TOOL as QUESTION_TOOL } from './asked'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
@@ -685,10 +686,16 @@ async function pressAnswer($: any, id: string, title: string, reply: Omit<Reply,
   if (demoSince > 0) return tell($, 'This is sample data, so nothing was answered.')
   // An ask that slid under the pointer this very moment was not what you aimed at.
   if (now - (drawnFirst.get(id) ?? 0) < 600) return
-  if ((await take($, needKey(id))) === undefined) return tell($, `"${title}" was already answered in the session, so nothing was sent.`)
-  const did = await put($, replyKey(id), { ...reply, at: now }, { ifVersion: 0 })
-  if (did?.isSet === false) return tell($, 'That one already has its answer.')
+  // Drawn with the press itself; taken back with the reason if it did not go in.
+  if (sentAt.has(id) && now - sentAt.get(id)! < 9000) return
   sentAt.set(id, now)
+  $.ui.invalidate('ui.render')
+  let did: any
+  try {
+    if ((await take($, needKey(id))) === undefined) { sentAt.delete(id); return tell($, `"${title}" was already answered in the session, so nothing was sent.`) }
+    did = await put($, replyKey(id), { ...reply, at: now }, { ifVersion: 0 })
+  } catch (err) { sentAt.delete(id); throw err }
+  if (did?.isSet === false) return tell($, 'That one already has its answer.')
   picks.delete(id)
   quickUntil = now + 10_000
   // Nobody took it: the session has closed or been updated since it asked. Your press must not lie about that.
@@ -2352,6 +2359,7 @@ async function readBeats($: any) {
       await drop($, replyKey(n.id))
     } else asked2.set(n.sid, [...(asked2.get(n.sid) ?? []), n].sort((a, b) => a.at - b.at))
   }
+  for (const n of await questionsIn($, me ? [me, ...out] : out, now)) asked2.set(n.sid, [...(asked2.get(n.sid) ?? []), n].sort((a, b) => a.at - b.at))
   needs = asked2
   const show = cardsNow(now)
   await keepClocks($, now, show)
@@ -3244,7 +3252,8 @@ export const register: Register = (on: any) => {
   // A permission question: the clock stops from the question until the tool runs or is refused.
   on('tool.check', async ($: any, e: any, next: any) => {
     const r = await next(e)
-    if (r?.decision === 'ask' && e.approver !== 'host' && e.tool_use_id) try { waitSoon($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`, e.tool, e.input) } catch { /* replaced in the middle */ }
+    // A question or a plan has said what it wants already, in its own words.
+    if (r?.decision === 'ask' && e.approver !== 'host' && e.tool_use_id && !HUMAN.has(e.tool)) try { waitSoon($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`, e.tool, e.input) } catch { /* replaced in the middle */ }
     return r
   })
   on('tool.run', async ($: any, e: any, next: any) => {
@@ -3279,7 +3288,8 @@ export const register: Register = (on: any) => {
       sinceTick++
     }
     try {
-      let r = await next(e)
+      // A question stays answerable from the panel for as long as it is open.
+      let r = e.tool === QUESTION_TOOL && Array.isArray(e.questions) && !isAside && me.under === undefined ? await answerable($, e, me.id, () => next(e)) : await next(e)
       // From here on nothing may cost the session its result: a new version can replace this copy while the tool
       // runs, and every call of the old copy then fails. Whatever goes wrong below, the result goes back.
       try {
@@ -3472,6 +3482,10 @@ export const register: Register = (on: any) => {
     const use = [...uses].reverse().find(([, u]) => u.tool === e.tool_name && u.text === text)?.[0] ?? [...uses].reverse().find(([, u]) => u.tool === e.tool_name)?.[0]
     // The app really asks you now: the wait counts from this moment, not after the pause that filters out its own quick answers.
     for (const [id, why] of [...pendingAsks]) if (use === undefined || id === use) { pendingAsks.delete(id); await wait($, id, why) }
+    if (e.tool_name === QUESTION_TOOL) {
+      const d = await heldFor($, use, e.tool_input, ASK_HERE, () => lull($, false)).catch((err: unknown) => { log($, 'question: ' + String(err)); return undefined })
+      return d ? { ...(r ?? {}), decision: d } : r
+    }
     const need = { ...needOf(e, me.id, `${me.id}-${now}-${++needCount}`, now), ...(use !== undefined ? { use } : {}) }
     const decision = await askHere($, need, e).catch((err: unknown) => { log($, 'ask: ' + String(err)); return undefined })
     return decision ? { ...(r ?? {}), decision } : r
