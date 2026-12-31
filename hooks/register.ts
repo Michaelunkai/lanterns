@@ -5,6 +5,7 @@
 // What it adds to a session is one short request for finely cut steps. The one model call it
 // makes plans the steps of a demand you add, beside the session. Both have a switch.
 import type { Register } from 'claude-code'
+import { drop, put } from './store'
 import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, stretched, withDemands, withJob, type Due } from './due'
 import { again, byAge, demandText, fileSteps, FINE_ALL, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
@@ -208,7 +209,7 @@ async function save($: any, isUrgent = true) {
   me.app = `${VERSION}@${loadedAt}`
   me.jobs = jobs.size > 0 ? [...jobs.values()].slice(0, 3).map(j => j.what.replace(/\s+/g, ' ').slice(0, 60)) : undefined
   try {
-    await $.store.set('s:' + me.id, me)
+    await put($, 's:' + me.id, me)
     await keep($)
   } catch (err) {
     log($, 'could not save: ' + String(err))
@@ -224,7 +225,7 @@ async function keep($: any) {
   // Written only when it has changed: every write rewrites the whole store, which all sessions share.
   const text = JSON.stringify(live)
   if (text === keptText) return
-  await $.store.set('v:' + me!.id, live).then(() => { keptText = text }, (err: unknown) => log($, 'live: ' + String(err)))
+  await put($, 'v:' + me!.id, live).then(() => { keptText = text }, (err: unknown) => log($, 'live: ' + String(err)))
 }
 let keptText = ''
 /** Whether a newer copy has taken over. From then on this one changes no record but the demands it was sending. */
@@ -297,7 +298,7 @@ async function prove($: any, part: string, why?: string) {
   for (let i = 0; i < 4; i++) {
     const c = await $.store.get('proof', { isVersioned: true })
     const next = noted((c?.value as Proof | undefined) ?? {}, part, now, why)
-    if ((await $.store.set('proof', next, { ifVersion: c?.version ?? 0 }))?.isSet === false) continue
+    if ((await put($, 'proof', next, { ifVersion: c?.version ?? 0 }))?.isSet === false) continue
     proof = next
     return
   }
@@ -396,7 +397,7 @@ async function askFace($: any, now: number, cols: number, place: string) {
   if (!isStale || !me || !isNewer(onDisk, VERSION)) return void (face = undefined)
   if (now - wishAt > 3000) {
     wishAt = now
-    await $.store.set(wishKey(me.id), { at: now, ver: VERSION, cols, place, open, lid: me.lid } satisfies Wish)
+    await put($, wishKey(me.id), { at: now, ver: VERSION, cols, place, open, lid: me.lid } satisfies Wish)
   }
   const got = (await $.store.get(faceKey(me.id))) as Face | undefined
   face = got && now - got.at < FRESH && isNewer(got.ver, VERSION) ? got : undefined
@@ -405,7 +406,7 @@ async function touch($: any, key: string, f: string, args: unknown[]) {
   if (!me) return
   const now = await $.clock.now()
   if (key.startsWith('card-')) { const id = key.slice(5); open = open === id ? '' : id; wishAt = 0 }
-  else await $.store.set(touchKey(me.id, ++touches), { at: now, key, f, args } satisfies Touch)
+  else await put($, touchKey(me.id, ++touches), { at: now, key, f, args } satisfies Touch)
   $.ui.invalidate('ui.render')
 }
 /** Draws for every older session that asks. One session does it for all: the newest version, and of those the first by id. */
@@ -424,7 +425,7 @@ async function paint($: any, now: number) {
       const w = (await $.store.get(k)) as Wish | undefined
       if (sid === me.id && isStale) continue
       if (!w || sid === me.id || now - w.at > LOOKED * 5) {
-        for (const x of [k, faceKey(sid), ...keys.filter(x => x.startsWith(`ft:${sid}:`))]) await $.store.delete(x)
+        for (const x of [k, faceKey(sid), ...keys.filter(x => x.startsWith(`ft:${sid}:`))]) await drop($, x)
         eased.delete(sid)
         continue
       }
@@ -435,7 +436,7 @@ async function paint($: any, now: number) {
       let isPressed = false
       for (const t of keys.filter(x => x.startsWith(`ft:${sid}:`)).sort()) {
         const p = (await $.store.get(t)) as Touch | undefined
-        await $.store.delete(t)
+        await drop($, t)
         const act = p && now - p.at < 30_000 ? had?.on.get(`${p.key}|${p.f}`) : undefined
         if (act) { isPressed = true; await Promise.resolve(act(...p!.args)).catch((err: unknown) => log($, String(err))) }
       }
@@ -444,7 +445,7 @@ async function paint($: any, now: number) {
       const json = JSON.stringify(tree)
       eased.set(sid, { on, open: w.open, json, at: now })
       // Seconds tick in it, so it changes all the time: every other second is enough, and at once after a press.
-      if (!had || isPressed || (json !== had.json && now - ((await $.store.get(faceKey(sid))) as Face | undefined)?.at! >= 3900) || now - had.at > 7000) await $.store.set(faceKey(sid), { at: now, ver: VERSION, by: me.id, tree } satisfies Face)
+      if (!had || isPressed || (json !== had.json && now - ((await $.store.get(faceKey(sid))) as Face | undefined)?.at! >= 3900) || now - had.at > 7000) await put($, faceKey(sid), { at: now, ver: VERSION, by: me.id, tree } satisfies Face)
       else eased.set(sid, { on, open: w.open, json: had.json, at: had.at })
     }
   } finally {
@@ -461,7 +462,7 @@ async function setProgress($: any, fn: (p: Progress) => Progress | undefined): P
   const c = await $.store.get('upd', { isVersioned: true })
   const next = fn((c?.value as Progress | undefined) ?? { next: 0 })
   if (!next) return false
-  if ((await $.store.set('upd', next, { ifVersion: c?.version ?? 0 }))?.isSet === false) return false
+  if ((await put($, 'upd', next, { ifVersion: c?.version ?? 0 }))?.isSet === false) return false
   progress = next
   return true
 }
@@ -571,8 +572,8 @@ async function settleNeeds($: any, which: (n: Need) => boolean) {
   for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith(needKey(me!.id)))) {
     const n = (await $.store.get(k)) as Need | undefined
     if (n && n.sid === me.id && !which(n)) continue
-    await $.store.delete(k)
-    if (n) await $.store.delete(replyKey(n.id))
+    await drop($, k)
+    if (n) await drop($, replyKey(n.id))
   }
 }
 /**
@@ -586,7 +587,7 @@ async function lull($: any, isLong: boolean): Promise<boolean> {
 }
 /** Shows the ask on every panel and waits for your press, beside the app's own question. Whichever is answered first counts. */
 async function askHere($: any, need: Need, e: any): Promise<Record<string, unknown> | undefined> {
-  await $.store.set(needKey(need.id), need)
+  await put($, needKey(need.id), need)
   dirty = true
   let short = 0
   try {
@@ -599,11 +600,11 @@ async function askHere($: any, need: Need, e: any): Promise<Record<string, unkno
           // Some asks stay with the app whatever a mod says. Then the card says so.
           if (need.use !== undefined) {
             const use = need.use
-            $.clock.after(5000, () => void (async () => { if (waits.has(use) && !isRetired) await $.store.set(needKey(need.id), { ...need, isStuck: true }) })().catch(() => undefined))
+            $.clock.after(5000, () => void (async () => { if (waits.has(use) && !isRetired) await put($, needKey(need.id), { ...need, isStuck: true }) })().catch(() => undefined))
           }
           return d
         }
-        await $.store.delete(replyKey(need.id))
+        await drop($, replyKey(need.id))
       }
       // Asked for long: a slower look is enough. One that returns at once is no wait at all.
       const from = await $.clock.now()
@@ -614,8 +615,8 @@ async function askHere($: any, need: Need, e: any): Promise<Record<string, unkno
       }
     }
   } finally {
-    await $.store.delete(needKey(need.id)).catch(() => undefined)
-    await $.store.delete(replyKey(need.id)).catch(() => undefined)
+    await drop($, needKey(need.id)).catch(() => undefined)
+    await drop($, replyKey(need.id)).catch(() => undefined)
   }
 }
 /** Your press on an ask. One that is over already gets nothing. */
@@ -625,7 +626,7 @@ async function pressAnswer($: any, id: string, title: string, reply: Omit<Reply,
   // An ask that slid under the pointer this very moment was not what you aimed at.
   if (now - (drawnFirst.get(id) ?? 0) < 600) return
   if ((await $.store.get(needKey(id))) === undefined) return tell($, `"${title}" was already answered in the session, so nothing was sent.`)
-  const did = await $.store.set(replyKey(id), { ...reply, at: now }, { ifVersion: 0 })
+  const did = await put($, replyKey(id), { ...reply, at: now }, { ifVersion: 0 })
   if (did?.isSet === false) return tell($, 'That one already has its answer.')
   sentAt.set(id, now)
   picks.delete(id)
@@ -635,8 +636,8 @@ async function pressAnswer($: any, id: string, title: string, reply: Omit<Reply,
     const left = (await $.store.get(replyKey(id))) as Reply | undefined
     const n = (await $.store.get(needKey(id))) as Need | undefined
     if (!n || !left || left.isTaken || isRetired) return
-    await $.store.delete(replyKey(id))
-    await $.store.set(needKey(id), { ...n, isStuck: true })
+    await drop($, replyKey(id))
+    await put($, needKey(id), { ...n, isStuck: true })
     sentAt.delete(id)
   })().catch(() => undefined))
 }
@@ -648,7 +649,7 @@ async function answerReply($: any) {
   const c = await $.store.get(replyKey(n.id), { isVersioned: true })
   const got = c?.value as Reply | undefined
   if (!got || got.isTaken || !got.text?.trim()) return
-  const mine = await $.store.set(replyKey(n.id), { ...got, isTaken: true }, { ifVersion: c.version })
+  const mine = await put($, replyKey(n.id), { ...got, isTaken: true }, { ifVersion: c.version })
   if (mine?.isSet === false) return
   void $.prompt.submit({ text: got.text, asUser: true, wait: false }).then(
     async (r: any) => { if (r?.drop !== undefined) await notTaken($, n, got, String(r.drop)) },
@@ -656,8 +657,8 @@ async function answerReply($: any) {
   ).catch((err: unknown) => log($, String(err)))
 }
 async function notTaken($: any, n: Need, got: Reply, why: string) {
-  await $.store.delete(replyKey(n.id))
-  if ((await $.store.get(needKey(n.id))) !== undefined) await $.store.set(needKey(n.id), { ...n, why: `Your answer did not go in (${why.slice(0, 100)}). It was: ${got.text}` })
+  await drop($, replyKey(n.id))
+  if ((await $.store.get(needKey(n.id))) !== undefined) await put($, needKey(n.id), { ...n, why: `Your answer did not go in (${why.slice(0, 100)}). It was: ${got.text}` })
 }
 let replyNeed: Need | undefined
 
@@ -684,7 +685,7 @@ async function addLimits($: any, heard: Limit[]) {
   for (let i = 0; i < 5; i++) {
     const c = await $.store.get('lim', { isVersioned: true })
     limits = merged((c?.value as Limit[] | undefined) ?? [], heard)
-    if ((await $.store.set('lim', limits, { ifVersion: c?.version ?? 0 }))?.isSet !== false) break
+    if ((await put($, 'lim', limits, { ifVersion: c?.version ?? 0 }))?.isSet !== false) break
   }
   $.ui.invalidate('ui.render')
 }
@@ -694,13 +695,13 @@ async function askLimits($: any, now: number) {
   const a = c?.value as Asking | undefined
   asking = a
   if (a && now < a.next && !isTurned(limits, a, now)) return
-  if ((await $.store.set('limask', { pace: 0, ...a, at: now, next: now + TURN }, { ifVersion: c?.version ?? 0 }))?.isSet === false) return
+  if ((await put($, 'limask', { pace: 0, ...a, at: now, next: now + TURN }, { ifVersion: c?.version ?? 0 }))?.isSet === false) return
   const r = await $.tool.call({ tool: APP + 'get_usage' }).catch((err: unknown) => ({ deny: String(err) }))
   const t = await $.clock.now()
   const heard = r?.deny || r?.isError ? [] : fromApp(jsonIn(r, '{'), t)
   await addLimits($, heard)
   asking = after(a, t, t - now, beats.some(b => b.state === 'work'), heard.length > 0 ? undefined : plain(String(r?.deny ?? jsonIn(r, '{')?.plan?.status ?? 'no figure in the answer')))
-  await $.store.set('limask', asking)
+  await put($, 'limask', asking)
 }
 
 // ---------- the countdown ----------
@@ -789,7 +790,7 @@ async function pressGo($: any, b: Beat) {
   const now = await $.clock.now()
   quickUntil = now + 20_000
   revivals.delete(b.id)
-  await $.store.set('g:' + b.id, { n: 0, at: now, press: now } satisfies Revival)
+  await put($, 'g:' + b.id, { n: 0, at: now, press: now } satisfies Revival)
   if (b.id === me?.id) return keepGoing($, seatOf($))
   revivedAt = 0
 }
@@ -892,7 +893,7 @@ async function locate($: any, name: string): Promise<string | undefined> {
 /** This session has begun a handoff, whoever asked for it: a button, your typing, or /alloff from another session. */
 async function handing($: any, isForAll: boolean) {
   const at = await $.clock.now()
-  if (isForAll) await $.store.set('alloff', at)
+  if (isForAll) await put($, 'alloff', at)
   if (!me) return
   if (turnId === undefined) {
     handingAt = at
@@ -1038,14 +1039,14 @@ async function obey($: any) {
   const c = await $.store.get('c:' + me.id, { isVersioned: true })
   const ask = c?.value as Ask | undefined
   if (ask && !ask.isTaken) {
-    const mine = await $.store.set('c:' + me.id, { ...ask, isTaken: true }, { ifVersion: c.version })
+    const mine = await put($, 'c:' + me.id, { ...ask, isTaken: true }, { ifVersion: c.version })
     // One that waited while the session was closed is old news.
     if (mine?.isSet !== false && (await $.clock.now()) - ask.at < 120_000) me.handoff = { at: ask.at, state: 'waiting' }
   }
   if (me.handoff?.state === 'waiting') await handOff($)
   const w = (await $.store.get('w:' + me.id)) as Want | undefined
   if (w && w.at > (me.want?.at ?? 0)) {
-    await $.store.delete('w:' + me.id)
+    await drop($, 'w:' + me.id)
     // A model and an effort chosen one after the other both stand.
     me.want = { ...(me.want?.no ? {} : me.want), ...w, no: undefined, isTold: false, was: { ...base } }
     await save($)
@@ -1059,7 +1060,7 @@ async function obey($: any) {
     if (!isHeld) await hold($)
     else if (me.hold && !me.hold.isStopped) await stopAll($)
   } else if (order?.want === 'run' && !order.isTaken && (isHeld || me.isCut)) {
-    const mine = await $.store.set(key, { ...order, isTaken: true }, { ifVersion: held.version })
+    const mine = await put($, key, { ...order, isTaken: true }, { ifVersion: held.version })
     if (mine?.isSet === false) return
     if (!isHeld) {
       isHeld = true
@@ -1083,7 +1084,7 @@ async function archiveFar($: any, lid: string): Promise<string | undefined> {
 async function noteUndo($: any, list: Undo['list'], at: number) {
   const old = (await $.store.get('undo')) as Undo | undefined
   undo = { at, list: old && at - old.at < 3000 ? [...old.list, ...list] : list }
-  await $.store.set('undo', undo)
+  await put($, 'undo', undo)
 }
 /** Whether anything of a session still runs, waits to run, or is on its way to it. */
 const isLive = (b: Beat, now: number) => now - b.at <= STALE && (b.state === 'work' || b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || (b.wakes ?? 0) > 0 || b.next !== undefined || b.handoff?.state === 'waiting' || b.handoff?.state === 'running')
@@ -1266,12 +1267,12 @@ async function pressUndo($: any) {
         const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
         if (no !== undefined) { why = String(no).slice(0, 120); bad.push(x); continue }
         verdicts.delete(x.lid)
-        for (const [k, v] of x.recs ?? []) if ((await $.store.get(k)) === undefined) await $.store.set(k, v)
+        for (const [k, v] of x.recs ?? []) if ((await $.store.get(k)) === undefined) await put($, k, v)
         back++
       }
     }))
-    if (bad.length) await $.store.set('undo', { at: u.at, list: bad })
-    else await $.store.delete('undo')
+    if (bad.length) await put($, 'undo', { at: u.at, list: bad })
+    else await drop($, 'undo')
     undo = bad.length ? { at: u.at, list: bad } : undefined
     await tell($, `Brought back ${back} ${back === 1 ? 'session' : 'sessions'}.${bad.length ? ` ${bad.length} did not come back: ${why}` : ''}`, bad.length > 0)
     void readApp($)
@@ -1347,7 +1348,7 @@ function ranOn($: any, x: any, answered: string | undefined) {
   me.model = parseable(model) ? model : me.model ?? model
   if (parseable(model) && !used.includes(model)) {
     used = [...used, model].slice(-12)
-    void $.store.set('used', used)
+    void put($, 'used', used)
   }
   const w = me.want
   if (w && !w.no && (!w.model || isSame(base.model, w.model)) && (!w.effort || (base.effort === w.effort && me.effort === w.effort)) && w.isTold) me.want = undefined
@@ -1377,7 +1378,7 @@ async function editDemand($: any, id: string, fn: (d: Demand) => Demand | undefi
     const old = held?.value as Demand | undefined
     const next = old && fn(old)
     if (!next) return undefined
-    if ((await $.store.set(keyOf(id), next, { ifVersion: held.version }))?.isSet === false) continue
+    if ((await put($, keyOf(id), next, { ifVersion: held.version }))?.isSet === false) continue
     remember(next)
     return next
   }
@@ -1546,7 +1547,7 @@ async function planDemand($: any, d: Demand, b: Beat) {
     const held = await $.store.get('plans', { isVersioned: true })
     const old = (held?.value as typeof plans) ?? { n: 0, in: 0, out: 0 }
     const next = { n: old.n + 1, in: old.in + cost.in, out: old.out + cost.out }
-    if ((await $.store.set('plans', next, { ifVersion: held?.version ?? 0 }))?.isSet === false) continue
+    if ((await put($, 'plans', next, { ifVersion: held?.version ?? 0 }))?.isSet === false) continue
     plans = next
     return
   }
@@ -1559,9 +1560,9 @@ async function bringOver($: any, sid: string, to: string, lid: string | undefine
   for (const x of old) {
     if (x.state === 'taken') continue
     const d: Demand = { v: 2, id: 'old' + x.id, sid: to, lid, title, text: x.text, at: x.at, state: x.state === 'failed' ? 'failed' : x.state === 'sending' ? 'sending' : 'waiting', since: x.at, isOld: true, ms: firstFigure(x.text, learned), plan: 'none', why: x.why }
-    await $.store.set(keyOf(d.id), d, { ifVersion: 0 })
+    await put($, keyOf(d.id), d, { ifVersion: 0 })
   }
-  await $.store.delete('d:' + sid)
+  await drop($, 'd:' + sid)
 }
 
 // ---------- pause and resume, seen from the panel ----------
@@ -1578,7 +1579,7 @@ async function press($: any, list: Beat[], want: 'pause' | 'run') {
   // Sessions without this mod cannot hear a button. The app stops them and sets them going.
   const far = list.filter(b => b.ver === undefined)
   const near = list.filter(b => b.ver !== undefined)
-  await Promise.all(near.map(b => $.store.set('p:' + b.id, { want, at })))
+  await Promise.all(near.map(b => put($, 'p:' + b.id, { want, at })))
   if (me && near.some(b => b.id === me!.id)) await obey($)
   for (const b of near) {
     if (b.id === me?.id) continue
@@ -1604,7 +1605,7 @@ async function tryOut($: any, now: number) {
   if (!(await $.fs.exists(dir).catch(() => false))) return
   for (const f of ((await $.fs.list(dir).catch(() => [])) as { name: string; kind: string }[])) {
     if (f.kind !== 'file' || !/^[\w-]+\.json$/.test(f.name)) continue
-    if ((await $.store.set('try:' + f.name, now, { ifVersion: 0 }))?.isSet === false) continue
+    if ((await put($, 'try:' + f.name, now, { ifVersion: 0 }))?.isSet === false) continue
     const j = JSON.parse(String(await $.fs.read(`${dir}/${f.name}`))) as { do?: string; title?: string; value?: string; text?: string }
     await $.fs.remove(`${dir}/${f.name}`).catch(() => undefined)
     await readApp($).catch(() => undefined)
@@ -1629,7 +1630,7 @@ async function tryOut($: any, now: number) {
     }
     await $.fs.write(`${dir}/${f.name.replace(/\.json$/, '.out')}`, JSON.stringify({ at: now, ms: (await $.clock.now()) - now, by: me.title, do: j.do, on: list.map(b => ({ title: b.title, state: b.state, ver: b.app })), said, note: note?.text })).catch(() => undefined)
   }
-  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('try:'))) if (now - Number((await $.store.get(k)) ?? 0) > HOUR) await $.store.delete(k)
+  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('try:'))) if (now - Number((await $.store.get(k)) ?? 0) > HOUR) await drop($, k)
 }
 
 const tell = async ($: any, text: string, isBad = false) => { note = { text, isBad, at: await $.clock.now() } }
@@ -1647,7 +1648,7 @@ async function holdFar($: any, b: Beat, at: number) {
   if (no !== undefined) return tell($, `"${b.title}" was not paused: ${no}. Open it and press Stop.`, true)
   const held: AppHold = { at, title: b.title, tries: 0 }
   holds.set(b.lid!, held)
-  await $.store.set('l:' + b.lid, held)
+  await put($, 'l:' + b.lid, held)
 }
 
 /** A change of model or effort for one session or many. Each session takes it on itself; the app does it for those without this mod. */
@@ -1664,14 +1665,14 @@ async function pressChange($: any, list: Beat[], what: 'model' | 'effort', value
     if (what === 'effort' && !levelsOf(model, said).includes(value)) return void no.set(b.id, levelsOf(model, said).length === 0 ? `${modelLabel(model) || 'its model'} has no effort setting` : `${modelLabel(model)} has no such level`)
     if (b.ver !== undefined && at - b.at <= STALE) {
       const old = (await $.store.get('w:' + b.id)) as Want | undefined
-      return $.store.set('w:' + b.id, { ...(old ? { model: old.model, effort: old.effort } : {}), [what]: value, at } satisfies Want)
+      return put($, 'w:' + b.id, { ...(old ? { model: old.model, effort: old.effort } : {}), [what]: value, at } satisfies Want)
     }
     if (!b.lid) return void no.set(b.id, 'the app has no link to it yet')
     const held = holds.get(b.lid)
     if (held) {
       const next = { ...held, want: { ...held.want, [what]: value, at } }
       holds.set(b.lid, next)
-      return $.store.set('l:' + b.lid, next)
+      return put($, 'l:' + b.lid, next)
     }
     const why = await setByApp($, b.lid, what, value)
     if (why !== undefined) return void no.set(b.id, why)
@@ -1695,7 +1696,7 @@ async function pressDemand($: any, b: Beat, text: string) {
   unsaved = unsaved.filter(x => x.sid !== b.id || x.text !== words)
   try {
     if (words.length > MOST) throw new Error(`it is longer than ${MOST.toLocaleString('en-US')} characters`)
-    await $.store.set(keyOf(id), d, { ifVersion: 0 })
+    await put($, keyOf(id), d, { ifVersion: 0 })
   } catch (err) {
     unsaved = [...unsaved, { sid: b.id, text: words, why: String((err as Error)?.message ?? err).slice(0, 140) }]
     await keep($)
@@ -1718,7 +1719,7 @@ async function dropDemand($: any, sid: string, id: string) {
     const d = held?.value as Demand | undefined
     if (!d) break
     if (d.state === 'sending' || (d.state === 'sent' && !d.isUnsure)) return tell($, 'That one is already on its way.')
-    if ((await $.store.delete(keyOf(id), { ifVersion: held.version }))?.isDeleted !== false) break
+    if ((await drop($, keyOf(id), { ifVersion: held.version }))?.isDeleted !== false) break
   }
   demands.set(sid, (demands.get(sid) ?? []).filter(x => x.id !== id))
 }
@@ -1795,7 +1796,7 @@ async function keepClocks($: any, now: number, show: Beat[]) {
     due = withDemands(due, mine, t)!
     const next: Clock = { at: now, due, steps: b.steps, turn: b.turn, stood }
     const isSame = old && old.due === due && old.stood?.at === stood?.at && old.stood?.ms === stood?.ms && now - old.at < 300_000
-    if (!isSame && (await $.store.set('q:' + b.id, next, { ifVersion: held?.version ?? 0 }))?.isSet === false) live.set(b.id, ((await $.store.get('q:' + b.id)) as Clock | undefined) ?? next)
+    if (!isSame && (await put($, 'q:' + b.id, next, { ifVersion: held?.version ?? 0 }))?.isSet === false) live.set(b.id, ((await $.store.get('q:' + b.id)) as Clock | undefined) ?? next)
     else live.set(b.id, isSame ? old! : next)
     await listed($, live.get(b.id)!.due.took, b.id, now)
   }
@@ -1804,7 +1805,7 @@ async function keepClocks($: any, now: number, show: Beat[]) {
 async function runFar($: any, b: Beat) {
   const old = b.lid ? holds.get(b.lid) : undefined
   // Taken off first: the message may start the session with this mod in it, which would pause itself again.
-  if (b.lid) await $.store.delete('l:' + b.lid)
+  if (b.lid) await drop($, 'l:' + b.lid)
   for (const what of ['model', 'effort'] as const) if (b.lid && old?.want?.[what]) await setByApp($, b.lid, what, old.want[what]!)
   const no = await message($, b, resumeText({ ...b, hold: b.hold && { ...b.hold, jobs: [] } }, false))
   if (no === undefined) {
@@ -1812,7 +1813,7 @@ async function runFar($: any, b: Beat) {
     orders.delete(b.id)
     return
   }
-  if (b.lid && old) await $.store.set('l:' + b.lid, old)
+  if (b.lid && old) await put($, 'l:' + b.lid, old)
   orders.delete(b.id)
   await tell($, `"${b.title}" was not resumed: ${no}. Open it and write "continue".`, true)
 }
@@ -1832,7 +1833,7 @@ async function pressHandoff($: any, b: Beat) {
   asks.set(b.id, ask)
   quickUntil = ask.at + 20_000
   if (b.ver === undefined) return handFar($, b)
-  await $.store.set('c:' + b.id, ask)
+  await put($, 'c:' + b.id, ask)
   if (b.id === me?.id) return obey($)
   // Closed, or not answering: the app hands it the same request.
   $.clock.after(ask.at - b.at > STALE ? 100 : 8000, () => void (async () => {
@@ -1841,7 +1842,7 @@ async function pressHandoff($: any, b: Beat) {
     if (!mine || mine.isTaken || mine.at !== ask.at) return
     // A closed session loads this mod as it opens and takes the request itself.
     if (ask.at - b.at > STALE) return handFar($, b, true)
-    if ((await $.store.set('c:' + b.id, { ...mine, isTaken: true }, { ifVersion: c.version }))?.isSet !== false) await handFar($, b)
+    if ((await put($, 'c:' + b.id, { ...mine, isTaken: true }, { ifVersion: c.version }))?.isSet !== false) await handFar($, b)
   })().catch((err: unknown) => log($, String(err))))
 }
 async function handFar($: any, b: Beat, isClosed = false) {
@@ -1856,7 +1857,7 @@ async function handFar($: any, b: Beat, isClosed = false) {
   if (no === undefined) {
     if (b.lid) {
       holds.delete(b.lid)
-      await $.store.delete('l:' + b.lid)
+      await drop($, 'l:' + b.lid)
     }
     if (!isClosed) asks.delete(b.id)
     return tell($, `/${name} was sent to "${b.title}".`)
@@ -1871,21 +1872,21 @@ async function wake($: any, old: Beat, at: number) {
   const held = await $.store.get(key, { isVersioned: true })
   const order = held?.value as Order | undefined
   if (order?.want !== 'run' || order.at !== at || order.isTaken) return
-  const mine = await $.store.set(key, { ...order, isTaken: true }, { ifVersion: held.version })
+  const mine = await put($, key, { ...order, isTaken: true }, { ifVersion: held.version })
   if (mine?.isSet === false) return
   const b = ((await $.store.get('s:' + old.id)) as Beat | undefined) ?? old
   if (needsWord(b)) {
     const no = await message($, b, resumeText(b, true))
     if (no !== undefined) {
       // Still paused, and shown so.
-      await $.store.set(key, b.hold ? { want: 'pause', at } : { ...order, isTaken: true })
+      await put($, key, b.hold ? { want: 'pause', at } : { ...order, isTaken: true })
       orders.set(b.id, { want: 'pause', at })
       $.ui.toast(`"${b.title}" is closed and could not be opened from here. Open it, then press Resume.`)
       return
     }
   }
   const { hold: _h, isCut: _c, ...rest } = b
-  await $.store.set('s:' + b.id, { ...rest, state: 'rest' })
+  await put($, 's:' + b.id, { ...rest, state: 'rest' })
   readAt = 0
 }
 
@@ -1895,7 +1896,7 @@ async function change($: any, fn: (l: Learned) => Learned) {
   for (let i = 0; i < 4; i++) {
     const held = await $.store.get('learned5', { isVersioned: true })
     const next = fn((held?.value as Learned | undefined) ?? emptyLearned())
-    const r = await $.store.set('learned5', next, { ifVersion: held?.version ?? 0 })
+    const r = await put($, 'learned5', next, { ifVersion: held?.version ?? 0 })
     if (r?.isSet !== false) {
       learned = next
       return
@@ -2061,11 +2062,11 @@ async function readFiled($: any, all: Beat[], now: number) {
     const steps = applyTool(old?.steps ?? [], 'TodoWrite', { todos: items }, undefined, working(b, now), 1)
     const next: Filed = { m: f.mtimeMs, steps, first: steps.every(s => s.status !== 'done') ? steps.length : old?.first ?? steps.length }
     filed.set(sid, next)
-    await $.store.set('sf:' + sid, next)
+    await put($, 'sf:' + sid, next)
   }
-  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('sf:') && !all.some(b => 'sf:' + b.id === k))) { await $.store.delete(k); filed.delete(k.slice(3)) }
+  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('sf:') && !all.some(b => 'sf:' + b.id === k))) { await drop($, k); filed.delete(k.slice(3)) }
   // Versions 0.10.0 to 0.10.2 kept these under a letter that now means something else.
-  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('g:'))) if (Array.isArray(((await $.store.get(k)) as { steps?: unknown } | undefined)?.steps)) await $.store.delete(k)
+  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('g:'))) if (Array.isArray(((await $.store.get(k)) as { steps?: unknown } | undefined)?.steps)) await drop($, k)
 }
 
 // ---------- the other sessions ----------
@@ -2096,7 +2097,7 @@ async function readBeats($: any) {
     // Just back from sleep, a session that was alive before has not had the time to say so yet.
     if (now - wokeAt < 90_000 && b.at > wokeAt - slept - STALE && b.at < wokeAt) b.at = now
     // One that is over leaves its record for two hours, any other for a day: a smaller store is written faster by all.
-    if (now - b.at > (b.state === 'done' || (b.state === 'rest' && !b.isCut && !b.isMid) ? 2 * HOUR : KEEP) && !b.hold) await $.store.delete(keys[i])
+    if (now - b.at > (b.state === 'done' || (b.state === 'rest' && !b.isCut && !b.isMid) ? 2 * HOUR : KEEP) && !b.hold) await drop($, keys[i])
     else out.push(b)
   }
   beats = out
@@ -2105,7 +2106,7 @@ async function readBeats($: any) {
   for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('c:'))) {
     const ask = (await $.store.get(k)) as Ask | undefined
     if (ask && now - ask.at < 600_000) asks.set(k.slice(2), ask)
-    else if (k !== 'c:' + me?.id) await $.store.delete(k)
+    else if (k !== 'c:' + me?.id) await drop($, k)
   }
   const said = ((await $.store.keys()) as string[]).filter(k => k.startsWith('p:'))
   const all2 = await Promise.all(said.map(k => $.store.get(k) as Promise<Order | undefined>))
@@ -2113,7 +2114,7 @@ async function readBeats($: any) {
   for (let i = 0; i < said.length; i++) {
     const id = said[i]!.slice(2)
     if (all2[i] && out.some(b => b.id === id)) orders.set(id, all2[i]!)
-    else if (id !== me?.id) await $.store.delete(said[i])
+    else if (id !== me?.id) await drop($, said[i])
   }
   const far = ((await $.store.keys()) as string[]).filter(k => k.startsWith('l:'))
   const all3 = await Promise.all(far.map(k => $.store.get(k) as Promise<AppHold | undefined>))
@@ -2130,7 +2131,7 @@ async function readBeats($: any) {
   used = ((await $.store.get('used')) as string[] | undefined) ?? used
   plans = ((await $.store.get('plans')) as typeof plans) ?? plans
   for (const d of await loadDemands($)) if (!isKept(d, now)) {
-    await $.store.delete(keyOf(d.id))
+    await drop($, keyOf(d.id))
     demands.set(d.sid, (demands.get(d.sid) ?? []).filter(x => x.id !== d.id))
   }
   // Lists of version 0.4.0 for sessions that no longer run it.
@@ -2146,18 +2147,18 @@ async function readBeats($: any) {
     const b = n.sid === me?.id ? me : out.find(b => b.id === n.sid)
     // A closed session asks nothing any more. The question that ended a reply can still be answered once it is open.
     if (!b || (b.id !== me?.id && now - b.at > STALE && now - n.at > STALE)) {
-      await $.store.delete(k)
-      await $.store.delete(replyKey(n.id))
+      await drop($, k)
+      await drop($, replyKey(n.id))
     } else asked2.set(n.sid, [...(asked2.get(n.sid) ?? []), n].sort((a, b) => a.at - b.at))
   }
   needs = asked2
   const show = cardsNow(now)
   await keepClocks($, now, show)
   await feedFar($, show)
-  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('v:') && k !== 'v:' + me?.id && !out.some(b => 'v:' + b.id === k))) await $.store.delete(k)
+  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('v:') && k !== 'v:' + me?.id && !out.some(b => 'v:' + b.id === k))) await drop($, k)
   for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('q:') && !clocks.has(k.slice(2)))) {
     const c = (await $.store.get(k)) as Clock | undefined
-    if (!c || now - c.at > 900_000) await $.store.delete(k)
+    if (!c || now - c.at > 900_000) await drop($, k)
   }
 }
 
@@ -2201,8 +2202,8 @@ async function readApp($: any) {
 }
 /** An archived or deleted session leaves nothing here that could bring its card back. */
 async function forget($: any, lid: string) {
-  for (const b of beats.filter(b => b.lid === lid && b.id !== me?.id)) for (const k of ['s:', 'p:', 'c:']) await $.store.delete(k + b.id)
-  await $.store.delete('l:' + lid)
+  for (const b of beats.filter(b => b.lid === lid && b.id !== me?.id)) for (const k of ['s:', 'p:', 'c:']) await drop($, k + b.id)
+  await drop($, 'l:' + lid)
   beats = beats.filter(b => b.lid !== lid || b.id === me?.id)
   holds.delete(lid)
 }
@@ -2225,8 +2226,8 @@ async function readSelf($: any) {
   // Paused through the app before this mod ran here: from now on it keeps the pause itself.
   const held = (await $.store.get('l:' + me.lid)) as AppHold | undefined
   if (held) {
-    await $.store.delete('l:' + me.lid)
-    await $.store.set('p:' + me.id, { want: 'pause', at: held.at })
+    await drop($, 'l:' + me.lid)
+    await put($, 'p:' + me.id, { want: 'pause', at: held.at })
   }
 }
 const world = (now: number) => ({
@@ -2352,12 +2353,12 @@ async function adopt($: any) {
       isHeld = true
       me.hold = { ...old.hold, isStopped: turnId === undefined }
       me.state = 'hold'
-      await $.store.set('p:' + me.id, order)
+      await put($, 'p:' + me.id, order)
     } else if ((old.isCut || (old.isMid && !old.hold)) && turnId === undefined && me.ms === old.ms) me.isCut = true
     if (turnId === undefined && !me.go?.end) reopened(keeper, old, me, await $.clock.now())
     await bringOver($, old.id, me.id, me.lid, me.title)
-    await $.store.delete('p:' + old.id)
-    await $.store.delete(k)
+    await drop($, 'p:' + old.id)
+    await drop($, k)
     await save($)
   }
 }
@@ -2403,7 +2404,7 @@ async function readHistory($: any) {
   const was = await $.store.get('history5', { isVersioned: true })
   const old = was?.value as { at: number; isDone?: boolean } | undefined
   if (old?.isDone || (old && now - old.at < 10 * 60_000)) return
-  if ((await $.store.set('history5', { at: now }, { ifVersion: was?.version ?? 0 }))?.isSet === false) return
+  if ((await put($, 'history5', { at: now }, { ifVersion: was?.version ?? 0 }))?.isSet === false) return
   const root = (await rootOfConfig($)) + '/projects'
   const files: { path: string; id: string; at: number; size: number }[] = []
   if (await $.fs.exists(root)) for (const d of await $.fs.list(root)) {
@@ -2420,7 +2421,7 @@ async function readHistory($: any) {
   const start = ((await $.store.get('learned5')) as Learned | undefined) ?? emptyLearned()
   // Scores of versions before the countdown measured something else.
   const oldScores = start.scores.length
-  for (const k of ['history2', 'history3', 'history4']) await $.store.delete(k)
+  for (const k of ['history2', 'history3', 'history4']) await drop($, k)
   const known = new Set([...start.steps, ...(start.replies ?? [])].map(key))
   let isFirst = true
   for (const batch of newest.length > 12 ? [newest.slice(0, 8), newest] : [newest]) {
@@ -2443,7 +2444,7 @@ async function readHistory($: any) {
     isFirst = false
     for (const x of [...l.steps, ...(l.replies ?? [])]) known.add(key(x))
   }
-  await $.store.set('history5', { at: now, isDone: true })
+  await put($, 'history5', { at: now, isDone: true })
   log($, `learned from ${newest.length} past sessions`)
 }
 
@@ -2721,12 +2722,12 @@ function actsFor($: any): Acts {
     drop: (id, d) => void dropDemand($, id, d).then(redraw).catch((err: unknown) => log($, String(err))),
     copy: text => void $.ui.copy({ text }).then(() => $.ui.toast('Copied.')).catch((err: unknown) => log($, String(err))),
     change: (list, what, value, isAll) => { void pressChange($, list, what, value, isAll).then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
-    updates: () => { isUpdating = !isUpdating; void $.store.set('updates', isUpdating); redraw() },
-    seen: () => { newsSeen = VERSION; void $.store.set('newsSeen', VERSION); redraw() },
+    updates: () => { isUpdating = !isUpdating; void put($, 'updates', isUpdating); redraw() },
+    seen: () => { newsSeen = VERSION; void put($, 'newsSeen', VERSION); redraw() },
     go: b => void pressGo($, b).then(redraw).catch((err: unknown) => log($, String(err))),
     keepOn: () => void flip($, keeper).then(redraw).catch((err: unknown) => log($, String(err))),
-    fine: () => { isFine = !isFine; void $.store.set('fine', isFine); redraw() },
-    look: () => { look = look === 'dark' ? 'light' : 'dark'; void $.store.set('look', look); redraw() },
+    fine: () => { isFine = !isFine; void put($, 'fine', isFine); redraw() },
+    look: () => { look = look === 'dark' ? 'light' : 'dark'; void put($, 'look', look); redraw() },
     hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
     run: list => { void press($, list, 'run').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
     archive: b => void pressArchive($, b).catch((err: unknown) => tell($, `\"${b.title}\" was not archived: ${String(err).slice(0, 120)}`, true)),
@@ -3099,7 +3100,7 @@ export const register: Register = (on: any) => {
       await turnEnds($, seatOf($), e, countReply)
       await settleNeeds($, () => true)
       uses.clear()
-      if (isAsk) await $.store.set(needKey(me.id + '-reply'), { v: 1, id: me.id + '-reply', sid: me.id, kind: 'reply', tool: '', head: 'Asks you', body: held ?? closingOf(String(e.answer ?? '')), at: now } satisfies Need)
+      if (isAsk) await put($, needKey(me.id + '-reply'), { v: 1, id: me.id + '-reply', sid: me.id, kind: 'reply', tool: '', head: 'Asks you', body: held ?? closingOf(String(e.answer ?? '')), at: now } satisfies Need)
       // The reply is over, but the list is not: a background job is the step under way, so the clock runs on with it.
       const isAway = me.state === 'rest' && jobs.size > 0 && me.steps.some(isOpen)
       if (isAway && me.due) {
@@ -3152,7 +3153,7 @@ export const register: Register = (on: any) => {
       const at = await $.clock.now()
       await wait($, 'note', String(e.message))
       const id = `${me.id}-${at}-${++needCount}`
-      await $.store.set(needKey(id), { v: 1, id, sid: me.id, kind: 'other', tool: '', head: String(e.title ?? 'Asks for your permission'), body: String(e.message ?? ''), at, use: 'note' } satisfies Need)
+      await put($, needKey(id), { v: 1, id, sid: me.id, kind: 'other', tool: '', head: String(e.title ?? 'Asks for your permission'), body: String(e.message ?? ''), at, use: 'note' } satisfies Need)
     })().catch((err: unknown) => log($, String(err))))
     return next(e)
   })
@@ -3162,7 +3163,7 @@ export const register: Register = (on: any) => {
       const at = await $.clock.now()
       await wait($, 'form', `Asks: ${String(e.message)}`)
       const id = `${me.id}-${at}-${++needCount}`
-      await $.store.set(needKey(id), { v: 1, id, sid: me.id, kind: 'other', tool: '', head: `${String(e.mcp_server_name)} asks you`, body: String(e.message ?? ''), at, use: 'form' } satisfies Need)
+      await put($, needKey(id), { v: 1, id, sid: me.id, kind: 'other', tool: '', head: `${String(e.mcp_server_name)} asks you`, body: String(e.message ?? ''), at, use: 'form' } satisfies Need)
     }
     return next(e)
   })
@@ -3193,24 +3194,24 @@ export const register: Register = (on: any) => {
     const a = String(e.args ?? '').trim().toLowerCase()
     if (a === 'auto off' || a === 'auto on') {
       isAuto = a === 'auto on'
-      await $.store.set('auto', isAuto)
+      await put($, 'auto', isAuto)
       $.ui.toast(isAuto ? 'The panel opens by itself in every session.' : 'The panel opens only when you type /lanterns.')
       return {}
     }
     if (a === 'detail on' || a === 'detail off') {
       isFine = a === 'detail on'
-      await $.store.set('fine', isFine)
+      await put($, 'fine', isFine)
       $.ui.toast(isFine ? 'Sessions are asked once for a finely cut step list.' : 'Sessions write their step lists as they like.')
       return {}
     }
     if (a === 'update on' || a === 'update off') {
       isUpdating = a === 'update on'
-      await $.store.set('updates', isUpdating)
+      await put($, 'updates', isUpdating)
       $.ui.toast(isUpdating ? 'New versions install themselves.' : 'New versions wait until you run the install line.')
       return {}
     }
     if (a === 'forget') {
-      await $.store.set('learned5', emptyLearned())
+      await put($, 'learned5', emptyLearned())
       learned = emptyLearned()
       $.ui.toast('Everything it had learned about your pace is gone.')
       return {}

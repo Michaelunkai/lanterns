@@ -1,6 +1,7 @@
 // Keeps a session at its work: sets it going again after a reply that ended early, an error, a limit,
 // a request that never came back, or a process that closed. What it decides on stands in going.ts.
 import type { Beat } from './beat'
+import { drop, put } from './store'
 import { decide, fresh, goText, isGoText, isWanted, leftWork, openOf, type Facts, type Going, type Next } from './going'
 import type { Job } from './pause'
 
@@ -70,7 +71,7 @@ export async function readSwitch($: any, k: State, isTrial = false) {
 }
 export async function flip($: any, k: State) {
   k.isOn = !k.isOn
-  await $.store.set('goon', k.isOn)
+  await put($, 'goon', k.isOn)
 }
 
 // ---- heard from the session ----
@@ -152,7 +153,7 @@ export async function costs($: any, k: State, me: Beat | undefined, index: numbe
     const c = await $.store.get('goes', { isVersioned: true })
     const old = (c?.value as Cost | undefined) ?? { n: 0, fresh: 0, cached: 0 }
     const sum = { n: old.n + 1, fresh: old.fresh + more.fresh, cached: old.cached + more.cached }
-    if ((await $.store.set('goes', sum, { ifVersion: c?.version ?? 0 }))?.isSet === false) continue
+    if ((await put($, 'goes', sum, { ifVersion: c?.version ?? 0 }))?.isSet === false) continue
     k.cost = sum
     return
   }
@@ -226,7 +227,7 @@ async function pressed($: any, seat: Seat, now: number) {
   if (!r) return
   // One that brought this session back is kept until it has got somewhere, so a session that keeps closing is not opened for ever.
   if (r.press === undefined && !k.isAlive) return
-  if ((await $.store.delete('g:' + me.id, { ifVersion: c.version }))?.isDeleted === false) return
+  if ((await drop($, 'g:' + me.id, { ifVersion: c.version }))?.isDeleted === false) return
   if (r.press === undefined || now - r.press > 10 * MIN || seat.isHeld()) return
   const g = me.go ?? fresh()
   if (seat.turnId() !== undefined) {
@@ -355,24 +356,24 @@ export async function reviveOthers($: any, k: State, list: Beat[], now: number, 
       // The app says it runs and it writes nothing here. That may be a long command, so it is never cut: you decide.
       if (!isPressed && now - b.at > SILENT && !r?.no) {
         const no: Revival = { n: r?.n ?? 0, at: now, no: `The app says it runs, but it has not been heard of for ${Math.round((now - b.at) / MIN)} minutes. A long command may still be at work` }
-        if ((await $.store.set(key, no, { ifVersion: c?.version ?? 0 }))?.isSet !== false) known.set(b.id, no)
+        if ((await put($, key, no, { ifVersion: c?.version ?? 0 }))?.isSet !== false) known.set(b.id, no)
       }
       if (!isPressed) continue
     }
     const n = isPressed ? 1 : (r?.n ?? 0) + 1
     const mine: Revival = n > REST.length ? { n, at: now, no: 'It was opened again several times and closed each time before it finished a step' } : { n, at: now }
-    if ((await $.store.set(key, mine, { ifVersion: c?.version ?? 0 }))?.isSet === false) continue
+    if ((await put($, key, mine, { ifVersion: c?.version ?? 0 }))?.isSet === false) continue
     known.set(b.id, mine)
     if (mine.no) continue
     const g: Going = { ...(b.go ?? fresh()), end: { at: now, why: 'cut', ...(b.jobs?.length ? { lost: b.jobs } : {}) } }
     // It opens as if you had pressed Resume there. Its record is ready first, so the reply counts as one of these.
-    await $.store.set('s:' + b.id, { ...b, isMid: undefined, isCut: undefined, state: 'rest', next: undefined, go: { ...g, sent: now } })
+    await put($, 's:' + b.id, { ...b, isMid: undefined, isCut: undefined, state: 'rest', next: undefined, go: { ...g, sent: now } })
     const no = await send(b, goText(b, g))
     if (no === undefined) continue
-    await $.store.set('s:' + b.id, { ...b, isCut: true, isMid: undefined })
+    await put($, 's:' + b.id, { ...b, isCut: true, isMid: undefined })
     if (n >= REST.length) {
       const last: Revival = { n, at: now, no: `The app could not open it: ${no}` }
-      await $.store.set(key, last)
+      await put($, key, last)
       known.set(b.id, last)
     }
   }
