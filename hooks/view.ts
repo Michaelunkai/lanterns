@@ -267,7 +267,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // Both stand there whenever each has something to act on: one running session is enough for Pause all, one paused for Resume all.
   const holdAll = canHold.length > 0 ? big('all', 'pause', canHold.length > 1 ? `Pause all ${canHold.length} sessions` : 'Pause all', () => acts.hold(canHold)) : undefined
   const runAll = canRun.length > 0 ? big(holdAll ? 'resume-all' : 'all', 'run', canRun.length > 1 ? `Resume all ${canRun.length} sessions` : 'Resume all', () => acts.run(canRun)) : undefined
-  const half = (x: any) => Box({ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, flexDirection: 'column', children: [x] })
+  const half = (x: any) => Box({ flexGrow: 1, flexShrink: 1, width: '50%', minWidth: 0, flexDirection: 'column', children: [x] })
   const allButton = holdAll && runAll ? Box({ flexDirection: isNarrow ? 'column' : 'row', columnGap: 'sm', rowGap: 'sm', children: isNarrow ? [holdAll, runAll] : [half(holdAll), half(runAll)] }) : holdAll ?? runAll
 
   const wideBox = (key: string, label: string, text: string, press: (() => void) | undefined) =>

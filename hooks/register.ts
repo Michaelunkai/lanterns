@@ -26,7 +26,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.10'
+const VERSION = '0.10.11'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -536,7 +536,9 @@ async function lookNow($: any) {
 function loadNew($: any, v: string) {
   if (reloadFor === v || isHeld) return
   reloadFor = v
-  void $.command.run({ command: 'reload-plugins' }).then(() => log($, 'reload asked for ' + v), (err: unknown) => log($, 'reload: ' + String(err)))
+  // Claude Code loads changed code by itself when the reply ends. The command is not run any more: in a session
+  // reached over Remote Control it only answers that it is not available there, as a reply of its own.
+  log($, 'new version on the disk: ' + v)
 }
 let reloadFor = ''
 /** The new version runs: this says so, once, and clears away what it replaced. */
@@ -2476,6 +2478,9 @@ async function message($: any, b: Beat, text: string): Promise<string | undefine
 async function show($: any) {
   isShown = true
   await keep($)
+  // No window shows this session yet: the panel opens when one attaches.
+  const on = (await $.session.surfaces().catch(() => undefined)) as unknown
+  if (Array.isArray(on) && on.length === 0) return
   await $.ui.open({ id: PANE, title: 'Lanterns' })
 }
 
