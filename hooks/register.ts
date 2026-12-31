@@ -32,6 +32,7 @@ import { appId, isApp, isAtWork, isDead, isUnder, roster, rowsOf, STALE, verdict
 import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
+import { crewForgets, crewGate, crewUnsaid, crewWord, heardFrom, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
 const VERSION = '0.12.7'
@@ -804,6 +805,19 @@ const seatOf = ($: any): Seat => ({
   isTaken: () => commandTurn !== undefined || errand !== undefined || isExpected || carry !== '' || me?.isCut === true || (demands.get(me?.id ?? '') ?? []).some(d => d.state === 'waiting' || d.state === 'sending'),
   save: () => save($), close: now => closeUnseen($, now), say: text => log($, text), isLined: () => isRunning(queue, me?.id),
 })
+/** This session, as agents.ts sees it. */
+const crew = newCrew()
+const demoCrew: { all?: Crew; own: Map<string, Crew> } = { own: new Map() }
+const crewSeat = ($: any): CrewSeat => ({
+  k: crew, me: () => me, turnId: () => turnId, isRetired: () => isRetired, jobs, helpers, root: () => rootOfConfig($),
+  isShut: () => !me || isHeld || me.isCut === true || me.handoff !== undefined || commandTurn !== undefined || errand !== undefined || isExpected || waits.size > 0 || me.state === 'ask',
+  touch: () => { dirty = true }, save: () => save($), say: text => log($, text),
+})
+async function pressAgents($: any, b: Beat | undefined, list: Beat[], p: CrewPress) {
+  if (demoSince > 0) return void pressIn(demoCrew, b, p, await $.clock.now())
+  const said_ = await pressCrew($, crewSeat($), b, list, p)
+  if (said_) await tell($, said_.text, said_.isBad)
+}
 /** This session, as line.ts sees it. */
 const queue = newLine()
 const deskOf = ($: any): Desk => ({
@@ -1790,6 +1804,8 @@ async function tryOut($: any, now: number) {
         else if (queue.line?.isOn && !queue.line.isTrial) said = 'the queue is on for your own sessions, so it was left alone'
         else await pressQueue($, { do: how, id: list[0]!.id }, true)
       }
+      else if (j.do === 'agents') for (const b of list) await pressAgents($, b, list, { by: Number(j.value) || 0 })
+      else if (j.do === 'stopagents') for (const b of list) await pressAgents($, b, list, { isStop: true })
       else if (j.do === 'demand') for (const b of list) await pressDemand($, b, String(j.text ?? ''))
       else said = 'not a press that can be tried'
     } catch (err) {
@@ -2323,6 +2339,7 @@ async function readBeats($: any) {
   }
   await readFiled($, out, now).catch((err: unknown) => log($, 'step files: ' + String(err)))
   await readCleaned($, out).catch((err: unknown) => log($, 'cleaned: ' + String(err)))
+  await readCrews($, crew, out, now).catch((err: unknown) => log($, 'agents: ' + String(err)))
   const asked2 = new Map<string, Need[]>()
   for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('n:'))) {
     const n = (await take($, k)) as Need | undefined
@@ -2555,6 +2572,7 @@ async function adopt($: any) {
     } else if ((old.isCut || (old.isMid && !old.hold)) && turnId === undefined && me.ms === old.ms) me.isCut = true
     if (turnId === undefined && !me.go?.end) reopened(keeper, old, me, await $.clock.now())
     await bringOver($, old.id, me.id, me.lid, me.title)
+    await moveCrew($, crew, old.id, me.id).catch((err: unknown) => log($, 'agents: ' + String(err)))
     await drop($, 'p:' + old.id)
     await drop($, k)
     await save($)
@@ -2757,7 +2775,7 @@ function modelNow(now: number): Model {
   const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
   const open2 = demoSince > 0 ? demoNeeds : needs
   for (const l of open2.values()) for (const n of l) if (!drawnFirst.has(n.id)) drawnFirst.set(n.id, now)
-  const common = { now, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
+  const common = { now, crew: demoSince > 0 ? demoCrew : crew, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
     broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, keeping: { isOn: true }, revivals: new Map(), choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   // A card whose Archive was pressed leaves at once; it comes back, with the reason, only if the app refuses.
@@ -2965,6 +2983,7 @@ async function begin($: any) {
     // A short one crosses its line fast, so it is drawn more often.
     if (isQuick()) for (const ms of [250, 500, 750]) $.clock.after(ms, () => $.ui.invalidate('ui.render'))
   })
+  $.clock.every(500, () => void tickCrew($, crewSeat($)).catch((err: unknown) => log($, 'agents: ' + String(err))))
   // The queue has a clock of its own: it does not stand behind anything that waits for the store.
   $.clock.every(500, () => void (async () => { await tickLine($, deskOf($)); if (queue.line?.isOn && carry && !isHeld) await goOn($) })().catch((err: unknown) => log($, 'queue: ' + String(err))))
   $.clock.after(2000, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
@@ -2978,6 +2997,7 @@ function actsFor($: any): Acts {
   return {
     toggle: id => { open = open === id ? '' : id; void keep($); redraw() },
     jump: b => void jump($, b),
+    crew: (b, list, p) => void pressAgents($, b, list, p).then(redraw).catch((err: unknown) => tell($, 'The number of sub-agents was not changed: ' + String(err).slice(0, 120), true)),
     answer: (b, n, reply) => void pressAnswer($, n.id, b.title, reply).then(redraw).catch((err: unknown) => tell($, 'Your answer did not go in: ' + String(err).slice(0, 120), true)),
     pick: (n, q, label, isMany) => {
       const old = picks.get(n.id) ?? {}
@@ -3033,6 +3053,7 @@ export const register: Register = (on: any) => {
       if (e.reason === 'clear') Object.assign(me, { isCut: undefined, go: undefined, next: undefined, steps: [], first: 0, state: 'rest' })
       if (me.state !== 'done' && me.state !== 'hold') me.state = 'rest'
       me.helpers = 0
+      me.kids = undefined
       await save($)
       await leaves($, deskOf($), e.reason === 'clear').catch((err: unknown) => log($, 'queue: ' + String(err)))
     }
@@ -3151,7 +3172,7 @@ export const register: Register = (on: any) => {
     await setUp($)
     if (!isIdle(keeper, e.turnId) && (nudge?.turnId === undefined || nudge.turnId !== e.turnId)) await enter($, deskOf($)).catch((err: unknown) => log($, 'queue: ' + String(err)))
     // The door: a paused session sends no request to the model, its helpers' included.
-    if ((isHeld && !isLet) || isIdle(keeper, e.turnId) || (nudge?.turnId !== undefined && nudge.turnId === e.turnId)) {
+    if ((isHeld && !isLet) || isCutAgent(crew, e.agentId) || isIdle(keeper, e.turnId) || (nudge?.turnId !== undefined && nudge.turnId === e.turnId)) {
       yield { kind: 'stop', stopReason: 'end_turn', usage: null }
       return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
     }
@@ -3246,6 +3267,9 @@ export const register: Register = (on: any) => {
     if (isHeld && !isLet) return { deny: 'Paused by the user. Stop here; you will be told when to carry on.' }
     const id = e.tool_use_id
     const isMain = main(e)
+    const no = await crewGate($, crewSeat($), e).catch(() => undefined)
+    if (no !== undefined) return { deny: no }
+    if (!isMain) heardFrom(crew, e, await $.clock.now())
     if (isMain) await seen($, e)
     if (HUMAN.has(e.tool)) await wait($, id, e.tool === 'ExitPlanMode' ? 'Has a plan for you to approve' : `Asks: ${String(e.questions?.[0]?.question ?? 'a question')}`, e.tool, e)
     else if (isMain && !isPlanTool(e.tool)) {
@@ -3275,6 +3299,11 @@ export const register: Register = (on: any) => {
         const text = await askText($)
         noteAsked(working(me, await $.clock.now()))
         if (text !== '') r = { ...r, context: [...(r.context ?? []), text] }
+      }
+      // The number of sub-agents you set, or your Stop of them: once, the same way.
+      if (isMain && commandTurn === undefined && !me.handoff && r && !r.deny) {
+        const word = await crewWord($, crewSeat($))
+        if (word !== '') r = { ...r, context: [...(r.context ?? []), word] }
       }
       // Your /alloff has this session read the handoff command's file: the same goes beside it.
       if (isMain && e.tool === 'Read' && isHandoffFile(e.file_path) && me.handoff?.state === 'running' && r && !r.deny) {
@@ -3318,7 +3347,10 @@ export const register: Register = (on: any) => {
     const isYours = e.origin?.kind !== 'plugin' && !e.isMeta && !e.command
     const isFirst = isYours && isFine && me !== undefined && (me.told === undefined || me.toldFile === undefined) && !isHeld
     const text = isFirst ? await askText($) : ''
-    const r = await next(text !== '' ? { ...e, context: [...(e.context ?? []), text] } : e)
+    const word = isYours && !isHeld ? await crewWord($, crewSeat($), true).catch(() => '') : ''
+    const more = [text, word].filter(Boolean)
+    const r = await next(more.length > 0 ? { ...e, context: [...(e.context ?? []), ...more] } : e)
+    if (word !== '' && r?.drop !== undefined) await crewUnsaid($, crewSeat($), String(r.drop)).catch(() => undefined)
     if (r?.drop !== undefined) return r
     try {
       if (isFirst && me) noteAsked(working(me, await $.clock.now()))
@@ -3336,6 +3368,7 @@ export const register: Register = (on: any) => {
     if (e.agent_id === undefined) isSummed = true
     if (me && e.agent_id === undefined) { me.told = undefined; me.toldFile = undefined }
     if (e.agent_id === undefined) forgetTerms(me)
+    if (e.agent_id === undefined) crewForgets(crew)
     return next(e)
   })
   // You pressed Stop. Nothing here goes on by itself after that.

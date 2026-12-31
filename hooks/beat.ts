@@ -4,6 +4,7 @@ import type { Due } from './due'
 import type { Want } from './models'
 import type { Hold } from './pause'
 import type { Going, Next } from './going'
+import type { Kid } from './agents'
 
 /** What each session writes about itself to the mod's own store on this computer. */
 export type Beat = {
@@ -54,6 +55,9 @@ export type Beat = {
   first: number
   doing?: { what: string; since: number }
   helpers: number
+  kids?: Kid[]
+  /** It takes a number of sub-agents: the number it has heard, and the last Stop it has carried out. */
+  agents?: { n?: number; stopped?: number }
   /** Wake-ups it has set for itself that are still to come. */
   wakes?: number
   /** What the present reply is about, for its length: words as numbers, never as text. */
