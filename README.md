@@ -32,7 +32,7 @@ Remove-Item "$HOME\.claude\skills\lanterns" -Recurse
 
 ## If a new version does not show
 
-A session takes a new version when its reply ends, or with your next message. The bottom of the panel names the version it runs, how many running sessions have it, and the reason if a newer one is not there: no answer from GitHub, a release that did not load, or a copy outside the skills folder. **Try again** looks once more at once.
+A session at rest takes a new version by itself within about half a minute. Claude Code loads changed code of a mod only once a reply has ended, so a session in a long reply takes it right after that. Until then its panel is drawn by a session that already runs the newest version, so you see and use the newest panel there too: the drawing and your presses pass through this computer's own store, as plain data. The bottom of the panel names the version it runs, how many running sessions have it, and the reason if a newer one is not there: no answer from GitHub, a release that did not load, or a copy outside the skills folder. **Try again** looks once more at once.
 
 ## Buttons
 

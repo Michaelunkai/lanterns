@@ -11,16 +11,17 @@ import { again, byAge, demandText, FINE_STEPS, firstFigure, isDue, isKept, isKey
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
 import { applyTool, isPlanTool } from './plan'
+import { easel, faceKey, FRESH, hang, isOwn, LOOKED, touchKey, wishKey, type Face, type Touch, type Wish } from './relay'
 import { isBroken, noted, PARTS, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
-import { draw, type Model } from './view'
+import { draw, type Acts, type Model } from './view'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
 import { appId, isApp, isAtWork, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned } from './demo'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.9.1'
+const VERSION = '0.9.2'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -334,6 +335,78 @@ async function copyReport($: any) {
   $.ui.toast(did?.isCopied === false || did === undefined ? 'It could not reach the clipboard.' : 'Copied the check. Paste it to Claude.')
 }
 
+// ---------- a panel drawn by a newer session ----------
+
+/** What a newer session drew for this one, while this one waits for its reply to end. */
+let face: Face | undefined
+let touches = 0
+let wishAt = 0
+/** The panels this session draws for older ones: what is open in each, and what its presses do. */
+const eased = new Map<string, { on: Map<string, (...a: any[]) => unknown>; open: string; json: string; at: number }>()
+let isPainting = false
+let paintAt = 0
+
+/** Asks for a drawing while a newer version stands on the disk, and takes the latest. */
+async function askFace($: any, now: number, cols: number, place: string) {
+  if (!isStale || !me || !isNewer(onDisk, VERSION)) return void (face = undefined)
+  if (now - wishAt > 1500) {
+    wishAt = now
+    await $.store.set(wishKey(me.id), { at: now, ver: VERSION, cols, place, open, lid: me.lid } satisfies Wish)
+  }
+  const got = (await $.store.get(faceKey(me.id))) as Face | undefined
+  face = got && now - got.at < FRESH && isNewer(got.ver, VERSION) ? got : undefined
+}
+async function touch($: any, key: string, f: string, args: unknown[]) {
+  if (!me) return
+  const now = await $.clock.now()
+  if (key.startsWith('card-')) { const id = key.slice(5); open = open === id ? '' : id; wishAt = 0 }
+  else await $.store.set(touchKey(me.id, ++touches), { at: now, key, f, args } satisfies Touch)
+  $.ui.invalidate('ui.render')
+}
+/** Draws for every older session that asks. One session does it for all: the newest version, and of those the first by id. */
+async function paint($: any, now: number) {
+  if (isPainting || !me || demoSince > 0 || isRetired) return
+  const keys = (await $.store.keys()) as string[]
+  const wishes = keys.filter(k => k.startsWith('fq:'))
+  if (wishes.length === 0) return void eased.clear()
+  // The records of who runs are read here too when this session's own panel is not on screen.
+  const lead = [...new Set([me.id, ...(await Promise.all(keys.filter(k => k.startsWith('s:')).map(k => $.store.get(k) as Promise<Beat | undefined>))).filter((b): b is Beat => b?.v === 1 && now - b.at < 20_000 && b.app?.split('@')[0] === VERSION).map(b => b.id)])].sort()[0]
+  if (lead !== me.id) return
+  isPainting = true
+  try {
+    for (const k of wishes) {
+      const sid = k.slice(3)
+      const w = (await $.store.get(k)) as Wish | undefined
+      if (sid === me.id && isStale) continue
+      if (!w || sid === me.id || now - w.at > LOOKED * 5) {
+        for (const x of [k, faceKey(sid), ...keys.filter(x => x.startsWith(`ft:${sid}:`))]) await $.store.delete(x)
+        eased.delete(sid)
+        continue
+      }
+      if (now - w.at > LOOKED || !isNewer(VERSION, w.ver)) continue
+      if (!isShown && now - readAt >= 900) await readBeats($)
+      if (!isShown && now - askedAt > 4000) void readApp($).catch((err: unknown) => log($, String(err)))
+      const had = eased.get(sid)
+      let isPressed = false
+      for (const t of keys.filter(x => x.startsWith(`ft:${sid}:`)).sort()) {
+        const p = (await $.store.get(t)) as Touch | undefined
+        await $.store.delete(t)
+        const act = p && now - p.at < 30_000 ? had?.on.get(`${p.key}|${p.f}`) : undefined
+        if (act) { isPressed = true; await Promise.resolve(act(...p!.args)).catch((err: unknown) => log($, String(err))) }
+      }
+      const { ui, on } = easel()
+      const tree = draw(ui, { ...modelNow(now), open: w.open, self: sid }, w.cols, w.place, actsFor($))
+      const json = JSON.stringify(tree)
+      eased.set(sid, { on, open: w.open, json, at: now })
+      // Seconds tick in it, so it changes all the time: every other second is enough, and at once after a press.
+      if (!had || isPressed || (json !== had.json && now - ((await $.store.get(faceKey(sid))) as Face | undefined)?.at! >= 1900) || now - had.at > 5000) await $.store.set(faceKey(sid), { at: now, ver: VERSION, by: me.id, tree } satisfies Face)
+      else eased.set(sid, { on, open: w.open, json: had.json, at: had.at })
+    }
+  } finally {
+    isPainting = false
+  }
+}
+
 // ---------- updates by themselves ----------
 
 const rootOf = ($: any) => slash(String($.plugin.root))
@@ -381,6 +454,8 @@ async function keepCurrent($: any) {
       return
     }
     if (progress.state === 'trying' && m.version === progress.to) return
+    const disk = /"version"\s*:\s*"([\d.]+)"/.exec(String(await $.fs.read(`${rootOf($)}/.claude-plugin/plugin.json`).catch(() => '')))?.[1] ?? VERSION
+    if (!isNewer(m.version, disk) && !isStuck) return void (await setProgress($, p => ({ ...p, seen: head, fails: 0 })))
     if (progress.bad?.includes(m.version)) return void (await setProgress($, p => ({ ...p, seen: head })))
     const engine = String((await $.session.version().catch(() => undefined))?.base ?? '')
     if (engine && isNewer(m.engine, engine)) return void (await setProgress($, p => ({ ...p, seen: head, last: { v: m.version, at: now, isBack: true, why: `it needs Claude Code ${m.engine}` } })))
@@ -409,10 +484,22 @@ async function lookNow($: any) {
   await setProgress($, p => (p.state === 'trying' || p.state === 'placing' ? undefined : { ...p, bad: undefined, seen: undefined, fails: 0, next: 0 }))
   await keepCurrent($)
 }
+/**
+ * Asks Claude Code to load the new files here, once for each version. The command waits in line until the
+ * session is idle: at once in one at rest, and right after the reply in one at work. It starts no reply and uses no tokens.
+ */
+function loadNew($: any, v: string) {
+  if (reloadFor === v || isHeld) return
+  reloadFor = v
+  void $.command.run({ command: 'reload-plugins' }).then(() => log($, 'reload asked for ' + v), (err: unknown) => log($, 'reload: ' + String(err)))
+}
+let reloadFor = ''
 /** The new version runs: this says so, once, and clears away what it replaced. */
 async function settled($: any, now: number) {
   const { from, to } = progress
-  if (!(await setProgress($, p => (p.state === 'trying' && p.to === to ? { ...p, state: undefined, last: { v: to!, at: now } } : undefined)))) return
+  if (!(await setProgress($, p => (p.state === 'trying' && p.to === to ? { ...p, state: undefined, last: { v: to!, at: now }, next: 0, seen: undefined } : undefined)))) return
+  // This copy looks once at once, so that one still on the old code finds nothing new and does not place it all again.
+  $.clock.after(300, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
   log($, `updated from ${from} to ${to}`)
   await prove($, 'update')
   // Sessions still on the old code may read their files once more, so those stay for a while.
@@ -2184,7 +2271,9 @@ async function begin($: any) {
       const v = /"version"\s*:\s*"([\d.]+)"/.exec(String(text))?.[1] ?? ''
       isStale = v !== '' && v !== VERSION && onDisk === v
       onDisk = v
+      if (isStale && isNewer(v, VERSION)) loadNew($, v)
     }
+    if (t - paintAt >= 900) { paintAt = t; await paint($, t).catch((err: unknown) => log($, 'panel for another: ' + String(err))) }
     if (me && !me.lid && t - askedAt > 5000) void readApp($).catch((err: unknown) => log($, String(err)))
     if (!isShown) return
     if (demoSince === 0 && t - readAt >= 900) await readBeats($)
@@ -2194,6 +2283,36 @@ async function begin($: any) {
   $.clock.after(2000, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
   $.clock.every(5000, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
   $.clock.after(500, () => void readHistory($).catch(err => log($, 'history: ' + String(err))))
+}
+
+/** What each press on the panel does. */
+function actsFor($: any): Acts {
+  const redraw = () => $.ui.invalidate('ui.render')
+  return {
+    toggle: id => { open = open === id ? '' : id; void keep($); redraw() },
+    jump: b => void jump($, b),
+    add: (b, text) => void pressDemand($, b, text).then(redraw).catch((err: unknown) => log($, String(err))),
+    keep: text => { unsaved = unsaved.filter(x => x.text !== text); redraw() },
+    again: d => void retryDemand($, d).then(redraw).catch((err: unknown) => log($, String(err))),
+    drop: (id, d) => void dropDemand($, id, d).then(redraw).catch((err: unknown) => log($, String(err))),
+    copy: text => void $.ui.copy({ text }).then(() => $.ui.toast('Copied.')).catch((err: unknown) => log($, String(err))),
+    change: (list, what, value, isAll) => { void pressChange($, list, what, value, isAll).then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
+    updates: () => { isUpdating = !isUpdating; void $.store.set('updates', isUpdating); redraw() },
+    seen: () => { newsSeen = VERSION; void $.store.set('newsSeen', VERSION); redraw() },
+    fine: () => { isFine = !isFine; void $.store.set('fine', isFine); redraw() },
+    look: () => { look = look === 'dark' ? 'light' : 'dark'; void $.store.set('look', look); redraw() },
+    hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
+    run: list => { void press($, list, 'run').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
+    archive: b => void pressArchive($, b).catch((err: unknown) => tell($, `\"${b.title}\" was not archived: ${String(err).slice(0, 120)}`, true)),
+    sweep: () => void sweep($).catch((err: unknown) => tell($, 'Archiving stopped: ' + String(err).slice(0, 120), true)),
+    undo: () => void pressUndo($).catch((err: unknown) => tell($, 'Undo did not work: ' + String(err).slice(0, 120), true)),
+    handoff: b => void pressHandoff($, b).then(redraw).catch((err: unknown) => log($, String(err))),
+    // Handed back, so what it sends counts as sent from the press.
+    all: cmd => runHere($, cmd).then(redraw).catch((err: unknown) => log($, String(err))),
+    leaveDemo: () => { demoSince = 0; readAt = 0; redraw() },
+    check: () => void copyReport($).catch((err: unknown) => log($, String(err))),
+    lookNow: () => void lookNow($).then(redraw).catch((err: unknown) => log($, String(err))),
+  }
 }
 
 export const register: Register = (on: any) => {
@@ -2581,32 +2700,24 @@ export const register: Register = (on: any) => {
     if (e.requestId !== PANE) return next(e)
     isShown = true
     if (demoSince === 0 && readAt === 0) await readBeats($)
-    const redraw = () => $.ui.invalidate('ui.render')
-    drawn = draw($.ui.resolve(e), modelNow(await $.clock.now()), e.props.bodyColumns ?? 50, e.props.placement, {
-      toggle: id => { open = open === id ? '' : id; void keep($); redraw() },
-      jump: b => void jump($, b),
-      add: (b, text) => void pressDemand($, b, text).then(redraw).catch((err: unknown) => log($, String(err))),
-      keep: text => { unsaved = unsaved.filter(x => x.text !== text); redraw() },
-      again: d => void retryDemand($, d).then(redraw).catch((err: unknown) => log($, String(err))),
-      drop: (id, d) => void dropDemand($, id, d).then(redraw).catch((err: unknown) => log($, String(err))),
-      copy: text => void $.ui.copy({ text }).then(() => $.ui.toast('Copied.')).catch((err: unknown) => log($, String(err))),
-      change: (list, what, value, isAll) => { void pressChange($, list, what, value, isAll).then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
-      updates: () => { isUpdating = !isUpdating; void $.store.set('updates', isUpdating); redraw() },
-      seen: () => { newsSeen = VERSION; void $.store.set('newsSeen', VERSION); redraw() },
-      fine: () => { isFine = !isFine; void $.store.set('fine', isFine); redraw() },
-      look: () => { look = look === 'dark' ? 'light' : 'dark'; void $.store.set('look', look); redraw() },
-      hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
-      run: list => { void press($, list, 'run').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
-      archive: b => void pressArchive($, b).catch((err: unknown) => tell($, `\"${b.title}\" was not archived: ${String(err).slice(0, 120)}`, true)),
-      sweep: () => void sweep($).catch((err: unknown) => tell($, 'Archiving stopped: ' + String(err).slice(0, 120), true)),
-      undo: () => void pressUndo($).catch((err: unknown) => tell($, 'Undo did not work: ' + String(err).slice(0, 120), true)),
-      handoff: b => void pressHandoff($, b).then(redraw).catch((err: unknown) => log($, String(err))),
-      // Handed back, so what it sends counts as sent from the press.
-      all: cmd => runHere($, cmd).then(redraw).catch((err: unknown) => log($, String(err))),
-      leaveDemo: () => { demoSince = 0; readAt = 0; redraw() },
-      check: () => void copyReport($).catch((err: unknown) => log($, String(err))),
-      lookNow: () => void lookNow($).then(redraw).catch((err: unknown) => log($, String(err))),
-    })
+    const now = await $.clock.now()
+    const cols = e.props.bodyColumns ?? 50
+    await askFace($, now, cols, String(e.props.placement))
+    const ui = $.ui.resolve(e)
+    drawn = draw(ui, modelNow(now), cols, e.props.placement, actsFor($))
+    if (face) {
+      const mine = new Map<string, any>()
+      const walk = (x: any): void => { if (x?.props?.key !== undefined && x.props.onPress) mine.set(String(x.props.key), x.props.onPress); (Array.isArray(x?.children) ? x.children : Array.isArray(x?.props?.children) ? x.props.children : []).forEach(walk) }
+      walk(drawn)
+      const own = actsFor($)
+      drawn = hang(face.tree, ui, (key, f, args) => {
+        if (key === 'check') return own.check()
+        if (key === 'look-now') return own.lookNow()
+        if (key.startsWith('all-')) return own.all(key.slice(4))
+        if (isOwn(key) && mine.has(key)) return mine.get(key)(...args)
+        return touch($, key, f, args).catch((err: unknown) => log($, String(err)))
+      })
+    }
     return drawn
   })
 }

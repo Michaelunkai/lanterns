@@ -91,6 +91,27 @@ const INK = {
 /** A spirit's colour, readable as text on a light card too. */
 const tint = (k: number, look: Look) => (look === 'dark' ? SPIRITS[k]!.b : SPIRITS[k]!.c)
 
+/**
+ * The minutes a card shows, made to add up: the total is the running step and the coming ones, to the minute.
+ * Rounding runs from the last step to the first, so the coming steps keep their figure while the running one counts down.
+ */
+export function agree(time: Left, steps: Beat['steps'], more: { key: string; ms: number }[]): { total: number; now: number; of: Map<string, number> } {
+  const M = 60_000
+  const of = new Map<string, number>()
+  const now = steps.find(s => s.status === 'now')
+  const list = [...steps.filter(s => s !== now && time.steps[s.id] !== undefined).map(s => ({ key: String(s.id), ms: time.steps[s.id]! })), ...more]
+  let sum = 0, shown = 0
+  for (const x of [...list].reverse()) {
+    sum += x.ms
+    const at = Math.round(sum / M)
+    of.set(x.key, (at - shown) * M)
+    shown = at
+  }
+  const total = Math.max(shown * M, Math.round((sum + Math.max(0, time.total - sum)) / M) * M)
+  if (now) of.set(String(now.id), total - shown * M)
+  return { total: total === 0 ? Math.min(time.total, 40_000) : total, now: total - shown * M, of }
+}
+
 type Seen = { b: Beat; mood: Mood; due?: Due; time?: Left; press: Press; kind: number; pct: number; done: number; total: number; isGone: boolean }
 
 /** What the left button of a card does now: pause it, resume it, or wait for one of those. Every card has one. */
@@ -138,14 +159,18 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const canSvg = typeof Svg === 'function'
   const px = Math.max(260, Math.min(2000, Math.round(columns * 8)))
   const isNarrow = columns < 44
-  const UP: Record<string, string> = { caption: 'footnote', footnote: 'body', body: 'heading', heading: 'title', title: 'title' }
+  // A wide panel shows two cards side by side, in larger letters, instead of long empty rows.
+  const isWide = columns >= 92
+  const cardPx = isWide ? Math.floor(px / 2) - 6 : px
+  const UP: Record<string, string> = isWide ? { caption: 'body', footnote: 'heading', body: 'title', heading: 'title', title: 'title' } : { caption: 'footnote', footnote: 'body', body: 'heading', heading: 'title', title: 'title' }
+  const PRESS = isWide ? 'heading' : 'body'
   const T = (text: string, p: Record<string, unknown> = {}) => Text({ color: c.soft, ...p, size: UP[String(p.size ?? 'footnote')], children: [text] })
   const row = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', ...p, children: children.filter(Boolean) })
   const col = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'column', ...p, children: children.filter(Boolean) })
   const pill = (key: string, label: string, onPress: () => void, isMain = false) =>
     Button({
       key, label, plain: true, onPress,
-      children: [Box({ backgroundColor: isMain ? c.ask : c.lift, borderStyle: 'round', borderColor: isMain ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [Text({ color: isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : c.text, size: 'body', weight: 'medium', children: [label] })] })],
+      children: [Box({ backgroundColor: isMain ? c.ask : c.lift, borderStyle: 'round', borderColor: isMain ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [Text({ color: isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : c.text, size: PRESS, weight: 'medium', children: [label] })] })],
     })
 
   const kinds = assign(m.beats)
@@ -226,7 +251,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
 
   const wideBox = (key: string, label: string, text: string, press: (() => void) | undefined) =>
     Button({ key, label, plain: true, onPress: press ?? (() => {}), children: [
-      Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph('box', press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint), alt: '', width: 13, height: 13 }), Text({ color: press ? c.text : c.faint, size: 'body', weight: 'semibold', wrap: 'truncate-end', children: [text] })].filter(Boolean) }),
+      Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph('box', press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint), alt: '', width: 13, height: 13 }), Text({ color: press ? c.text : c.faint, size: PRESS, weight: 'semibold', wrap: 'truncate-end', children: [text] })].filter(Boolean) }),
     ] })
 
   // Your own commands for every session. The first press only arms them.
@@ -235,7 +260,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const ink = isArmed ? '#2B1A00' : color
     return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
       key: 'all-' + cmd, label: isArmed ? `Press again to run your /${cmd} command` : `${cmd}: runs your /${cmd} command`, plain: true, onPress: () => acts.all(cmd),
-      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: 12, height: 12 }), Text({ color: isArmed ? ink : c.text, size: 'body', weight: 'semibold', wrap: 'truncate-end', children: [isArmed ? (isNarrow ? 'Press again' : `Press again: ${cmd}`) : cmd] })].filter(Boolean) })],
+      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: 12, height: 12 }), Text({ color: isArmed ? ink : c.text, size: PRESS, weight: 'semibold', wrap: 'truncate-end', children: [isArmed ? (isNarrow ? 'Press again' : `Press again: ${cmd}`) : cmd] })].filter(Boolean) })],
     })] })
   }
   const commands = Box({ flexDirection: 'row', columnGap: 'sm', children: [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')] })
@@ -320,9 +345,17 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const unheard = m.asks.get(b.id)
     const isAsked = unheard !== undefined && !unheard.isTaken && !hand
     const isOver = time?.isOver === true && !isHeld
-    const big = hand?.state === 'done' && !isHeld ? 'Handed off' : s.press === 'pausing' ? 'Pausing…' : s.press === 'resuming' ? 'Resuming…' : isHeld ? 'Paused' : mood === 'done' ? 'Done' : time ? left(time.total) : isAsk ? 'Needs you' : isBusy || mood === 'plain' ? 'Timing…' : 'Stopped'
+    // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
+    const added = (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && !due?.took?.includes(d.id)).flatMap(d => {
+      const a = time?.adds[d.id]
+      return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
+    })
+    // Every figure on the card comes from the same whole minutes, so they add up.
+    const whole = time && agree(time, b.steps, added)
+    const minutes = (key: string | number, ms: number) => whole?.of.get(String(key)) ?? ms
+    const big = hand?.state === 'done' && !isHeld ? 'Handed off' : s.press === 'pausing' ? 'Pausing…' : s.press === 'resuming' ? 'Resuming…' : isHeld ? 'Paused' : mood === 'done' ? 'Done' : whole ? left(whole.total) : isAsk ? 'Needs you' : isBusy || mood === 'plain' ? 'Timing…' : 'Stopped'
     const small =
-      isHeld ? (time ? `${left(time.total)} left` : '')
+      isHeld ? (whole ? `${left(whole.total)} left` : '')
       : mood === 'done' ? `took ${span(working(b, m.now))}`
       : !time ? ''
       : isAsk ? 'once you answer'
@@ -332,11 +365,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     // Only added work moves the finish back, and then this says so.
     const plus = due?.plus && t - due.plus.at < 300_000 && t >= due.plus.at ? due.plus : undefined
     const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : plus.why === 'job' ? 'background job' : `${plus.n ? `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}` : 'new work'}`}`
-    // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
-    const added = (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && !due?.took?.includes(d.id)).flatMap(d => {
-      const a = time?.adds[d.id]
-      return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
-    })
     const askedFor = m.now - (m.orders.get(b.id)?.at ?? m.now)
     const aside = `In the background: ${b.jobs?.[0] ?? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'}`}`
     const line =
@@ -356,20 +384,20 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : mood === 'done' ? (s.total ? `All ${s.total} steps finished` : 'Finished its reply')
       : s.total > s.done ? (s.isGone ? `Closed with ${s.total - s.done} steps left` : `Stopped with ${s.total - s.done} steps left`)
       : b.doing?.what ?? (isBusy ? 'Thinking' : 'Waiting for your next message')
-    const nowLeft = now ? time?.steps[now.id] : undefined
+    const nowLeft = now && time?.steps[now.id] !== undefined ? whole!.now : undefined
     const third =
       isHeld && hand?.state === 'done' ? 'Handed off, still paused'
       : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
       : b.isCut ? 'Cut off in the middle. Resume picks it up.'
       : mood === 'plain' && now ? `${aside}. It goes on by itself when that ends.`
-      : isBusy && now ? [time && nowLeft !== undefined ? (time.isStepOver ? `${ticking(working(b, m.now) - (now.a ?? 0))} on this step so far` : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step, about ${left(nowLeft)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
+      : isBusy && now ? [time && nowLeft !== undefined ? (time.isStepOver ? `${ticking(working(b, m.now) - (now.a ?? 0))} on this step so far` : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step, ${nowLeft < 60_000 ? '' : 'about '}${left(nowLeft)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
       : isBusy && b.steps.length > 0 && added.length === 0 && !b.steps.some(x => x.status === 'todo') ? 'Every step is ticked; finishing the reply'
       : isBusy && b.steps.length === 0 && added.length === 0 && time ? 'No step list, so this is for the whole reply'
       : ''
     const marks = [...b.steps.filter(x => x.status !== 'skip').map(x => x.status as 'done' | 'now' | 'todo'), ...added.map(() => 'todo' as const)]
     const gone = now ? working(b, m.now) - (now.a ?? 0) : 0
     const part = nowLeft !== undefined ? gone / Math.max(1, gone + nowLeft) : 0.1
-    const times = b.steps.filter(x => x.status !== 'skip').map(x => (x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? brief(Math.round((x.b - x.a) / 60_000) * 60_000) : '') : time?.steps[x.id] !== undefined ? brief(time.steps[x.id]!) : '')).concat(added.map(x => brief(x.ms)))
+    const times = b.steps.filter(x => x.status !== 'skip').map(x => (x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? brief(Math.round((x.b - x.a) / 60_000) * 60_000) : '') : x.status === 'now' && time?.isStepOver ? brief(gone) : time?.steps[x.id] !== undefined ? brief(minutes(x.id, 0)) : '')).concat(added.map(x => brief(minutes(x.key, x.ms))))
     const size = isNarrow ? 52 : 76
 
     const cell = [
@@ -396,7 +424,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
             ], { flexGrow: 1, flexShrink: 1, minWidth: 0, rowGap: 0 }),
             !isNarrow && col(cell, { alignItems: 'flex-end', flexShrink: 0 }),
           ], { columnGap: 'md' }),
-          marks.length > 0 && canSvg && Svg({ source: segments(marks, part, color, m.look, px - 40, times), alt: `${s.done} of ${s.total + added.length} steps done` }),
+          marks.length > 0 && canSvg && Svg({ source: segments(marks, part, color, m.look, cardPx - 40, times), alt: `${s.done} of ${s.total + added.length} steps done` }),
           marks.length > 0 && !canSvg && T(`${'━'.repeat(s.done)}${'─'.repeat(s.total + added.length - s.done)} ${s.done}/${s.total + added.length}`, { color }),
         ], { rowGap: 'sm' }),
       ],
@@ -409,7 +437,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const mark = press === undefined ? c.faint : isRun ? ink : kind === 'hand' ? (m.look === 'dark' ? '#6FE3E1' : '#0C7C80') : kind === 'box' ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : m.look === 'dark' ? '#AAB5FF' : '#3F4DB8'
       return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
         key, label, plain: true, onPress: press ?? (() => {}),
-        children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isRun ? (m.look === 'dark' ? '#4FDDA0' : '#0E7A4B') : c.lift, borderStyle: 'round', borderColor: isRun ? (m.look === 'dark' ? '#7CF0BE' : '#0E7A4B') : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, mark), alt: '', width: 12, height: 12 }), Text({ color: ink, size: 'body', weight: 'semibold', wrap: 'truncate-end', children: [text] })].filter(Boolean) })],
+        children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isRun ? (m.look === 'dark' ? '#4FDDA0' : '#0E7A4B') : c.lift, borderStyle: 'round', borderColor: isRun ? (m.look === 'dark' ? '#7CF0BE' : '#0E7A4B') : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, mark), alt: '', width: 12, height: 12 }), Text({ color: ink, size: PRESS, weight: 'semibold', wrap: 'truncate-end', children: [text] })].filter(Boolean) })],
       })] })
     }
     const isHanding = isAsked ? m.now - unheard!.at <= 15_000 : hand?.state === 'waiting' || hand?.state === 'running'
@@ -439,7 +467,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         ], { paddingX: 'md', rowGap: 0 })]
       }
       return [...shown.flatMap(x => {
-        const e = time?.steps[x.id]
+        const e = time?.steps[x.id] === undefined ? undefined : minutes(x.id, 0)
         if (x.status !== 'skip') n++
         const at =
           x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? `${x.isBatch && x.b - x.a >= 45_000 ? 'about ' : ''}${span(x.b - x.a)}` : '')
@@ -451,14 +479,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(x.text, { color: x.status === 'now' ? c.text : x.status === 'done' || x.status === 'skip' ? c.faint : c.soft, size: 'footnote', weight: x.status === 'now' ? 'semibold' : 'regular', ...(isOpen ? {} : { maxLines: 2 }) })] }),
           Box({ flexShrink: 0, children: [T(at, { color: x.status === 'now' ? c.text : c.faint, size: 'footnote', tabular: true })] }),
         ], { key: `s-${x.id}`, alignItems: 'flex-start' } as any), ...acted(x)]
-      }), rest.length > 0 && T(`and ${rest.length} more, ${left(rest.reduce((n, x) => n + (time?.steps[x.id] ?? 0), 0))}. Press the card for every step.`, { size: 'caption', color: c.faint }),
+      }), rest.length > 0 && T(`and ${rest.length} more, ${left(rest.reduce((n, x) => n + (time?.steps[x.id] === undefined ? 0 : minutes(x.id, 0)), 0))}. Press the card for every step.`, { size: 'caption', color: c.faint }),
       ...(isOpen ? added : added.slice(0, 6)).map(x => row([
         Box({ flexShrink: 0, children: [T('+', { size: 'footnote', weight: 'bold', color: c.ask })] }),
         Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(x.text, { size: 'footnote', color: c.text, ...(isOpen ? {} : { maxLines: 2 }) })] }),
-        Box({ flexShrink: 0, children: [T(left(x.ms), { color: c.faint, size: 'footnote', tabular: true })] }),
+        Box({ flexShrink: 0, children: [T(left(minutes(x.key, x.ms)), { color: c.faint, size: 'footnote', tabular: true })] }),
       ], { key: x.key, alignItems: 'flex-start' } as any)),
       !isOpen && added.length > 6 && T(`and ${added.length - 6} more added. Press the card for every step.`, { size: 'caption', color: c.faint }),
-      isOpen && time && next.length > 0 && !time.isOver && T('The total also keeps time for steps that run long and for the closing words.', { size: 'caption', color: c.faint })]
+      isOpen && time && next.length > 0 && !time.isOver && T('The running step also holds the time kept for steps that run long and for the closing words.', { size: 'caption', color: c.faint })]
     }
     // What the session itself wrote last, newest first, in its own words and as plain text.
     const words = () => {
@@ -527,7 +555,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           row([pill(`resave-${b.id}`, 'Try again', () => acts.add(b, x.text)), pill(`copy-${b.id}`, 'Copy', () => acts.copy(x.text)), pill(`forget-${b.id}`, 'Remove', () => acts.keep(x.text))]),
         ], { rowGap: 'xs' })),
         // A new key after each one empties the field without touching what you are typing meanwhile.
-        Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '+', placeholder: 'Add a demand', submitLabel: 'Add', ...(isOpen ? { rows: 2 } : {}), onSubmit: (text: string) => acts.add(b, text) }),
+        col([Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '+', placeholder: 'Add a demand', submitLabel: 'Add', ...(isOpen ? { rows: 2 } : {}), onSubmit: (text: string) => acts.add(b, text) })], { alignItems: 'stretch' }),
       ], { rowGap: 'xs' })
     }
     return Box({
@@ -576,7 +604,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // Why a newer version is not here, in plain words.
   const blocked = !m.isUpdating || !l_ ? ''
     : l_.isOut ? 'This copy does not stand in your skills folder, so it cannot update itself. Run the install line once.'
-    : l_.state === 'trying' && l_.to && l_.to !== m.version ? `Lanterns ${l_.to} is in place. This session takes it when its reply ends, or with your next message.`
+    : l_.state === 'trying' && l_.to && l_.to !== m.version ? `Lanterns ${l_.to} is in place. This session takes it by itself when its reply ends.`
     : l_.fails > 1 ? `New versions cannot be read right now: ${l_.err ?? 'no answer'}.`
     : m.updated?.isBack ? `${m.updated.v === '?' ? 'The newest version' : m.updated.v} was not taken: ${m.updated.why ?? 'it did not load'}. ${m.version} goes on.` : ''
   const lost = m.lost.length > 0 && Box({
@@ -606,7 +634,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       lost,
       sky,
       seen.length === 0 && col([canSvg && Svg({ source: unlit(m.look), alt: 'An unlit lantern', width: 120, height: 120 }), T('Sessions show here by themselves while they run.', { size: 'footnote' })], { alignItems: 'center', rowGap: 'sm', paddingY: 'lg' }),
-      ...seen.map(card),
+      ...(isWide && seen.length > 1 ? [Box({ flexDirection: 'row', columnGap: 'md', alignItems: 'flex-start', children: [0, 1].map(k => Box({ key: `side-${k}`, width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', rowGap: 'sm', children: seen.filter((_, i) => i % 2 === k).map(card) })) })] : seen.map(card)),
       row([
         Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.isFine ? 'Detailed steps are on: each session is asked once for a finely cut list, about 90 tokens. Each added demand is planned by a small model' + (m.plans?.n ? `, so far about ${Math.round((m.plans.in + m.plans.out) / m.plans.n)} tokens each.` : '.') : 'Detailed steps are off: sessions write their lists as they like.', { size: 'caption', color: c.faint })] }),
         Box({ flexShrink: 0, children: [pill('fine', m.isFine ? 'Turn off' : 'Turn on', acts.fine)] }),
@@ -619,7 +647,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       ]),
       blocked !== '' && row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(blocked, { size: 'caption', color: c.ask })] }), Box({ flexShrink: 0, children: [pill('look-now', 'Try again', acts.lookNow)] })]),
       row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T('Copies which parts have worked on this computer, with no names or chat text.', { size: 'caption', color: c.faint })] }), Box({ flexShrink: 0, children: [pill('check', 'Copy check', acts.check)] })]),
-      m.newer !== '' && T(`Lanterns ${m.newer} is installed but has not loaded in this session. Send a message here, or type /reload-plugins.`, { size: 'caption', color: c.ask }),
+      m.newer !== '' && T(`Lanterns ${m.newer} is installed but has not loaded in this session. It does so by itself when the present reply ends.`, { size: 'caption', color: c.ask }),
     ].filter(Boolean),
   })
 }

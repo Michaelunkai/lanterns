@@ -1,11 +1,12 @@
 // Updates that arrive by themselves, in the stand-in: a release is published while sessions run.
 // The releases are built from this very code with another version number and a key made for the test.
-import { expect, test } from 'bun:test'
+import { expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { World } from './world'
 import { isNewer, readManifest } from '../hooks/update'
+setDefaultTimeout(60_000)
 const here = new URL('../hooks/', import.meta.url).pathname
 const pair = generateKeyPairSync('rsa', { modulusLength: 3072 })
 const other = generateKeyPairSync('rsa', { modulusLength: 3072 })
@@ -54,6 +55,7 @@ async function start(v = '1.0.0', o: { isLate?: boolean } = {}) {
       w.after(400, go)
     }
   }
+  w.onReload = p => { const mine = dir; w.after(200, () => void (p.alive && p.update(mine).catch(() => 0))) }
   const a = await w.boot('a'), b = await w.boot('b'), c = await w.boot('c')
   w.web = release(build(v), v)
   void a.say('Build it'); void b.say('Test it')
@@ -154,15 +156,16 @@ test('turned off, nothing is fetched; and versions compare as numbers', async ()
   expect(await readManifest('{"manifest":"{}","signature":"ab"}', '0.1.0')).toContain('signature')
 })
 
-test('long replies that go on for half an hour do not make a good release look broken: each session takes it when its reply ends', async () => {
+test('long replies that go on for half an hour do not make a good release look broken: each session takes it by itself when its reply ends', async () => {
   const { w, a, b, c, on, swaps } = await start('1.0.0', { isLate: true })
   w.web = release(build('1.0.1'), '1.0.1')
   await w.advance(1_800_000)
   expect(swaps).toEqual(['1.0.1']); expect(on('a')).toBe('1.0.0'); expect(a.turn).toBeDefined()
-  expect(await a.text()).toContain('takes it when its reply ends')
+  expect(await a.text()).toContain('It does so by itself when the present reply ends')
+  // The one at rest took it by itself, with no message.
+  expect(on('c')).toBe('1.0.1'); expect(c.prompts).toEqual([])
   await a.finish('Done.'); await w.advance(8000); expect(on('a')).toBe('1.0.1')
-  await b.finish('Done too.'); await w.advance(8000); expect(on('b')).toBe('1.0.1')
-  void c.say('Hello'); await w.advance(8000); expect(on('c')).toBe('1.0.1'); expect(swaps).toEqual(['1.0.1'])
+  await b.finish('Done too.'); await w.advance(8000); expect(on('b')).toBe('1.0.1'); expect(swaps).toEqual(['1.0.1'])
 })
 test('a still newer release takes the place of one that nobody has loaded yet', async () => {
   const { w, a, on, swaps } = await start('1.0.0', { isLate: true })
@@ -180,3 +183,22 @@ test('when GitHub does not answer, the panel says so and Try again works', async
   w.web = () => ({ ok: false, status: 503, text: '' }); await w.advance(400_000); expect(await a.text()).toContain('New versions cannot be read right now: the server answered 503')
   w.web = release(build('1.0.1'), '1.0.1'); await a.press('look-now'); await w.advance(60_000); expect(on('a')).toBe('1.0.1')
 })
+test('a session in a long reply shows the panel of the newest version, and its presses work', async () => {
+  const { w, a, b, c, on } = await start('1.0.0', { isLate: true })
+  w.web = release(build('1.0.1'), '1.0.1'); await w.advance(120_000)
+  for (let i = 0; i < 20; i++) { await a.tree(); await w.advance(1000) }
+  expect([on('a'), on('c')]).toEqual(['1.0.0', '1.0.1']); expect(a.turn).toBeDefined()
+  expect(await a.text()).toContain('Lanterns 1.0.1, in 0 of 2 running sessions')
+  await a.press('hold-b'); for (let i = 0; i < 8; i++) { await a.tree(); await w.advance(1000) }
+  expect(w.val('s:b').hold?.isStopped).toBe(true); expect(await a.text()).toContain('Resume')
+  await a.press('card-a'); for (let i = 0; i < 4; i++) { await a.tree(); await w.advance(1000) }
+  expect(await c.text()).not.toContain('You are in this session.\nYou are'); expect(await a.text()).toContain('You are in this session.')
+  await a.type('b', 'Also this'); for (let i = 0; i < 4; i++) { await a.tree(); await w.advance(1000) }
+  expect([...w.store.values()].filter((x: any) => x.v?.text === 'Also this').length).toBe(1)
+  // The one that draws goes away: the older one shows its own panel again, and nothing of the drawing stays behind.
+  // (Paused, b came to rest and took the new version too.)
+  c.kill(); b.kill(); for (let i = 0; i < 15; i++) { await a.tree(); await w.advance(1000) }
+  expect(await a.text()).toContain('Lanterns 1.0.0')
+  await a.finish('Done.'); await w.advance(8000); expect(on('a')).toBe('1.0.1'); await w.advance(60_000)
+  expect([...w.store.keys()].filter(k => /^f[qat]:/.test(k))).toEqual([])
+}, 60_000)
