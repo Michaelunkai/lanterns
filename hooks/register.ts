@@ -29,7 +29,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.16'
+const VERSION = '0.10.17'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -403,13 +403,19 @@ let isPainting = false
 let paintAt = 0
 
 /** Asks for a drawing while a newer version stands on the disk, and takes the latest. */
+async function faceFile($: any, sid: string): Promise<string> {
+  return `${await rootOfConfig($)}/lanterns/faces/${sid}.json`
+}
 async function askFace($: any, now: number, cols: number, place: string) {
   if (!isStale || !me || !isNewer(onDisk, VERSION)) return void (face = undefined)
   if (now - wishAt > 3000) {
     wishAt = now
     await put($, wishKey(me.id), { at: now, ver: VERSION, cols, place, open, lid: me.lid } satisfies Wish)
   }
-  const got = (await take($, faceKey(me.id))) as Face | undefined
+  // The drawing comes as a file of its own. In the shared store, rewritten whole at every change, drawings for
+  // several sessions were most of its size and of its traffic.
+  let got: Face | undefined
+  try { got = JSON.parse(String(await $.fs.read(await faceFile($, me.id)))) as Face } catch { got = undefined }
   face = got && now - got.at < FRESH && isNewer(got.ver, VERSION) ? got : undefined
 }
 async function touch($: any, key: string, f: string, args: unknown[]) {
@@ -455,7 +461,7 @@ async function paint($: any, now: number) {
       const json = JSON.stringify(tree)
       eased.set(sid, { on, open: w.open, json, at: now })
       // Seconds tick in it, so it changes all the time: every other second is enough, and at once after a press.
-      if (!had || isPressed || (json !== had.json && now - ((await take($, faceKey(sid))) as Face | undefined)?.at! >= 3900) || now - had.at > 7000) await put($, faceKey(sid), { at: now, ver: VERSION, by: me.id, tree } satisfies Face)
+      if (!had || isPressed || (json !== had.json && now - had.at >= 3900) || now - had.at > 7000) await $.fs.write(await faceFile($, sid), JSON.stringify({ at: now, ver: VERSION, by: me.id, tree } satisfies Face))
       else eased.set(sid, { on, open: w.open, json: had.json, at: had.at })
     }
   } finally {
@@ -607,6 +613,11 @@ async function freeOverdue($: any, now: number) {
     if (!n || n.kind === 'reply' || n.kind === 'other' || n.use === 'note' || n.use === 'form' || now - n.at <= ASK_HERE + 15_000) continue
     await drop($, k)
     await drop($, replyKey(n.id))
+  }
+  // Drawings that an older version still left in the store go, once nobody has renewed them for half a minute.
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('fa:'))) {
+    const f = (await take($, k)) as { at?: number } | undefined
+    if (!f || now - Number(f.at ?? 0) > 30_000) await drop($, k)
   }
 }
 async function askHere($: any, need: Need, e: any): Promise<Record<string, unknown> | undefined> {
