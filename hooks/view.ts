@@ -192,7 +192,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const isWide = columns >= 92
   const cardPx = isWide ? Math.floor(px / 2) - 6 : px
   // Every text is drawn large: the smallest on a wide panel is a heading, on a narrow one the body size.
-  const UP: Record<string, string> = isWide ? { caption: 'heading', footnote: 'heading', body: 'title', heading: 'title', title: 'title' } : { caption: 'body', footnote: 'body', body: 'heading', heading: 'title', title: 'title' }
+  // On a very wide panel every text is drawn at the app's largest size; what matters less is told apart by colour and weight.
+  const isHuge = columns >= 150
+  const UP: Record<string, string> = isHuge ? { caption: 'title', footnote: 'title', body: 'title', heading: 'title', title: 'title' } : isWide ? { caption: 'heading', footnote: 'heading', body: 'title', heading: 'title', title: 'title' } : { caption: 'body', footnote: 'body', body: 'heading', heading: 'title', title: 'title' }
   const PRESS = isWide ? 'title' : 'heading'
   const T = (text: string, p: Record<string, unknown> = {}) => Text({ color: c.soft, ...p, size: UP[String(p.size ?? 'footnote')], children: [text] })
   const row = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', ...p, children: children.filter(Boolean) })

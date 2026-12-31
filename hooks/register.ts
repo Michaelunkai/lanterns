@@ -29,7 +29,7 @@ import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.10.17'
+const VERSION = '0.10.18'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -277,6 +277,16 @@ function honest(b: Beat, now: number): Beat {
   let due = kept && kept.from === b.due.end ? kept.due : b.due
   const s = stretched(due, t, spentOf(b, t))
   if (s) { due = s; longer.set(b.id, { from: b.due.end, due }) }
+  // A total below what its open steps need is wrong, however it came about: it is made anew from the steps.
+  if (due.kind === 'list' && b.steps.some(isOpen)) {
+    const e = estimate(b.steps, working(b, now), learned)
+    const need = b.steps.filter(isOpen).reduce((a, x) => a + (e.steps[x.id]?.mid ?? 0), 0)
+    if (e.total && !due.adds?.length && leftOf(due, t).total < 0.5 * need) {
+      const fresh = nextList(undefined, [], b.steps, e, t)
+      due = { ...fresh, adds: due.adds, took: due.took, plus: { ms: Math.max(60_000, fresh.end - t - leftOf(due, t).total), n: 0, at: t, why: 'long' } }
+      longer.set(b.id, { from: b.due.end, due })
+    }
+  }
   return due === b.due ? b : { ...b, due }
 }
 async function wait($: any, id: string, why: string, tool = '', input: unknown = undefined) {
@@ -1286,11 +1296,13 @@ async function sweep($: any) {
       const todo = got.filter(r => !kept.has(r.lid) && !gone.some(g => g.lid === r.lid) && r.lid !== me?.lid)
       if (todo.length === 0) break
       sweeping.of = Math.max(sweeping.of, gone.length + todo.filter(r => !isAtWork(r)).length)
+      const recs = await records($)
       const one = async (r: Row) => {
         if (isAtWork(r)) return void kept.set(r.lid, r.state === 'needs_input' && !r.isRunning ? 'asks' : 'running')
+        // Asked of the app for all of them at the same time, so the whole sweep takes about as long as one.
         const word = readStand(await askApp($, 'get_session', { session_id: r.lid }))
         if (word !== 'idle') return void kept.set(r.lid, word)
-        const mine = standOf(r.lid, r.cwd, await records($), await $.clock.now())
+        const mine = standOf(r.lid, r.cwd, recs, at)
         if (mine !== 'idle') return void kept.set(r.lid, mine)
         let no = await archiveFar($, r.lid)
         // Not running means it goes, pinned or not: the pin is taken off and it is tried once more.
@@ -1308,7 +1320,7 @@ async function sweep($: any) {
         }
       }
       const queue = [...todo]
-      await Promise.all(Array.from({ length: 10 }, async () => { for (let r = queue.shift(); r; r = queue.shift()) await one(r) }))
+      await Promise.all(Array.from({ length: 24 }, async () => { for (let r = queue.shift(); r; r = queue.shift()) await one(r) }))
       $.ui.invalidate('ui.render')
     }
     const n = (s: Stand) => [...kept.values()].filter(x => x === s).length

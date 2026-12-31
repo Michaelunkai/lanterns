@@ -271,7 +271,31 @@ export const isMeasured = (s: Step) => s.status === 'done' && s.a !== undefined 
  * Time left for a list of steps at `now` on the session's working clock.
  * Always gives numbers while a step is open. `isRough` says when little is behind them.
  */
+/**
+ * The estimate with a floor under every open step, so a list is never said to need less than its steps do.
+ * A step with the session's own figure is not put below six tenths of it, less what it has run already; one
+ * without a figure not below 45 seconds. Steps ticked seconds apart would otherwise teach that steps take seconds.
+ */
 export function estimate(steps: Step[], now: number, l: Learned): Estimate {
+  const e = estimate0(steps, now, l)
+  if (!e.total) return e
+  const out = { ...e.steps }
+  let add = 0
+  for (const s of steps) {
+    if (s.status !== 'now' && s.status !== 'todo') continue
+    const r = out[s.id]
+    if (!r) continue
+    const ran = s.status === 'now' && s.a !== undefined ? Math.max(0, now - s.a) : 0
+    const floor = s.h ? Math.max(0.6 * s.h - ran, s.status === 'now' ? 0.15 * s.h : 0) : s.status === 'now' ? Math.max(15_000, 45_000 - ran) : 45_000
+    if (r.mid >= floor) continue
+    add += floor - r.mid
+    out[s.id] = { lo: Math.max(r.lo, 0.6 * floor), mid: floor, hi: Math.max(r.hi, 1.8 * floor) }
+  }
+  if (add === 0) return e
+  const within = e.within
+  return { ...e, steps: out, total: { lo: e.total.lo + 0.6 * add, mid: e.total.mid + add, hi: e.total.hi + 1.8 * add }, ...(within ? { within: (q: number) => within(q) + add } : {}) }
+}
+function estimate0(steps: Step[], now: number, l: Learned): Estimate {
   const p = priorOf(l)
   const done = steps.filter(isMeasured)
   const open = steps.filter(s => s.status === 'now' || s.status === 'todo')
