@@ -13,13 +13,13 @@ import { emptyLearned, estimate, estimateTurn, kindOf, wordsOf, learnPlan, learn
 import { applyTool, isPlanTool } from './plan'
 import { doing } from './words'
 import { draw, type Model } from './view'
-import { EVERY, isNewer, place, readManifest, SOURCE, takeBack, tidy, wholeBundle, type Progress } from './update'
+import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
 import { appId, isApp, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned } from './demo'
 import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.7.0'
+const VERSION = '0.7.1'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -254,18 +254,22 @@ async function keepCurrent($: any) {
   if (!isUpdating || (now < progress.next && !isStuck) || (progress.state === 'placing' && !isStuck)) return
   if (!(await setProgress($, p => (p.next === progress.next && p.at === progress.at ? { ...p, next: now + EVERY } : undefined)))) return
   try {
-    const got = await $.http.fetch(`${SOURCE}latest.json`, { headers: { accept: 'application/json' } })
+    const refs = await $.http.fetch(REFS)
+    const head = refs.ok ? headIn(refs.text) : undefined
+    if (!head) throw new Error(`the server answered ${refs.status}`)
+    if (head === progress.seen && !isStuck) return
+    const got = await $.http.fetch(`${FILES}${head}/release/latest.json`)
     if (!got.ok) throw new Error(`the server answered ${got.status}`)
     const m = await readManifest(got.text, VERSION)
     if (typeof m === 'string') {
       if (!/not newer/.test(m)) log($, 'update passed over: ' + m)
-      await setProgress($, p => ({ ...p, fails: 0, state: undefined, ...(/not newer/.test(m) ? {} : { last: { v: '?', at: now, isBack: true, why: m } }) }))
+      await setProgress($, p => ({ ...p, seen: head, fails: 0, state: undefined, ...(/not newer/.test(m) ? {} : { last: { v: '?', at: now, isBack: true, why: m } }) }))
       return
     }
-    if (progress.bad?.includes(m.version)) return
+    if (progress.bad?.includes(m.version)) return void (await setProgress($, p => ({ ...p, seen: head })))
     const engine = String((await $.session.version().catch(() => undefined))?.base ?? '')
-    if (engine && isNewer(m.engine, engine)) return void (await setProgress($, p => ({ ...p, last: { v: m.version, at: now, isBack: true, why: `it needs Claude Code ${m.engine}` } })))
-    const files = await $.http.fetch(`${SOURCE}lanterns-${m.version}.json`)
+    if (engine && isNewer(m.engine, engine)) return void (await setProgress($, p => ({ ...p, seen: head, last: { v: m.version, at: now, isBack: true, why: `it needs Claude Code ${m.engine}` } })))
+    const files = await $.http.fetch(`${FILES}${head}/release/lanterns.json`)
     if (!files.ok) throw new Error(`the server answered ${files.status}`)
     const b = await wholeBundle(files.text, m)
     if (typeof b === 'string') throw new Error(b)

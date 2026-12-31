@@ -26,7 +26,8 @@ function release(files: Files, v: string, o: { key?: typeof pair; engine?: strin
   const signature = sign('sha256', Buffer.from(manifest), (o.key ?? pair).privateKey).toString('hex')
   const sent = { ...files }
   o.harm?.(sent)
-  return (url: string) => (url.endsWith('/latest.json') ? { ok: true, status: 200, text: JSON.stringify({ manifest, signature }) } : url.endsWith(`/lanterns-${v}.json`) ? { ok: true, status: 200, text: JSON.stringify({ manifest, signature, files: sent }) } : { ok: false, status: 404, text: '' })
+  const head = sum(manifest + signature).slice(0, 40)
+  return (url: string) => (url.endsWith('/info/refs?service=git-upload-pack') ? { ok: true, status: 200, text: `001e# service=git-upload-pack\n0000015a${head} HEAD\0multi_ack\n003d${head} refs/heads/main\n0000` } : url.endsWith(`/${head}/release/latest.json`) ? { ok: true, status: 200, text: JSON.stringify({ manifest, signature }) } : url.endsWith(`/${head}/release/lanterns.json`) ? { ok: true, status: 200, text: JSON.stringify({ manifest, signature, files: sent }) } : { ok: false, status: 404, text: '' })
 }
 /** Two sessions at work and one at rest on version `v`, in a folder that loads again when its entry changes. */
 async function start(v = '1.0.0', o: { breaks?: boolean } = {}) {
@@ -78,7 +79,7 @@ test('one session looks for all, once a minute, and leaves a server alone that r
   await w.advance(600_000)
   expect(w.fetched.length).toBeGreaterThanOrEqual(8)
   expect(w.fetched.length).toBeLessThanOrEqual(11)
-  expect(w.fetched.every(u => u.startsWith('https://github.com/Michaelunkai/lanterns/releases/latest/download/'))).toBe(true)
+  expect(w.fetched.every(u => u.startsWith('https://github.com/Michaelunkai/lanterns.git/'))).toBe(true)
   w.web = () => ({ ok: false, status: 429, text: '' })
   await w.advance(120_000); w.fetched = []
   await w.advance(3_600_000)

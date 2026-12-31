@@ -15,6 +15,6 @@ bash "$here/check-live.sh" "$out"
 cd "$out"; find . -type f | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > "$t/SUMS"; mv "$t/SUMS" SHA256SUMS
 cd "$t"; find lanterns -exec touch -d 2026-12-31T00:00:00Z {} +; find lanterns -type f | LC_ALL=C sort | TZ=UTC zip -X -q lanterns.zip -@
 cp lanterns.zip "$src/lanterns.zip"
-if [ -n "${KEY:-}" ]; then mkdir -p "${OUT:?where the release files go}"; node "$here/sign.mjs" "$out" "$KEY" "${NEWS:?what is new}" "$OUT"; fi
+node "$here/sign.mjs" "$out" "${KEY:?the private release key}" "${NEWS:?what is new in a few words}" "$here"
 sed -e "s/@VERSION@/$v/g" -e "s/@HASH@/$(sha256sum lanterns.zip | cut -d' ' -f1)/" "$here/line.template.ps1" > "$src/install.ps1.txt"
 ls -l "$src/lanterns.zip" "$src/install.ps1.txt"

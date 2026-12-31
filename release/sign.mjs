@@ -1,5 +1,5 @@
 // Makes the two files of a release that running sessions fetch: latest.json, the signed list of files,
-// and lanterns-<version>.json, the files themselves. Usage: node sign.mjs <built folder> <private key> <news> <out folder>
+// and lanterns.json, the files themselves. Usage: node sign.mjs <built folder> <private key> <news> <out folder>
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 const [, , dir, key, news, out] = process.argv
@@ -15,5 +15,5 @@ const code = Object.entries(files).find(([p]) => p.endsWith('/update.ts'))[1]
 if (!code.includes(own)) throw new Error('This key is not the one that installed copies trust.')
 const signature = sign('sha256', Buffer.from(manifest), secret).toString('hex')
 writeFileSync(`${out}/latest.json`, JSON.stringify({ manifest, signature }))
-writeFileSync(`${out}/lanterns-${plugin.version}.json`, JSON.stringify({ manifest, signature, files }))
+writeFileSync(`${out}/lanterns.json`, JSON.stringify({ manifest, signature, files }))
 console.log(`Signed ${plugin.version}: ${Object.keys(files).length} files.`)

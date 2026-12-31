@@ -1,8 +1,11 @@
-// Keeps this mod current by itself. Once a minute one session looks at the published releases of its own
-// repository, and nowhere else. A release counts only if it is newer, signed with the key below and whole:
-// every file has to match the checksum that was signed. Then its files are put beside the present ones and the
-// entry is swapped in one move. A version that does not load is taken back. It uses no tokens.
-export const SOURCE = 'https://github.com/Michaelunkai/lanterns/releases/latest/download/'
+// Keeps this mod current by itself. Once a minute one session asks its own repository, and nothing else, which
+// commit is the newest, as git does. When that has changed it reads the signed list of files there. A release counts
+// only if it is newer, signed with the key below and whole: every file has to match the checksum that was signed.
+// Then its files are put beside the present ones and the entry is swapped in one move. A version that does not
+// load is taken back. It uses no tokens.
+export const REFS = 'https://github.com/Michaelunkai/lanterns.git/info/refs?service=git-upload-pack'
+export const FILES = 'https://raw.githubusercontent.com/Michaelunkai/lanterns/'
+export const headIn = (refs: string): string | undefined => /([0-9a-f]{40}) refs\/heads\/main\b/.exec(refs)?.[1]
 /** The public half of the release key, RSA with 3072 bits. The private half is not in the repository. */
 export const KEY = 'af2976ff800621dff1f26d0c76b4b2101a959f9dbccd025c6681dabe3f7a52d42eb559ada5bb8c29a7665b4dff1f3bba996d827137fc1813a6802ef9654830d20ebc71df50ff37d04fd95fdee03e18fd3ac54f81e6bcf8c2c4b6eda98aa6f92dc37782df9cd7321409d6b9f6780fddc4799ef9301c4fa57c69536e653a59cf4a900f51d1f16cb66975e6e679f268c0a84d5f7a42ef7dae855261d924b472770a8f67c21c0a964cf60db1e330a5662523b2ffbbe97ab8afb8a10debccaabca5cb9e0972b1b3540ae45290ceaab6a3c924b5cb52d0e7c8e3eac11718d3d7cd4003af92c6a1dffade18238cede6a46b36934e669b814a7743397d13becd8d19a2c319703693dd91d6f8881e3455374e784fb30ec7ad8a96973240d31bf3b95d382f77cbb9a87083330f5403cdb588967378c126cd7bdc36d29a51475a0f59feb21acbd67669ead4e6cc8ee8b2f61f0ba74d40e4f5c237c3a218c53ff59b6d1e940450723d05697bb9599ef1599da5a18095e837e56b344e79505a0b093875b16d8d'
 export const EVERY = 60_000
@@ -14,6 +17,8 @@ export type Progress = {
   /** When to look next, and how many looks in a row went wrong. */
   next: number
   fails?: number
+  /** The commit that was looked at last. */
+  seen?: string
   /** placing: its files are being written. trying: the entry is swapped, and no session has reported on it yet. */
   state?: 'placing' | 'trying'
   from?: string
