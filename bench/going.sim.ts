@@ -5,7 +5,7 @@ import { World } from './world'
 // Going on is off until you turn it on: these tests turn it on, as your press does.
 const on = (w: World): World => { w.store.set("goon", { v: true, n: 1 }); return w }
 setDefaultTimeout(60_000)
-type Plan = { steps: number; perStep?: number; perTurn?: number; words?: string; isLazy?: boolean }
+type Plan = { steps: number; perStep?: number; perTurn?: number; words?: string; isLazy?: boolean; /** Every open step needs the background job: none is finished while one runs. */ needsJob?: boolean }
 const names = (n: number) => Array.from({ length: n }, (_, i) => `Part ${i + 1}`)
 const list = (p: any, n: number, done: number) => p.tool('TodoWrite', { todos: names(n).map((content, i) => ({ content, status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' })) })
 /** Works like a model does: some actions a step, a tick after each, and it ends its reply whenever it likes. */
@@ -15,7 +15,7 @@ export function works(p: any, plan: Plan) {
   p.brain = async () => {
     if (p.asked0 === undefined) { p.asked0 = true; await list(p, plan.steps, p.done) }
     acts++; inTurn++
-    if (acts >= (plan.perStep ?? 2) && !plan.isLazy && p.done < plan.steps) { acts = 0; p.done++; await list(p, plan.steps, p.done) }
+    if (acts >= (plan.perStep ?? 2) && !plan.isLazy && !(plan.needsJob && p.bg.size > 0) && p.done < plan.steps) { acts = 0; p.done++; await list(p, plan.steps, p.done) }
     if (p.done >= plan.steps || inTurn >= (plan.perTurn ?? 3)) { inTurn = 0; p.isEnding = true; p.saying = p.done >= plan.steps ? 'All of it is done.' : plan.words ?? `${p.done} parts are done. Next comes part ${p.done + 1}.` }
   }
 }
@@ -48,12 +48,15 @@ test('28: your Stop, Pause, handoff, alloff and archive end it', async () => {
     // After your Stop, your next message is what sets it going, and from then on it keeps going again.
     if (how.startsWith('stop')) { const m = a.prompts.length; void a.say('Go on then', 1e9, undefined, true); await w.advance(200_000); expect(a.prompts.length).toBeGreaterThan(m + 1) }
   }
-})
+// Eighteen simulated hours: past a minute of real time on a busy computer.
+}, 240_000)
 test('28: a question, an open permission, a plan and words that wait for you are left to you', async () => {
   for (const words of ['Shall I delete the old backup?', 'I will not erase the disk without your approval.', 'Please confirm which drive to use.', 'The old files stay until you say so.']) {
     const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 9, words }); await w.advance(60_000)
     const n = a.prompts.length; expect([words, n]).toEqual([words, 1]); await w.advance(3_600_000)
-    expect([words, a.prompts.length, w.val('s:a').state]).toEqual([words, 1, 'ask']); expect(await has(panel, 'Answer it')).toBe(true)
+    expect([words, a.prompts.length, w.val('s:a').state]).toEqual([words, 1, 'ask'])
+    // The card asks you, takes the answer itself and offers the session. "Answer it" is only for what the app alone can answer.
+    expect(await has(panel, 'Asks you')).toBe(true); expect(JSON.stringify(await panel.tree())).toContain('"own-'); expect(await panel.has('go-a')).toBe(true)
     void a.say('Yes', 1e9, undefined, true); await w.advance(1000); expect(w.val('s:a').state).toBe('work')
   }
   const w = on(new World()); await w.boot('panel'); const a = await w.boot('a'); void a.say('Do it'); await w.advance(2000); await list(a, 4, 1); a.ask('Which one?'); await w.advance(3_600_000); expect(a.prompts.length).toBe(1)
@@ -90,11 +93,16 @@ test('28: a limit is waited out through a restart of the app', async () => {
   await w.advance(reset - w.now - 1000); expect(b.requests).toBe(0); await w.advance(60_000); expect(b.requests).toBeGreaterThan(0)
 })
 test('28: a background job is left alone, and the session goes on when it ends', async () => {
-  const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 8 }); await w.advance(20_000); await a.shell('s1', 'cargo run --bin full_run'); await w.advance(20_000)
-  for (let i = 0; i < 40 && a.turn; i++) await w.advance(1000)
-  expect(a.turn).toBeUndefined(); const n = a.prompts.length; await w.advance(70 * 60_000); expect(a.prompts.length).toBe(n); expect(await has(panel, 'In the background')).toBe(true)
+  const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 8, needsJob: true }); await w.advance(3000); await a.shell('s1', 'cargo run --bin full_run'); await w.advance(120_000)
+  // Sent on once to work on the steps that do not need the job. It finds none, and from then on it waits.
+  expect(a.turn).toBeUndefined(); expect(a.done).toBeLessThan(8); const n = a.prompts.length; expect(n).toBe(2); expect(a.prompts[1]).toContain('a background job of yours is still running')
+  await w.advance(70 * 60_000); expect(a.prompts.length).toBe(n); expect(await has(panel, 'In the background')).toBe(true)
   // The app tells the session itself.
   a.bg.clear(); void a.say('<task-notification>done</task-notification>'); await w.advance(200_000); expect(a.done).toBe(8)
+})
+test('28: with a background job and one open step it is not sent on; with other steps that can be done it does them', async () => {
+  const w = on(new World()); await w.boot('panel'); const a = await w.boot('a'); void a.say('Do it'); await w.advance(2000); await list(a, 4, 3); await a.shell('s1', 'cargo run --bin full_run'); await a.finish('The last one waits for the job.'); await w.advance(3_600_000); expect(a.prompts.length).toBe(1)
+  const x = on(new World()); await x.boot('panel'); const b = await start(x, 'b', { steps: 8 }); await x.advance(3000); await b.shell('s1', 'cargo run --bin full_run'); await x.advance(600_000); expect(b.bg.size).toBe(1); expect(b.done).toBe(7); expect(b.turn).toBeUndefined()
 })
 test('28: after three goes that finish nothing it stops, says why, and one button sets it going again', async () => {
   const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 5, isLazy: true, words: 'The server at the other end does not answer.' }); await w.advance(900_000)
@@ -150,8 +158,9 @@ test('29: a request that never gets an answer is given up after fifteen minutes;
   const b = await start(w, 'b', { steps: 6 }); w.stepMs = 1e9; await w.advance(14 * 60_000); expect(b.prompts.length).toBe(1); w.stepMs = 4000; await w.advance(10 * 60_000); expect(b.prompts[1]).toContain('the last request got no answer'); expect(b.done).toBe(6)
 })
 test('29: a job whose process has gone without a word wakes its session; one that only is quiet does not', async () => {
-  const w = on(new World()); w.processes = []; await w.boot('panel'); const a = await start(w, 'a', { steps: 8 }); await w.advance(20_000); await a.shell('s1', 'cargo run --bin full_run'); for (let i = 0; i < 60 && a.turn; i++) await w.advance(1000)
-  const n = a.prompts.length; await w.advance(3 * 3_600_000); expect(a.prompts.length).toBe(n)
+  const w = on(new World()); w.processes = []; await w.boot('panel'); const a = await start(w, 'a', { steps: 8, needsJob: true }); await w.advance(3000); await a.shell('s1', 'cargo run --bin full_run'); await w.advance(120_000)
+  // The one time it is sent on to work beside the job is behind it now.
+  const n = a.prompts.length; expect(n).toBe(2); expect(a.turn).toBeUndefined(); await w.advance(3 * 3_600_000); expect(a.prompts.length).toBe(n)
   const c = a.bg.get('s1'); a.bg.delete('s1'); await w.advance(480_000); expect(a.prompts.length).toBeGreaterThan(n); expect(a.prompts[n]).toContain('ended and nothing told you so'); expect(a.prompts[n]).toContain(c); expect(a.done).toBe(8)
 })
 test('29: an ending that nobody told of is noticed by what the app says, not by silence', async () => {
@@ -170,9 +179,10 @@ for (const from of [7, 41, 977]) test(`28, 29: crashes, errors and restarts at r
       if (x < 0.3) { if (p.alive) { p.kill(); crashes++ } } else if (x < 0.45) p.failure = { error: 'server_error', times: 1 }
       else if (x < 0.55) p.failure = { error: 'unknown', times: 2 }
     }
-    await w.advance(2 * 3_600_000)
+    // Looked at after one hour: the record of a finished session with no process left goes after two.
+    await w.advance(3_600_000)
     for (const id of ids) { expect([round, id, w.procs.get(id).done, steps(w, id).filter((s: string) => s === 'done').length]).toEqual([round, id, 7, 7]); done[id] = w.procs.get(id).requests }
     await w.advance(3_600_000); for (const id of ids) expect(w.procs.get(id).requests).toBe(done[id]!)
   }
   expect(crashes).toBeGreaterThan(10)
-})
+}, 240_000)

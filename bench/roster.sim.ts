@@ -130,3 +130,20 @@ test('a job runs in the background and other steps are open: sent on once to wor
   // The job ended and nobody told it: it goes on.
   expect(decide(b, { ...g, aside: 1, end: { at: 0, why: 'answer' as const, lost: ['bun test'] } }, facts, 10_000).do).toBe('go')
 })
+
+// The release check (release/check-live.sh runs this file): whatever a record says of itself, one with no sign of
+// life and no session in the app is never drawn.
+test('release check: no record without a sign of life and without an app session is ever drawn', () => {
+  const step = [{ id: 1, text: 'a', status: 'todo' as const }]
+  const says: Partial<Beat>[] = [{}, { state: 'work', isMid: true }, { state: 'ask' }, { state: 'done' }, { state: 'hold', hold }, { state: 'hold', hold: { ...hold, by: 'line' } }, { isCut: true, steps: step }, { jobs: ['npm run dev'], helpers: 2 }, { handoff: { at: old, state: 'waiting' } }, { handoff: { at: old, state: 'failed' }, moved: now }, { wakes: 1, next: { at: now, why: 'x' } }]
+  const drawn: string[] = []
+  says.forEach((over, i) => {
+    // No id in the app at all, or one that the app's own list does not have.
+    for (const lid of [undefined, 'local_gone']) for (const rows of [[], ...(lid ? [] : [undefined])]) {
+      const b = beat('x', { ...over, at: old, ...(lid ? { lid } : {}) })
+      const w = world([b], rows, { wants: new Set(['x']), stuck: new Set(['x']), orders: new Map([['x', { want: 'pause', at: old } as any]]) })
+      if (shown(w).length > 0) drawn.push(`${i} ${lid} ${rows ? 'list' : 'no list'}: ${shown(w)}`)
+    }
+  })
+  expect(drawn).toEqual([])
+})

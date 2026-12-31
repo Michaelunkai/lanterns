@@ -124,16 +124,14 @@ test('a session closed by its own handoff is not offered for resume', async () =
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(6000)
   await panel.press('hand-a'); await w.advance(4000); a.kill(); await w.advance(200_000); expect(await panel.has('hold-a')).toBe(false); expect(await panel.has('all')).toBe(false)
 })
-// The owner changed this rule in 0.12.1: one press runs the command at once. To be rewritten for one press.
-test.skip('handall and alloff take two presses and run once, in the session you clicked in', async () => {
+// Since 0.12.1 one press runs the command at once; a second press within three seconds is the same click.
+test('handall and alloff run at one press, once, in the session you clicked in', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(4000)
   for (const cmd of ['handall', 'alloff']) {
-    await panel.press('all-' + cmd); await panel.press('all-' + cmd); await w.advance(100); expect(panel.ranCommands).not.toContain(cmd)
-    expect(await panel.text()).toContain('Press again: ' + cmd); await w.advance(900); await panel.press('all-' + cmd); await w.advance(60_000)
+    await panel.press('all-' + cmd); await panel.press('all-' + cmd); await w.advance(60_000)
     expect(panel.ranCommands.filter((x: string) => x === cmd).length).toBe(1)
-    await panel.press('all-' + cmd); await w.advance(9000); await panel.press('all-' + cmd); await w.advance(9000); expect(panel.ranCommands.filter((x: string) => x === cmd).length).toBe(1)
   }
-  expect(a.ranCommands).toEqual([])
+  expect(a.ranCommands).not.toContain('handall'); expect(a.ranCommands).not.toContain('alloff')
 })
 test('a command that does not exist is said so, and nothing goes to Claude', async () => {
   const w = new World(); w.commands = []; const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(4000)
@@ -236,7 +234,8 @@ test('a session that never learned its id in the app has one card, and it goes w
 // ---- both buttons, on every card ----
 test('every card carries both buttons, in every state and width', async () => {
   const w = new World(); const panel = await busy(w, 'panel'); const a = await busy(w, 'a'); await busy(w, 'b'); await busy(w, 'c'); const d = await busy(w, 'd'); d.ask('Which?'); await busy(w, 'e', { stubborn: 99 }); const p = w.plain('p'); void p.say('x'); await busy(w, 'cut')
-  await w.advance(9000); await panel.press('hold-b'); await panel.press('hold-e'); await panel.press('hand-c'); w.procs.get('cut').kill()
+  // A panel somebody looks at: with five sessions alive it reads the others' records every few seconds, and only while drawn.
+  await w.advance(9000); await look(w, panel); await look(w, panel); await panel.press('hold-b'); await panel.press('hold-e'); await panel.press('hand-c'); w.procs.get('cut').kill()
   for (let i = 0; i < 40; i++) { await w.advance(700); for (const cols of [30, 38, 62, 110]) expect(await bare(panel, cols)).toEqual([]) }
   await w.advance(100_000); expect(await bare(panel)).toEqual([]); expect(await cards(panel)).toContain('cut'); void a
 })
@@ -450,7 +449,7 @@ test('a session without this mod: planned and timed at once, and its own file co
   const w = new World(); w.hasDisk = true; const panel = await w.boot('panel'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); await panel.type('app:local_p', 'Add logs'); expect((await added(panel, 'app:local_p')).length).toBe(2); await w.advance(3000); expect((await added(panel, 'app:local_p')).length).toBeGreaterThanOrEqual(2)
   await w.advance(30_000); expect(p.prompts.filter((x: string) => x.includes('Add logs')).length).toBe(1); expect(['taken', 'done']).toContain(recs(w)[0].state)
 })
-test.skip('with demands added at random, the total rises only at a press and at its plan, on every panel alike', async () => {
+test('with demands added at random, the total rises only at a press and at its plan, on every panel alike', async () => {
   for (let k = 0; k < 8; k++) {
     let q = 77 + k * 13; const R = () => (q = (q * 16807) % 2147483647) / 2147483647
     const w = new World(); w.planMs = [400, 2500, 5000, 12_000][k % 4]!; w.planner = k % 5 === 4 ? 'down' : 'ok'
@@ -593,7 +592,7 @@ test('the button at the top: every idle one of 700, in portions, and never one t
   const w = new World(); w.page = 100; w.oldOnes = many(700, w); const panel = await w.boot('panel'); void panel.say('Look'); await w.advance(1000)
   await busy(w, 'a'); const bg = await busy(w, 'bg'); await bg.shell('s1', 'npm run test:all'); await bg.finish('Waiting for the tests.'); expect(bg.turn).toBeUndefined()
   const cron = await busy(w, 'cron'); cron.crons = [{ id: 'c' }]; await cron.finish('I look again in an hour.')
-  const ask = await busy(w, 'ask'); ask.ask('Which?'); await busy(w, 'held'); await w.advance(3000); await panel.press('hold-held'); await w.advance(6000)
+  const ask = await busy(w, 'ask'); ask.ask('Which?'); await busy(w, 'held'); await w.advance(3000); await look(w, panel); await look(w, panel); await panel.press('hold-held'); await w.advance(6000)
   const free = await busy(w, 'free'); await free.tool('TodoWrite', { todos: [{ content: 'Read it', status: 'completed' }] }); await free.finish('All done.'); const plain = w.plain('plain'); void plain.say('go'); const quiet = w.plain('quiet'); quiet.bg = new Map([['z', 'sleep']]); w.unread.add('local_o13'); await w.advance(8000)
   expect(await panel.text()).toMatch(/Archive \d+ sessions that are not running/)
   // One starts in between: right after the app's word on it, before it is archived.
@@ -630,15 +629,18 @@ const Q = (n: number, isMany = false) => ({ questions: Array.from({ length: n },
 const look = async (w: World, p: any) => { await w.advance(2500); await p.tree(); await w.advance(1000) }
 const keysOf = async (p: any, start: string) => { const out: string[] = []; const f = (x: any): void => { const k = String(x?.props?.key ?? ''); if (k.startsWith(start) && !out.includes(k)) out.push(k); (x?.children ?? []).forEach?.(f) }; f(await p.tree()); return out }
 const enter = async (p: any, start: string, text: string) => { let hit: any; const f = (x: any): void => { if (String(x?.props?.key ?? '').startsWith(start) && x.props.onSubmit) hit = x; (x?.children ?? []).forEach?.(f) }; f(await p.tree()); if (!hit) throw new Error('no field ' + start); hit.props.onSubmit(text); for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)) }
-// The rule changed in 0.10.13: after two minutes without a press the app's own question takes over. This test still waits longer than that before it presses and is to be rewritten.
-test.skip('a permission: the whole command on the card, Allow and Deny answer it, once, and only by a press', async () => {
-  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const cmd = 'git push origin main && ' + 'x'.repeat(900) + ' --end'
+// A permission waits 20 seconds for a press on its card, then the app's own question takes over. While it is open its
+// session sends no request, so the stand-in's reply is held where it is.
+test('a permission: the whole command on the card, Allow and Deny answer it, once, and only by a press', async () => {
+  const w = new World(); const panel = await w.boot('panel'); w.stepMs = 1e9; const a = await busy(w, 'a'); const cmd = 'git push origin main && ' + 'x'.repeat(900) + ' --end'
   void a.asks('Bash', { command: cmd, description: 'Send it' }); await look(w, panel)
   expect(await panel.text()).toContain(cmd); expect(await panel.text()).toContain('Wants to run this command')
-  await w.advance(3_600_000); expect(a.decided).toEqual([])
   const [yes] = await keysOf(panel, 'yes-'); await panel.press(yes!); await w.advance(6000); expect(a.decided).toEqual([{ by: 'panel', behavior: 'allow' }]); expect(await keysOf(panel, 'yes-')).toEqual([])
   void a.asks('Bash', { command: 'rm -r build' }); await look(w, panel); await panel.press((await keysOf(panel, 'no-'))[0]!); await w.advance(3000); expect(a.decided[1].behavior).toBe('deny')
   void a.asks('Bash', { command: 'rm -r dist' }); await look(w, panel); await enter(panel, 'nowhy-', 'Move it away instead'); await w.advance(3000); expect(a.decided[2].message).toContain('Move it away instead')
+  // Nobody presses: nothing is decided, the card takes its buttons down and still offers the session.
+  void a.asks('Bash', { command: 'rm -r logs' }); await look(w, panel); expect((await keysOf(panel, 'yes-')).length).toBe(1)
+  await w.advance(600_000); expect(a.decided.length).toBe(3); expect(await keysOf(panel, 'yes-')).toEqual([]); expect(await panel.has('go-a')).toBe(true)
 }, 120_000)
 test('a wider yes only where Claude Code offers it, and exactly that one', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const s = [{ type: 'addRules', behavior: 'allow', destination: 'localSettings', rules: [{ toolName: 'Bash', ruleContent: 'npm test' }] }]
@@ -660,14 +662,15 @@ test('answered in the session first: the card takes the ask down, and a late pre
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); void a.asks('Bash', { command: 'ls' }); await look(w, panel); const [yes] = await keysOf(panel, 'yes-'); const t = await panel.tree(); let hit: any; const f = (x: any): void => { if (x?.props?.key === yes) hit = x; (x?.children ?? []).forEach?.(f) }; f(t)
   a.inApp('deny'); await w.advance(3000); expect(await keysOf(panel, 'yes-')).toEqual([]); hit.props.onPress(); await w.advance(3000); expect(a.decided).toEqual([{ by: 'app', behavior: 'deny' }]); expect([...w.store.keys()].filter(k => /^[nr]:/.test(k))).toEqual([]); expect(await panel.text()).toContain('already answered')
 }, 60_000)
-// The rule changed in 0.10.13: after two minutes without a press the app's own question takes over. This test still waits longer than that before it presses and is to be rewritten.
-test.skip('two asks at once are answered one by one, and a closed session leaves none behind', async () => {
-  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const b = await busy(w, 'b'); void a.asks('Bash', { command: 'one' }); void a.asks('Bash', { command: 'two' }); void b.asks('Bash', { command: 'three' }); await look(w, panel)
+test('two asks at once are answered one by one, and a closed session leaves none behind', async () => {
+  const w = new World(); const panel = await w.boot('panel'); w.stepMs = 1e9; const a = await busy(w, 'a'); const b = await busy(w, 'b'); void a.asks('Bash', { command: 'one' }); void a.asks('Bash', { command: 'two' }); void b.asks('Bash', { command: 'three' }); await look(w, panel)
   const yes = await keysOf(panel, 'yes-'); expect(yes.length).toBe(3); await panel.press(yes[0]!); await w.advance(3000); expect([...a.decided, ...b.decided].length).toBe(1); expect((await keysOf(panel, 'yes-')).length).toBe(2)
-  b.kill(); await w.advance(200_000); expect([...w.store.keys()].filter(k => k.startsWith('n:')).length).toBe(1)
+  b.kill(); await w.advance(200_000); await panel.tree(); expect([...a.decided, ...b.decided].length).toBe(1); expect([...w.store.keys()].filter(k => /^[nr]:/.test(k))).toEqual([]); expect(await keysOf(panel, 'yes-')).toEqual([])
 }, 60_000)
 test('an ask the app keeps to itself says so, and offers the session', async () => {
-  const w = new World(); w.isStubborn = true; const panel = await w.boot('panel'); const a = await busy(w, 'a'); void a.asks('Bash', { command: 'ls' }); await look(w, panel); await panel.press((await keysOf(panel, 'yes-'))[0]!); await w.advance(20_000)
+  const w = new World(); w.isStubborn = true; const panel = await w.boot('panel'); const a = await busy(w, 'a')
+  // While the app's question is open its session sends no request: the stand-in's reply is held where it is.
+  w.stepMs = 1e9; await w.advance(8000); void a.asks('Bash', { command: 'ls' }); await look(w, panel); await panel.press((await keysOf(panel, 'yes-'))[0]!); await w.advance(20_000)
   expect(await panel.text()).toContain('The app wants this one answered in the session'); expect(await panel.has('go-a')).toBe(true)
 }, 60_000)
 test('a question that ends a reply is answered with a message, once, word for word', async () => {

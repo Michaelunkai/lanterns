@@ -3,10 +3,11 @@
 // repeating timers stopped, and its calls refused once the hooks it was in have returned.
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { World } from './world'
 setDefaultTimeout(60_000)
 const NEW = import.meta.dir + '/../hooks', OLD = process.env.OLD
-const tmp = mkdtempSync('/tmp/lanterns-live-'), NEXT = tmp + '/hooks'
+const tmp = mkdtempSync(tmpdir() + '/lanterns-live-'), NEXT = tmp + '/hooks'
 cpSync(NEW, NEXT, { recursive: true })
 const code = readFileSync(NEXT + '/register.ts', 'utf8'), version = /const VERSION = '([\d.]+)'/.exec(code)![1]!
 writeFileSync(NEXT + '/register.ts', code.replace(`const VERSION = '${version}'`, "const VERSION = '99.0.0'"))
@@ -16,12 +17,17 @@ const words = (x: any): string => (typeof x === 'string' ? x : (x?.children ?? [
 const card = async (p: any, id: string) => { const f = (x: any): any => (x?.props?.key === 'box-' + id ? x : (x?.children ?? []).map?.(f).find(Boolean)); return words(f(await p.tree())) }
 const mins = (t: string) => { const l = t.split('\n').find(l => /^(\d+ (min|h)|under 1 min)/.test(l)) ?? ''; return /under/.test(l) ? 0 : /(\d+) h(?: (\d+))?/.test(l) ? Number(RegExp.$1) * 60 + Number(RegExp.$2 || 0) : parseInt(l) }
 const todo = (p: any, done: number, names = ['Read it', 'Build the scanner', 'Test it', 'Write the notes']) => p.tool('TodoWrite', { todos: names.map((content, i) => ({ content, status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' })) }).then((r: any) => { p.file.push({ type: 'assistant', timestamp: new Date(p.world.now).toISOString(), message: { content: [{ type: 'tool_use', id: 'td' + done, name: 'TodoWrite', input: { todos: names.map((content, i) => ({ content, status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' })) } }] } }, { type: 'user', timestamp: new Date(p.world.now).toISOString(), message: { content: [{ type: 'tool_result', tool_use_id: 'td' + done, content: 'ok' }] } }); return r })
+let made = 0
 for (const [name, FROM, TO, v] of ways) {
   const begin = async () => {
-    const w = new World(); w.dirOf = () => FROM; w.onDisk = 'x'
+    // Every start gets folders of its own: the parts a copy imports are kept by their folder, so sessions of one
+    // start would otherwise remember what those of the start before had learned, which no new process does.
+    const own = `${tmp}/${++made}`, from = own + '/from', to = own + '/to'
+    cpSync(FROM, from, { recursive: true }); cpSync(TO, to, { recursive: true })
+    const w = new World(); w.dirOf = () => from; w.onDisk = 'x'
     const panel = await w.boot('panel'), a = await w.boot('a'); for (const p of [panel, a]) p.world = w
     void a.say('Do it'); await w.advance(2000); await todo(a, 1); await w.advance(6000)
-    const update = async (list = [panel, a]) => { w.onDisk = v; for (const p of list) await p.update(TO) }
+    const update = async (list = [panel, a]) => { w.onDisk = v; for (const p of list) await p.update(to) }
     return { w, panel, a, update }
   }
   test(`${name}: in the middle of a reply nothing stops, nothing looks cut off, and the minutes go on falling`, async () => {

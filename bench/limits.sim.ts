@@ -27,7 +27,9 @@ test('how long a change takes to show, in every open panel, with an app that nee
   expect(took.at(-1)!).toBeLessThanOrEqual(21_000)
 }, 60_000)
 test('one panel asks for all of them, less often once nothing runs', async () => {
-  const w = new World(); w.usage = weekly(w, () => 30); for (const id of ['panel', 'p2', 'p3', 'p4']) await w.boot(id); const a = await busy(w, 'a')
+  const w = new World(); w.usage = weekly(w, () => 30)
+  // Going on by itself off: with it on, a session with open steps starts again after its reply, and something does run.
+  w.store.set('goon', { v: false, n: 1 }); for (const id of ['panel', 'p2', 'p3', 'p4']) await w.boot(id); const a = await busy(w, 'a')
   await w.advance(30_000); w.usageBy = []; await w.advance(600_000); const n = w.usageBy.length; expect(n).toBeGreaterThan(30); expect(n).toBeLessThanOrEqual(41)
   await a.finish('Done.'); await w.advance(60_000); w.usageBy = []; await w.advance(600_000); expect(w.usageBy.length).toBeLessThanOrEqual(11); expect(w.usageBy.length).toBeGreaterThan(8)
 }, 60_000)
