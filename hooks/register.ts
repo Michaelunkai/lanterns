@@ -32,6 +32,7 @@ import { appId, isApp, isAtWork, isDead, isUnder, roster, rowsOf, STALE, verdict
 import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
+import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
 const VERSION = '0.12.7'
@@ -1004,7 +1005,8 @@ async function commandFile($: any, name: string): Promise<string | undefined> {
 /** What goes beside /handoff here: the title the app shows right now, and demands still on their way. */
 async function selfNote($: any): Promise<string> {
   const own = jsonIn(await $.tool.call({ tool: APP + 'get_session', session_id: 'self' }).catch(() => undefined), '{')
-  return handoffNote(realTitle(own?.title), unsaid(demands.get(me?.id ?? '') ?? []))
+  const ledger = await ledgerNote($, await rootOfConfig($).catch(() => ''), me?.id ?? '', me?.steps).catch(() => '')
+  return [handoffNote(realTitle(own?.title), unsaid(demands.get(me?.id ?? '') ?? [])), ledger].filter(Boolean).join('\n')
 }
 
 /** This session has begun a handoff, whoever asked for it: a button, your typing, or /alloff from another session. */
@@ -1877,6 +1879,7 @@ async function pressDemand($: any, b: Beat, text: string) {
   }
   remember(d)
   $.ui.invalidate('ui.render')
+  void rootOfConfig($).then(root => noteWords($, root, b.id, { at, kind: 'panel', text: words })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
   if (d.plan === 'planning') void planDemand($, d, b).then(() => $.ui.invalidate('ui.render'), (err: unknown) => log($, String(err)))
   if (b.id === me?.id) await feed($)
 }
@@ -1892,7 +1895,10 @@ async function dropDemand($: any, sid: string, id: string) {
     const d = held?.value as Demand | undefined
     if (!d) break
     if (d.state === 'sending' || (d.state === 'sent' && !d.isUnsure)) return tell($, 'That one is already on its way.')
-    if ((await drop($, keyOf(id), { ifVersion: held.version }))?.isDeleted !== false) break
+    if ((await drop($, keyOf(id), { ifVersion: held.version }))?.isDeleted !== false) {
+      void Promise.all([rootOfConfig($), $.clock.now()]).then(([root, at]) => noteWords($, root, sid, { at, kind: 'withdrawn', text: `The user took back this demand, added in the panel before: ${d.text}` })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
+      break
+    }
   }
   demands.set(sid, (demands.get(sid) ?? []).filter(x => x.id !== id))
 }
@@ -2026,7 +2032,8 @@ async function handFar($: any, b: Beat, isClosed = false) {
   const isBusyNow = rows?.some(r => r.lid === b.lid && (r.isRunning || r.state === 'working'))
   if (b.lid && isBusyNow && !isClosed) await stopFar($, b.lid, b.title)
   const title = realTitle(rows?.find(r => r.lid === b.lid)?.title)
-  const no = await message($, b, handoffText(name, await commandFile($, name), handoffNote(title, unsaid(demands.get(b.id) ?? []))))
+  const ledger = await ledgerNote($, await rootOfConfig($).catch(() => ''), b.id, b.steps).catch(() => '')
+  const no = await message($, b, handoffText(name, await commandFile($, name), [handoffNote(title, unsaid(demands.get(b.id) ?? [])), ledger].filter(Boolean).join('\n')))
   if (no === undefined) {
     if (b.lid) {
       holds.delete(b.lid)
@@ -3321,6 +3328,7 @@ export const register: Register = (on: any) => {
     const r = await next(text !== '' ? { ...e, context: [...(e.context ?? []), text] } : e)
     if (r?.drop !== undefined) return r
     try {
+      if (me && me.under === undefined) { const id = me.id; void Promise.all([rootOfConfig($), $.clock.now()]).then(([root, at]) => hearPrompt($, root, id, e, at)).catch((err: unknown) => log($, 'ledger: ' + String(err))) }
       if (isFirst && me) noteAsked(working(me, await $.clock.now()))
     } catch {
       // replaced in the middle
@@ -3381,6 +3389,10 @@ export const register: Register = (on: any) => {
       if (errand && !errand.isSeen && !errand.isPlain && !errand.isOnWay && e.reason === 'answer') asTyped($, 'was not loaded')
       else errand = undefined
       if (me.handoff?.state === 'running') me.handoff.state = e.reason === 'error' ? 'failed' : 'done'
+      if (me.handoff?.state === 'done') {
+        me.handoff.sum = await sumOf($, await rootOfConfig($).catch(() => ''), me.id, me.handoff.at)
+        $.ui.toast(sumLine(me.handoff.sum)!)
+      }
       // Back to a full stop, and checked again.
       if (me.hold) me.hold.isStopped = false
     }
