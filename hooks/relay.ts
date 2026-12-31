@@ -4,7 +4,7 @@
 // that, and hands each press back. No code travels, only what stands on the panel. Plain functions.
 export type Node = string | { t: string; p: Record<string, unknown>; f?: string[]; c?: Node[] }
 /** What the older session asks for: its newest look at the panel, and what you opened in it. */
-export type Wish = { at: number; ver: string; cols: number; place: string; open: string; lid?: string }
+export type Wish = { at: number; ver: string; cols: number; place: string; open: string; opens?: string[]; lid?: string }
 export type Face = { at: number; ver: string; by: string; tree: Node }
 /** A press on a relayed panel, by the key of the element, on its way to the session that drew it. */
 export type Touch = { at: number; key: string; f: string; args: unknown[] }

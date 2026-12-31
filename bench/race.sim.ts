@@ -143,7 +143,7 @@ test('the texts on the cards grow on a very wide panel, wrap inside the card and
   expect(svgs(await panel.tree(60)).some(s => s.props.alt === long)).toBe(false)
 })
 
-test('many sessions: one line each, in a place that stays, with every button, and one opens at a time', async () => {
+test('many sessions: one line each, in a place that stays, with every button, and one opens in its place', async () => {
   const w = new World(), panel = await w.boot('many'), ids = Array.from({ length: 11 }, (_, i) => 'm' + (i + 1))
   for (const id of ids) { const p = await w.boot(id); void p.say('Build number ' + id); await w.advance(500); await todo(p, 1, NAMES) }
   // As in the app, the panel is drawn again and again, and reads the records as it goes.
@@ -163,6 +163,7 @@ test('many sessions: one line each, in a place that stays, with every button, an
   expect(says(await panel.tree(255)).join(' ')).not.toContain('Commit and push')
   await panel.press('card-m3'); expect(says(find(await panel.tree(255), 'box-m3')).join(' ')).toContain('Commit and push')
   await panel.press('card-m7')
-  expect(says(find(await panel.tree(255), 'box-m3')).join(' ')).not.toContain('Commit and push'); expect(says(find(await panel.tree(255), 'box-m7')).join(' ')).toContain('Commit and push')
+  // The one opened before stays open: closing it by itself would move the one just pressed.
+  expect(says(find(await panel.tree(255), 'box-m3')).join(' ')).toContain('Commit and push'); expect(says(find(await panel.tree(255), 'box-m7')).join(' ')).toContain('Commit and push')
   await panel.press('shut-m7'); expect(find(await panel.tree(255), 'shut-m7')).toBeUndefined()
 })

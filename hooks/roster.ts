@@ -7,7 +7,7 @@ import type { Want } from './models'
 export const STALE = 75_000
 
 /** One line of the desktop app's own list of open sessions. */
-export type Row = { lid: string; title: string; label: string; cwd: string; state: string; isRunning: boolean; at: number }
+export type Row = { lid: string; title: string; label: string; cwd: string; state: string; isRunning: boolean; at: number; /** The app's id of the session that started it. */ parent?: string }
 /** What the app says of one session that its list left out. */
 export type Verdict = 'open' | 'gone' | 'unknown'
 /** A pause of a session that runs without this mod, kept under the app's id. */
@@ -18,6 +18,14 @@ export const isApp = (b: { id: string }) => b.id.startsWith('app:')
 const flat = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 export const isAtWork = (r: Row) => r.isRunning || r.state === 'working' || r.state === 'needs_input'
 
+/** Which session it stands under in the app's own list, by either of its words for it. */
+export function parentIn(r: any): string | undefined {
+  for (const x of [r?.nestedUnder, r?.startedBy, r?.parentSessionId]) {
+    const id = typeof x === 'string' ? x : typeof x?.sessionId === 'string' ? x.sessionId : ''
+    if (id !== '' && id !== r?.sessionId) return id
+  }
+  return undefined
+}
 /** The app answers with a list, or in words when no other session is open. Anything else is no answer. */
 export function rowsOf(text: string): Row[] | undefined {
   const i = text.indexOf('[')
@@ -27,7 +35,7 @@ export function rowsOf(text: string): Row[] | undefined {
     if (!Array.isArray(list)) return undefined
     return list.filter(r => r?.sessionId && r.isArchived !== true && r.sideChat !== true).map((r): Row => ({
       lid: String(r.sessionId), title: String(r.title ?? 'Session'), label: String(r.label ?? r.title ?? 'Session'), cwd: String(r.cwd ?? ''),
-      state: String(r.state ?? ''), isRunning: r.isRunning === true, at: Date.parse(r.lastActivityAt) || 0,
+      state: String(r.state ?? ''), isRunning: r.isRunning === true, at: Date.parse(r.lastActivityAt) || 0, ...(parentIn(r) ? { parent: parentIn(r) } : {}),
     }))
   } catch {
     return undefined
@@ -102,7 +110,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     const row = isSelf ? undefined : rowFor(b0)
     if (b0.lid) taken.add(b0.lid)
     if (row) taken.add(row.lid)
-    let b: Beat = row ? { ...b0, lid: row.lid, title: row.title || b0.title } : b0
+    let b: Beat = row ? { ...b0, lid: row.lid, title: row.title || b0.title, ...(row.parent || b0.parent ? { parent: row.parent } : {}) } : b0
     const isGone = !isSelf && w.now - b.at > STALE
     const app = row !== undefined && isAtWork(row)
     // Where the app gave a list and this session is not in it, only the app's word on it counts.
@@ -157,6 +165,7 @@ function plainBeat(r: Row, held: AppHold | undefined, now: number, since?: numbe
   return {
     v: 1, id: appId(r.lid), lid: r.lid, title: r.title, folder: r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? '', at: now, moved: r.at || now, startedAt: r.at || now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0,
     since: held || isAsk ? undefined : since, isMid: isAtWork(r),
+    ...(r.parent ? { parent: r.parent } : {}),
     state: held ? 'hold' : isAsk ? 'ask' : 'work', ask: isAsk && !held ? 'It asked you something. Open it to answer.' : undefined,
     ...(held ? { hold: { at: held.at, ...(held.by ? { by: held.by } : {}), isStopped: !isAtWork(r), isMidway: true, jobs: [], held: 0 } } : {}),
   }

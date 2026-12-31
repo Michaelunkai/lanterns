@@ -1,92 +1,109 @@
 // Many sessions: one low line for each, so that all of them can be watched and worked at once. It has the
-// lantern, the name, how far it is, the time, the step under way, its latest words and its buttons.
-// A press on a line opens the whole card in its place, one at a time.
+// lantern, the name, a mark for every step, the time, the step under way, its latest words and its buttons.
+// Every line is as tall as any other, whatever happens in it, so nothing slips away under the pointer.
+// A press on a line opens the whole card in its place.
 import { SPIRITS, TONE, type Look, type Mood } from './figures'
 import { breadth, letters } from './letters'
 import { inWords } from './percent'
 import { runner } from './race'
+import { strip, type Mark } from './stepsview'
 
 /** From this many sessions on, lines take the place of the chart and the cards. */
 export const MANY = 4
-/** From this many columns on, the name, the bar and the texts stand side by side. */
+/** From this many columns on, the letters are drawn and the texts stand side by side. */
 const BROAD = 160
+/** From this many on, the buttons stand beside the texts. */
+const HALF = 92
 
 export type Brief = {
   id: string; title: string; kind: number; mood: Mood; pct: number
   /** The time left or the state, and what is said under it. */
   big: string; small: string; tone: string
-  /** What it does now, and its own latest words. */
-  step: string; latest: string
+  /** "Step 7 of 113: Build the parser", always. */
+  step: string
+  marks: Mark[]
+  /** What it asks, waits for or says: its own latest words where nothing else matters more. */
+  latest: string; latestTone?: string
   press: () => void
 }
-type Kit = { ui: any; T: any; L: any; c: Record<string, string>; look: Look; columns: number; letter: number; canSvg: boolean }
+type Kit = { ui: any; T: any; L: any; c: Record<string, string>; look: Look; columns: number; letter: number; canSvg: boolean; /** The room the names of all lines share, as a part of the middle. */ share?: number }
 
-/** `buttons` stand beside the line, `first` (the one press it waits for) with them, `more` (a question to answer, a failed demand) under it. */
-export function lineOf(r: Brief, buttons: any[], first: any, more: any[], { ui, T, L, c, look, columns, letter, canSvg }: Kit): any {
+const middleOf = (columns: number, letter: number) => {
+  const whole = columns * 8 - 24 - 34, side = Math.round(letter * 18.5), end = Math.round(letter * 8.8), size = Math.round(letter * 2.4)
+  return { side, end, size, middle: whole - side - end - size - 48 }
+}
+/** The longest name gets its room, as long as the marks beside it keep theirs. */
+export function shareOf(titles: string[], columns: number, letter: number): number {
+  const { middle } = middleOf(columns, letter)
+  return Math.max(0.3, Math.min(0.56, (Math.max(0, ...titles.map(t => breadth(t, letter * 1.15))) + 8) / Math.max(1, middle)))
+}
+
+export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, letter, canSvg, share = 0.42 }: Kit): any {
   const { Box, Button, Svg } = ui
-  const isBroad = columns >= BROAD && canSvg, isNarrow = columns < 44
+  const isBroad = columns >= BROAD && canSvg, isHalf = columns >= HALF, isNarrow = columns < 44
   const isAsk = r.mood === 'ask', isHold = r.mood === 'hold'
-  const color = isAsk ? TONE.ask : isHold ? TONE.hold : SPIRITS[r.kind % SPIRITS.length]!.b
-  const size = isBroad ? Math.round(letter * 2.7) : isNarrow ? 40 : 48
+  const color = isAsk ? TONE.ask : isHold ? TONE.hold : r.mood === 'done' ? TONE.done : SPIRITS[r.kind % SPIRITS.length]!.b
   const row = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', alignItems: 'center', columnGap: 'sm', ...p, children: children.filter(Boolean) })
   const col = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'column', minWidth: 0, ...p, children: children.filter(Boolean) })
-  const grow = { flexGrow: 1, flexShrink: 1 }
-  const bar = (share: number, fill: string, edge: string, key: string) => Box({ key, flexGrow: Math.max(0.01, share), flexShrink: 1, minWidth: 0, paddingY: 'xs', backgroundColor: fill, borderStyle: 'round', borderColor: edge, children: [] })
+  const grow = { flexGrow: 1, flexShrink: 1, minWidth: 0 }
+  const { side, end, size: broad, middle } = middleOf(columns, letter)
+  const size = isBroad ? broad : isNarrow ? 36 : 44
   const lantern = canSvg ? Box({ flexShrink: 0, children: [Svg({ source: runner(r.kind, r.mood, look, size), alt: `${r.title}: ${inWords(r.pct)} done`, width: size, height: size })] }) : T('◉', { color })
-  const pct = isBroad
-    ? Box({ flexShrink: 0, children: [Svg(letters(inWords(r.pct), { size: Math.round(letter * 1.2), width: breadth('99%', Math.round(letter * 1.2)), color: c.text!, end: true }))] })
-    : Box({ flexShrink: 0, children: [T(inWords(r.pct), { size: 'body', weight: 'bold', color: c.text, tabular: true })] })
-  const line = [bar(r.pct * 100, color, color, 'gone'), bar((1 - r.pct) * 100, c.line!, look === 'dark' ? c.faint! : c.line!, 'ahead')]
+  const done = r.marks.filter(x => x === 'done').length
+  const marksIn = (width: number, height: number, isFixed: boolean) => {
+    const alt = r.marks.length ? `${done} of ${r.marks.length} steps done` : 'no step list yet'
+    return Svg({ source: strip(r.marks.length ? r.marks : ['todo'], color, look, width, height), alt, ...(isFixed ? { width, height } : {}) })
+  }
+  const latestTone = r.latestTone ?? c.soft
+  // A name that has no room even in smaller letters stands whole above its line while the pointer is on it.
+  let isCut = false
 
   let head: any
   if (isBroad) {
-    // Every line has the same columns, so the eye goes straight down: names, bars, percents, times, buttons.
-    const whole = columns * 8 - 24 - 34, side = Math.round(letter * 18.5), end = Math.round(letter * 9)
-    const middle = whole - side - end - size - 48, name = Math.floor((middle * 0.43) / 8) * 8
-    const nameSize = Math.max(Math.round(letter * 0.95), Math.min(Math.round(letter * 1.25), Math.floor((letter * 1.25 * name) / Math.max(1, breadth(r.title, letter * 1.25)))))
+    // Every line has the same columns, so the eye goes straight down: names, marks, percents, times, buttons.
+    const name = Math.floor((middle * share) / 8) * 8, pctSize = Math.round(letter * 1.15), pctRoom = breadth('99%', pctSize)
+    const nameSize = Math.max(Math.round(letter * 0.95), Math.min(Math.round(letter * 1.15), Math.floor((letter * 1.15 * name) / Math.max(1, breadth(r.title, letter * 1.15)))))
+    isCut = breadth(r.title, nameSize) > name
+    const marks = Math.floor((middle - name - pctRoom - 24) / 8) * 8, step = Math.floor((middle * 0.56) / 8) * 8
     const cell = (width: number, child: any) => Box({ width: Math.floor(width / 8), flexShrink: 0, flexDirection: 'column', minWidth: 0, children: [child] })
     head = row([
       lantern,
       col([
-        row([cell(name, Svg(letters(r.title, { size: nameSize, width: name, color: c.text! }))), Box({ ...grow, minWidth: 0, flexDirection: 'row', columnGap: 'xs', children: line }), pct], { columnGap: 'md' }),
-        row([cell(name, L(r.step || ' ', { room: name, color: isAsk ? c.ask : c.text, size: 'footnote', wrap: 'truncate-end' })), r.latest !== '' && L(r.latest, { room: middle - name - 16, color: c.soft, size: 'footnote', wrap: 'truncate-end' })], { columnGap: 'md' }),
+        row([cell(name, Svg(letters(r.title, { size: nameSize, width: name, color: c.text! }))), cell(marks, marksIn(marks, Math.round(letter * 0.8), true)), Box({ flexShrink: 0, children: [Svg(letters(inWords(r.pct), { size: pctSize, width: pctRoom, color: c.text!, end: true }))] })], { columnGap: 'md' }),
+        row([cell(step, L(r.step || ' ', { room: step, color: c.text, size: 'footnote', wrap: 'truncate-end' })), L(r.latest || ' ', { room: middle - step - 16, color: latestTone, size: 'footnote', wrap: 'truncate-end' })], { columnGap: 'md' }),
       ], { ...grow, rowGap: 'xs' }),
       Box({ width: Math.ceil(end / 8), flexShrink: 0, flexDirection: 'column', alignItems: 'flex-end', children: [
         L(r.big, { room: end, end: true, size: 'heading', weight: 'bold', color: r.tone, wrap: 'truncate-end' }),
-        r.small !== '' && L(r.small, { room: end, end: true, size: 'caption', color: c.soft, wrap: 'truncate-end' }),
-      ].filter(Boolean) }),
+        L(r.small || ' ', { room: end, end: true, size: 'caption', color: c.soft, wrap: 'truncate-end' }),
+      ] }),
     ], { columnGap: 'md' })
   } else {
-    head = col([
+    const room = columns * 8 - 60 - size - (isHalf ? 366 : 0), px = isHalf ? 21 : 17
+    isCut = breadth(r.title, px) * 0.9 > room - breadth(r.big, px)
+    const texts = [
       row([
-        lantern,
-        col([
-          row([
-            Box({ ...grow, minWidth: 0, children: [T(r.title, { size: 'body', weight: 'semibold', color: c.text, wrap: 'truncate-end' })] }),
-            Box({ flexShrink: 0, children: [T(r.big, { size: 'body', weight: 'bold', color: r.tone, tabular: true })] }),
-          ]),
-          row([Box({ ...grow, minWidth: 0, flexDirection: 'row', columnGap: 'xs', children: line }), pct]),
-        ], { ...grow, rowGap: 'xs' }),
+        Box({ ...grow, children: [T(r.title, { size: 'body', weight: 'semibold', color: c.text, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) })] }),
+        Box({ flexShrink: 0, children: [T(r.big, { size: 'body', weight: 'bold', color: r.tone, tabular: true })] }),
       ]),
-      r.step !== '' && T(r.step, { size: 'footnote', color: isAsk ? c.ask : c.text, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
-      r.latest !== '' && T(r.latest, { size: 'footnote', color: c.soft, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
-    ], { rowGap: 'xs' })
+      canSvg ? row([Box({ ...grow, flexDirection: 'column', children: [marksIn(Math.max(120, room - 70), 13, false)] }), Box({ flexShrink: 0, children: [T(inWords(r.pct), { size: 'footnote', weight: 'bold', color: c.text, tabular: true })] })])
+        : T(`${'━'.repeat(Math.round(r.pct * 20))}${'─'.repeat(20 - Math.round(r.pct * 20))} ${inWords(r.pct)}`, { size: 'footnote', color }),
+    ]
+    const under = [
+      T(r.step || '\u00a0', { size: 'footnote', color: c.text, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
+      T(r.latest || '\u00a0', { size: 'footnote', color: latestTone, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
+    ]
+    head = isHalf ? row([lantern, col([...texts, ...under], { ...grow, rowGap: 'xs' })]) : col([row([lantern, col(texts, { ...grow, rowGap: 'xs' })]), ...under], { rowGap: 'xs' })
   }
-  const press = Button({ key: `card-${r.id}`, label: `${r.title}: ${inWords(r.pct)} done, ${r.big}. Show all of it`, plain: true, onPress: r.press, children: [head] })
-  const side = Math.round(letter * 18.5)
+  const press = Button({ key: `card-${r.id}`, label: `${r.title}: ${inWords(r.pct)} done, ${r.big}. ${r.step}. Show all of it`, plain: true, onPress: r.press, children: [head] })
+  const keys = Box({ flexDirection: 'row', columnGap: 'sm', children: buttons })
   return Box({
-    key: `box-${r.id}`, flexDirection: 'column', rowGap: 'xs',
+    key: `box-${r.id}`, flexDirection: 'column', rowGap: 'xs', ...(isCut ? { position: 'relative' } : {}),
     backgroundColor: isAsk ? c.askCard : isHold ? c.holdCard : c.card, borderStyle: 'round', borderColor: isAsk ? c.askLine : isHold ? c.holdLine : c.line, paddingX: 'md', paddingY: 'xs',
     children: [
-      isBroad ? row([Box({ ...grow, minWidth: 0, flexDirection: 'column', children: [press] }), col([Box({ flexDirection: 'row', columnGap: 'sm', children: buttons }), first], { width: Math.ceil(side / 8), flexShrink: 0, rowGap: 'xs' })], { columnGap: 'md' })
-        : press,
-      !isBroad && Box({ flexDirection: 'row', columnGap: 'sm', children: buttons }),
-      !isBroad && first,
-      ...more,
+      isHalf ? row([Box({ ...grow, flexDirection: 'column', children: [press] }), Box({ width: Math.ceil((isBroad ? side : 352) / 8), flexShrink: 0, flexDirection: 'column', children: [keys] })], { columnGap: 'md' }) : press,
+      !isHalf && keys,
+      // Beside the button, never in it: the app refuses a whole panel for a hidden part inside a button.
+      isCut && Box({ position: 'absolute', left: 4, top: -2, display: 'none', hover: { display: 'flex' }, backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [T(r.title, { size: 'body', weight: 'semibold', color: c.text })] }),
     ].filter(Boolean),
   })
 }
-
-/** Lines keep their place while the figures run, so none slips away under the pointer: who needs you first, then by name. */
-export const byPlace = (order: (m: Mood) => number) => (x: { mood: Mood; b: { title: string; id: string } }, y: { mood: Mood; b: { title: string; id: string } }) =>
-  order(x.mood) - order(y.mood) || x.b.title.localeCompare(y.b.title, 'en', { numeric: true }) || x.b.id.localeCompare(y.b.id)

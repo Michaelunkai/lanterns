@@ -22,7 +22,7 @@ export function cardText({ Svg, T, c, columns }: Kit) {
       const px = sizeOf(p), lines = p.wrap ? 1 : Number(p.maxLines ?? 60)
       const weight = ({ medium: 500, semibold: 600, bold: 700 } as Record<string, number>)[String(p.weight)] ?? 400
       const color = String(p.color ?? c.soft)
-      return Svg(wrapped(text, { size: px, width: room === undefined ? breadth(text, px) : Math.min(Math.max(80, room), breadth(text, px)), color: color === c.faint ? c.soft! : color, end, mid, weight }, lines))
+      return Svg(wrapped(text, { size: px, width: room === undefined ? breadth(text, px, weight) : Math.min(Math.max(80, room), breadth(text, px, weight)), color: color === c.faint ? c.soft! : color, end, mid, weight }, lines))
     },
   }
 }
