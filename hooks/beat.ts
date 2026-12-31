@@ -72,6 +72,11 @@ export type Beat = {
   told?: number
   /** The step it was last asked to cut finer because it ran long. */
   nudged?: number
+  /** All steps it was ever asked that for. */
+  nudges?: number[]
+  /** Open steps that left the list undone and have not come back, and those it has been told about. */
+  dropped?: string[]
+  droppedTold?: string[]
   /** It has been told where to keep its list when it has no task-list tool. */
   toldFile?: number
   /** Its list comes from that file: the file's time of change when it was last read. */

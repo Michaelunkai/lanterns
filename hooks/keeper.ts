@@ -123,7 +123,7 @@ export function turnBegins(seat: Seat, text: unknown, turnId: string): boolean {
   k.stoppedAt = 0
   k.isQuietCut = false
   me.go = isOurs
-    ? { ...g, n: g.n + 1, isOn: true, isTold: true, end: undefined, sent: undefined, no: undefined, check: g.check === 'due' ? 'asked' : g.check }
+    ? { ...g, n: g.n + 1, isOn: true, isTold: true, end: undefined, sent: undefined, no: undefined, check: g.check === 'due' ? 'asked' : g.check, miss: undefined }
     // You wrote, or something it waited for came in: it starts afresh.
     : { ...fresh(), done: g.done, open: openOf(me.steps), isTold: g.isTold }
   return false

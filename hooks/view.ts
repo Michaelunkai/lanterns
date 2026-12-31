@@ -1,4 +1,5 @@
 // What the panel shows. Takes plain data, returns a tree; every press is handed in.
+import { droppedLine } from './pace'
 import { reading, working, type Beat } from './beat'
 import { isOpenDemand, type Demand } from './demand'
 import { leftOf, type Due, type Left } from './due'
@@ -437,6 +438,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
       : m.revivals.get(b.id)?.no ? `${m.revivals.get(b.id)!.no}.`
       : b.isCut ? (m.keeping.isOn && b.go ? 'Cut off in the middle. It is opened again by itself.' : 'Cut off in the middle. Resume picks it up.')
+      : b.dropped?.length ? droppedLine(b.dropped.length)
       : b.next && b.state === 'rest' ? `${s.total - s.done} of ${s.total} steps left`
       : mood === 'plain' && now ? `${aside}. It goes on by itself when that ends.`
       : isBusy && now ? [time && nowLeft !== undefined ? (time.isStepOver ? `${ticking(working(b, m.now) - (now.a ?? 0))} on this step so far` : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step, ${nowLeft < 60_000 ? '' : 'about '}${left(nowLeft)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
