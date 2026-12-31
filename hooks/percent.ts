@@ -51,7 +51,12 @@ export const grewBy = (id: string, now: number): number => {
  */
 export function percentOf(b: Beat, due: Due | undefined, time: Left | undefined, now: number): number | undefined {
   if (b.state === 'done') return highs.delete(b.id), 1
-  if (!due || !time) return undefined
+  // With no countdown (at rest) the last figure stands: the plain count of ticked steps would take it back.
+  if (!due || !time) {
+    const held = highs.get(b.id), live = b.steps.filter(s => s.status !== 'skip'), ticked = live.filter(s => s.status === 'done').length
+    if (!held || held.turn !== b.turn || live.length > held.total || ticked < held.done) return undefined
+    return Math.max(held.p, Math.min(MOST, live.length ? ticked / live.length : 0))
+  }
   const { done, total, part } = stepsOf(b, time, now)
   const most = total ? Math.min(MOST, (done + PART) / total) : MOST
   const p = total ? Math.min(MOST, (done + part) / total) : share(b, due, time, now)

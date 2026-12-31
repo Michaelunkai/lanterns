@@ -8,6 +8,8 @@ export type Limit = {
   resets?: number
   /** When a source last said this figure. */
   at: number
+  /** Where this figure came from. Unset in one an earlier version saved. */
+  src?: 'app' | 'answer'
   /** Since when every source has said clearly less, which is how a limit reset early looks. */
   low?: number
 }
@@ -33,12 +35,12 @@ export function fromApp(answer: any, now: number): Limit[] {
     const label = String(x?.label ?? '')
     const kind = /week|7[ -]?day|seven/i.test(label) ? (/·/.test(label) && !/all/i.test(label) ? '' : 'seven_day') : /\b(5|five)[ -]?h|session/i.test(label) ? 'five_hour' : ''
     if (kind === '' || typeof x.percentUsed !== 'number' || out.some(l => l.kind === kind)) continue
-    out.push({ kind, pct: x.percentUsed, ...(Date.parse(x.resetsAt) ? { resets: Date.parse(x.resetsAt) } : {}), at: now })
+    out.push({ kind, pct: x.percentUsed, ...(Date.parse(x.resetsAt) ? { resets: Date.parse(x.resetsAt) } : {}), at: now, src: 'app' })
   }
   return out
 }
 export function fromAnswer(list: any[], now: number): Limit[] {
-  return list.filter(x => typeof x?.percentUsed === 'number').map(x => ({ kind: String(x.kind), pct: x.percentUsed, ...(Date.parse(x.resetsAt) ? { resets: Date.parse(x.resetsAt) } : {}), at: now }))
+  return list.filter(x => typeof x?.percentUsed === 'number').map(x => ({ kind: String(x.kind), pct: x.percentUsed, ...(Date.parse(x.resetsAt) ? { resets: Date.parse(x.resetsAt) } : {}), at: now, src: 'answer' }))
 }
 
 /** Within one window use only grows, so the higher figure is the newer one, whoever says it and in whatever order they arrive. */

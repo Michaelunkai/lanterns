@@ -25,6 +25,9 @@ import { newest, soon } from './linefile'
 import { enter, hasPlace, isRunning, leaves, newState as newLine, press as pressLine, takes, tick as tickLine, type Desk, type LinePress } from './line'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
+import { priced, spend } from './spent'
+import { noteTool, trackJobs } from './trail'
+import { KEY as DAY, logDay, today, type DayLog } from './daylog'
 import { pastReader, voiceOf } from './past'
 import { steady as unraised } from './steady'
 import { askedOf, learnTalk } from './talks'
@@ -108,6 +111,7 @@ let alive = 0
 let isSlow = false
 let obeys = 0
 let limits: Limit[] = []
+let dayLog: DayLog | undefined
 let asking: Asking | undefined
 /** What each stopped session needs from you, the answers pressed here, and the ones half made. */
 let needs = new Map<string, Need[]>()
@@ -238,6 +242,7 @@ async function save($: any, isUrgent = true) {
   me.isMid = turnId !== undefined
   me.app = `${VERSION}@${loadedAt}`
   me.jobs = jobs.size > 0 ? [...jobs.values()].slice(0, 3).map(j => j.what.replace(/\s+/g, ' ').slice(0, 60)) : undefined
+  me.trail = trackJobs(me.trail, jobs, now)
   try {
     await put($, 's:' + me.id, me)
     await keep($)
@@ -2267,6 +2272,7 @@ function jsonIn(r: unknown, openMark: '[' | '{'): any {
 async function readBeats($: any) {
   const now = await $.clock.now()
   readAt = now
+  dayLog = (await take($, DAY).catch(() => dayLog)) as DayLog | undefined
   const keys = ((await keysIn($)) as string[]).filter(k => k.startsWith('s:'))
   const all = await Promise.all(keys.map(k => take($, k) as Promise<Beat | undefined>))
   const out: Beat[] = []
@@ -2397,6 +2403,7 @@ async function readApp($: any) {
 }
 /** An archived or deleted session leaves nothing here that could bring its card back. */
 async function forget($: any, lid: string) {
+  await logDay($, [...beats, me].filter(b => b?.lid === lid), 'archived')
   for (const b of beats.filter(b => b.lid === lid && b.id !== me?.id)) for (const k of ['s:', 'p:', 'c:']) await drop($, k + b.id)
   await drop($, 'l:' + lid)
   beats = beats.filter(b => b.lid !== lid || b.id === me?.id)
@@ -2776,7 +2783,7 @@ function modelNow(now: number): Model {
   // Demands for a session that has left the panel are shown until you have seen them.
   const all = me ? [me, ...beatsAll()] : beatsAll()
   const lost = [...demands].filter(([id]) => !beats.some(b => b.id === id)).flatMap(([id, l]) => l.filter(d => d.state === 'failed' || d.isUnsure || (isDue(d, now) && now - d.at > 15_000)).map(d => ({ id, d, isThere: all.some(b => b.id === id && now - b.at < STALE) })))
-  return { ...common, orders, asks, demands, lost, beats, learned, limits, self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos', keeping: { isOn: keeper.isOn, cost: keeper.cost }, revivals, line: queue.line }
+  return { ...common, orders, asks, demands, lost, beats, learned, limits, day: today(dayLog, now), self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos', keeping: { isOn: keeper.isOn, cost: keeper.cost }, revivals, line: queue.line }
 }
 
 async function catchUp($: any, cwd: string) {
@@ -3036,6 +3043,7 @@ export const register: Register = (on: any) => {
       if (turnId !== undefined && !me.hold && !me.handoff) me.isCut = true
       // A conversation you cleared is over, and nothing of it goes on in the next one.
       if (e.reason === 'clear') Object.assign(me, { isCut: undefined, go: undefined, next: undefined, steps: [], first: 0, state: 'rest' })
+      if (e.reason === 'clear') me.spent = undefined
       if (me.state !== 'done' && me.state !== 'hold') me.state = 'rest'
       me.helpers = 0
       await save($)
@@ -3212,6 +3220,7 @@ export const register: Register = (on: any) => {
         await costs($, keeper, me, e.index, r?.usage).catch((err: unknown) => log($, 'cost: ' + String(err)))
         try {
           await heard($, r?.answer, r?.usage)
+          me.spent = spend(me.spent, r?.usage, await $.clock.now())
           const answered = r?.usage?.model
           if (parseable(answered) && !isSame(answered, me?.model)) ranOn($, { ...x, index: 0 }, answered)
         } catch {
@@ -3223,6 +3232,7 @@ export const register: Register = (on: any) => {
     }
     const r2: any = yield* next(e)
     if (r2?.usage) await readLimits($)
+    if (me && r2?.usage) me.spent = spend(me.spent, r2.usage, await $.clock.now().catch(() => beatAt))
     return r2
   })
   // The app says when a limit has moved.
@@ -3274,6 +3284,7 @@ export const register: Register = (on: any) => {
       // runs, and every call of the old copy then fails. Whatever goes wrong below, the result goes back.
       try {
       if (act && (r?.deny || r?.isError)) act.isNo = true
+      if (!r?.deny) me.trail = noteTool(me.trail, e.tool, e, r?.isError === true, await $.clock.now())
       if (!isPlanTool(e.tool) && !(isHeld && !isLet)) acted(keeper, r)
       // Asked once, beside a result it reads anyway: it interrupts nothing.
       if (isMain && isFine && (me.told === undefined || me.toldFile === undefined) && commandTurn === undefined && !me.handoff && r && !r.deny) {
@@ -3432,6 +3443,7 @@ export const register: Register = (on: any) => {
       try {
         const u = await $.session.usage()
         me.ctx = u.context?.percent
+        me.spent = priced(me.spent, u.cost, now)
         me.limits = undefined
         await readLimits($, u.rateLimits)
       } catch {
@@ -3439,6 +3451,7 @@ export const register: Register = (on: any) => {
       }
       await keepGoing($, seatOf($)).catch((err: unknown) => log($, 'going on: ' + String(err)))
       await save($)
+      if (me.state === 'done') await logDay($, [me], 'finished')
       const spent = me.ms - me.turn
       // A small one is often done without a step of its own: its reply is over, and so is it.
       if (e.reason === 'answer' && !isAsk) for (const d of demands.get(me.id) ?? []) if (d.state === 'taken' && (!takenIn.has(d.id) || takenIn.get(d.id) === e.turnId)) await editDemand($, d.id, asRead(d, x => ({ ...x, state: 'done', since: now })))

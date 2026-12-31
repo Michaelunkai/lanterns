@@ -4,6 +4,8 @@ import type { Due } from './due'
 import type { Want } from './models'
 import type { Hold } from './pause'
 import type { Going, Next } from './going'
+import type { Spent } from './spent'
+import type { Trail } from './trail'
 
 /** What each session writes about itself to the mod's own store on this computer. */
 export type Beat = {
@@ -85,6 +87,10 @@ export type Beat = {
   says?: { at: number; text: string }[]
   ctx?: number
   limits?: { kind: string; pct: number }[]
+  /** Tokens and cost so far. */
+  spent?: Spent
+  /** Files written, last commands and background jobs, kept short. */
+  trail?: Trail
 }
 
 export type Act = { what: string; ms?: number; isNo?: boolean }
