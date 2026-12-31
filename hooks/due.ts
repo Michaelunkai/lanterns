@@ -13,6 +13,8 @@ export type Due = {
   kind: 'list' | 'reply' | 'jobs'
   /** The clock's reading when all of it should be over. The clock stands still while the session waits or is paused. */
   end: number
+  /** The reading when the timed work began, where that is not the start of the reply or of the list. */
+  from?: number
   /** The step under way and the reading when it should be over. */
   now?: { id: number; end: number }
   /** Time set aside for each coming step. */

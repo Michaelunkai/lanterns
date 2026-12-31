@@ -1,0 +1,334 @@
+From bed04802ddbec85fe1d9f7a7b72f6ec4c22c3e48 Mon Sep 17 00:00:00 2001
+From: Lanterns <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 16:08:27 +0000
+Subject: [PATCH] Limits: the app's own figure, asked for by one panel for all
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CONTRIBUTING.md     |  2 +-
+ README.md           |  2 +-
+ bench/limits.sim.ts | 65 +++++++++++++++++++++++++++++++++++++++++++
+ bench/world.ts      |  3 ++
+ hooks/limits.ts     | 68 +++++++++++++++++++++++++++++++++++++++++++++
+ hooks/register.ts   | 54 ++++++++++++++++++++---------------
+ hooks/view.ts       |  2 +-
+ 7 files changed, 170 insertions(+), 26 deletions(-)
+ create mode 100644 bench/limits.sim.ts
+ create mode 100644 hooks/limits.ts
+
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 6d45e7e..3337bd9 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -15,4 +15,4 @@ To keep it so:
+ 7. **Installed copies update themselves** from the signed release on `main` (`hooks/update.ts`): signed, checked file by file, swapped in one move, taken back if it does not load. The files are `release/latest.json` and `release/lanterns.json`, made by `release/sign.mjs` with the private key, which never goes into the repo. A change to the entry's place, to `PLACES` or to `KEY` cuts installed copies off.
+ 8. **Release with `release/build.sh`.** It runs `release/check-live.sh`, which fails an update that would need a restart. Do not go round it.
+ 
+-Tests: `bun test ./bench/pause.sim.ts ./bench/live.sim.ts`, `bun bench/adds.ts 300`, and `claude plugin validate .`
++Tests: `bun test ./bench/pause.sim.ts ./bench/live.sim.ts ./bench/limits.sim.ts`, `bun bench/adds.ts 300`, and `claude plugin validate .`
+diff --git a/README.md b/README.md
+index 2608715..38890ca 100644
+--- a/README.md
++++ b/README.md
+@@ -96,7 +96,7 @@ Every update has to take effect in running sessions, with no restart. [CONTRIBUT
+ 
+ ## What each card shows
+ 
+-The last five messages the session wrote in its own chat, newest first, in its own words. Press the card to read them whole. Your weekly and 5-hour limits stand at the top, with how much is used and left: the newest figure any session has heard from the server, which sends one with each answer. All of it is read on this computer and uses no tokens.
++The last five messages the session wrote in its own chat, newest first, in its own words. Press the card to read them whole. Your weekly and 5-hour limits stand at the top, with how much is used and left: the figure the app itself shows, asked of it every 15 seconds while something runs and every minute otherwise, by one session for all, and every figure that comes with an answer of any session. The higher one counts, since use only grows until the limit resets. When the app does not answer, it is asked less often and the panel says how old the figure is. None of this uses tokens.
+ 
+ ## How the time left works
+ 
+diff --git a/bench/limits.sim.ts b/bench/limits.sim.ts
+new file mode 100644
+index 0000000..a671be1
+--- /dev/null
++++ b/bench/limits.sim.ts
+@@ -0,0 +1,65 @@
++// The limits at the top of the panel: which figure counts, how soon a change shows in every open panel, and what a refusal does.
++import { expect, test } from 'bun:test'
++import { merged, type Limit } from '../hooks/limits'
++import { World } from './world'
++
++const iso = (t: number) => new Date(t).toISOString()
++const weekly = (w: World, pct: () => number, resets = w.now + 4e8) => () => [{ label: 'Weekly · all models', percentUsed: pct(), resetsAt: iso(resets), resetsIn: '4d 5h' }, { label: 'Weekly · Other', percentUsed: 12, resetsAt: iso(resets) }]
++const busy = async (w: World, id: string) => { const p = await w.boot(id); void p.say('Go'); await w.advance(1000); await p.tool('TodoWrite', { todos: [{ content: 'Do it', status: 'in_progress' }, { content: 'Then this', status: 'pending' }] }); return p }
++
++test('the app shows a point more than the answers carry: the app\'s figure stands, and an answer never takes it back', async () => {
++  const w = new World(); const resets = w.now + 4e8; w.usage = weekly(w, () => 26, resets)
++  const panel = await w.boot('panel'); const a = await busy(w, 'a'); a.limits = [{ kind: 'seven_day', percentUsed: 25, resetsAt: iso(resets) }]
++  await w.advance(3000); expect(await panel.text()).toContain('26% used, 74% left')
++  for (let i = 0; i < 40; i++) { await a.speak('On it'); await w.advance(20_000); const t = await panel.text(); expect(t).toContain('26% used, 74% left'); expect(t).not.toContain('last checked') }
++})
++test('how long a change takes to show, in every open panel, with an app that needs 2 seconds to answer', async () => {
++  const w = new World(); let pct = 20; w.usage = weekly(w, () => pct); w.usageMs = 2000
++  const panels = [await w.boot('panel'), await w.boot('p2'), await w.boot('p3')]; await busy(w, 'a'); await w.advance(20_000)
++  const took: number[] = []; let seed = 7
++  for (let i = 0; i < 40; i++) {
++    seed = (seed * 16807) % 2147483647; await w.advance(20_000 + (seed % 30_000)); pct++; const at = w.now
++    for (const p of panels) p.saw = undefined
++    while (panels.some(p => p.saw === undefined)) { await w.advance(250); for (const p of panels) if (p.saw === undefined && (await p.text()).includes(`${pct}% used`)) p.saw = w.now - at; if (w.now - at > 120_000) throw new Error('never') }
++    took.push(Math.max(...panels.map(p => p.saw)))
++  }
++  took.sort((x, y) => x - y); console.log(`a change in the app shows in all of 3 panels after ${took[20]! / 1000} s at the middle, ${took.at(-1)! / 1000} s at most`)
++  expect(took.at(-1)!).toBeLessThanOrEqual(21_000)
++}, 60_000)
++test('one panel asks for all of them, less often once nothing runs', async () => {
++  const w = new World(); w.usage = weekly(w, () => 30); for (const id of ['panel', 'p2', 'p3', 'p4']) await w.boot(id); const a = await busy(w, 'a')
++  await w.advance(30_000); w.usageBy = []; await w.advance(600_000); const n = w.usageBy.length; expect(n).toBeGreaterThan(30); expect(n).toBeLessThanOrEqual(41)
++  await a.finish('Done.'); await w.advance(60_000); w.usageBy = []; await w.advance(600_000); expect(w.usageBy.length).toBeLessThanOrEqual(11); expect(w.usageBy.length).toBeGreaterThan(8)
++}, 60_000)
++test('an app that refuses is asked ever less, the answers still count, an old figure says its age, and it recovers', async () => {
++  const w = new World(); const resets = w.now + 4e8; w.usage = weekly(w, () => 40, resets); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(20_000)
++  w.usage = 'rate limited'; w.usageBy = []; await w.advance(1_200_000); expect(w.usageBy.length).toBeLessThan(10)
++  let t = await panel.text(); expect(t).toContain('40% used'); expect(t).toMatch(/last checked \d+ min ago/)
++  a.limits = [{ kind: 'seven_day', percentUsed: 42, resetsAt: iso(resets) }]; await a.speak('More'); await w.advance(1500); t = await panel.text(); expect(t).toContain('42% used'); expect(t).not.toContain('last checked')
++  w.usage = weekly(w, () => 43, resets); await w.advance(660_000); expect(await panel.text()).toContain('43% used'); w.usageBy = []; await w.advance(1_800_000); expect(w.usageBy.length).toBeGreaterThan(60)
++}, 60_000)
++test('the panel that was asking is closed in the middle of it: another takes over', async () => {
++  const w = new World(); let pct = 50; w.usage = weekly(w, () => pct); w.usageMs = 3000; await w.boot('panel'); const p2 = await w.boot('p2'); await busy(w, 'a'); await w.advance(20_000)
++  while (w.store.get('limask')!.v.next - w.now < 40_000) await w.advance(200)
++  w.procs.get(w.usageBy.at(-1)!)!.kill(); pct = 51; const left = [...w.procs.values()].find(p => p.alive && (p.id === 'panel' || p.id === 'p2')); void p2; await w.advance(50_000); expect(await left.text()).toContain('51% used')
++}, 60_000)
++test('the window begins anew: the new figure is asked for at once and the old one is gone', async () => {
++  const w = new World(); const end = w.now + 300_000; w.usage = () => (w.now < end ? weekly(w, () => 91, end)() : weekly(w, () => 0, end + 6e8)()); const panel = await w.boot('panel'); await w.advance(290_000); expect(await panel.text()).toContain('91% used')
++  await w.advance(13_000); expect(await panel.text()).toContain('0% used, 100% left')
++}, 60_000)
++test('the 5-hour limit goes the same way, and one model\'s own week is not taken for the whole', async () => {
++  const w = new World(); const r = iso(w.now + 9e6); w.usage = () => [{ label: '5-hour limit', percentUsed: 61, resetsAt: r }, { label: 'Weekly · Other', percentUsed: 99, resetsAt: r }, { label: 'Weekly · all models', percentUsed: 7, resetsAt: r }]
++  const panel = await w.boot('panel'); await w.advance(3000); const t = await panel.text(); expect(t).toContain('61% used, 39% left'); expect(t).toContain('7% used, 93% left'); expect(t).not.toContain('99%')
++})
++test('no older figure ever wins, in any order; a limit reset early does come down', () => {
++  const R = 1e12; const l = (pct: number, at: number, resets = R): Limit => ({ kind: 'seven_day', pct, at, resets })
++  let seed = 3; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
++  for (let k = 0; k < 2000; k++) {
++    // A figure that grows; sources lag by up to 100 s and cut to whole percents.
++    let have: Limit[] = [], best = 0
++    for (let t = 0; t < 3_000_000; t += 1 + rnd() * 60_000) { const seen = 10 + Math.max(0, t - rnd() * 100_000) / 100_000; const pct = rnd() < 0.5 ? Math.floor(seen) : Math.round(seen); have = merged(have, [l(pct, t)]); best = Math.max(best, pct); if (have[0]!.pct !== best) throw new Error(`${have[0]!.pct} for ${best}`) }
++  }
++  let x = merged([], [l(80, 0)]); x = merged(x, [l(3, 10_000)]); expect(x[0]!.pct).toBe(80); x = merged(x, [l(80, 20_000)]); x = merged(x, [l(3, 100_000)]); x = merged(x, [l(3, 250_000)]); expect(x[0]!.pct).toBe(80); x = merged(x, [l(4, 290_000)]); expect(x[0]!.pct).toBe(4)
++  // The figure of a window that is over says nothing about this one.
++  expect(merged([l(5, 0, R)], [l(95, 9, R - 6e8)])[0]!.pct).toBe(5); expect(merged([l(95, 0, R)], [l(1, 9, R + 6e8)])[0]!.pct).toBe(1)
++})
+diff --git a/bench/world.ts b/bench/world.ts
+index 011cb2a..1ab7349 100644
+--- a/bench/world.ts
++++ b/bench/world.ts
+@@ -5,6 +5,8 @@ let n = 0
+ export type Opt = { stubborn?: number; lid?: string; noSelf?: boolean; isDeaf?: boolean }
+ export class World {
+   now = Date.parse('2026-12-31T12:00:00Z'); timers: any[] = []; store = new Map<string, { v: any; n: number }>(); procs = new Map<string, any>(); toasts: string[] = []; refuse = false
++  /** The app's own figures for your limits: a list of windows, or its refusal. */
++  usage: (() => any[]) | string | undefined = undefined; usageMs = 0; usageBy: string[] = []
+   async advance(ms: number) {
+     const end = this.now + ms
+     for (;;) {
+@@ -99,6 +101,7 @@ export class World {
+           x.isArchived = true; w.archived.push(x.id); if (x.kill && x.alive) void w.archive(x.id)
+           return say('Archived')
+         }
++        if (a.tool.endsWith('get_usage')) { w.usageBy.push(id); const u = w.usage; if (w.usageMs) await new Promise<void>(r => timer(w.usageMs, r)); return u === undefined ? say('Tool not found', true) : typeof u === 'string' ? { deny: u } : say(JSON.stringify({ plan: { status: 'ok', plan: 'Max', windows: u() }, context: { session: 'self', percentUsed: 17 } }, null, 2)) }
+         if (a.tool.endsWith('list_sessions')) {
+           if (w.listsLeft-- <= 0) return { deny: 'the app is busy' }
+           const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, Math.min(w.page, a.limit ?? 20))
+diff --git a/hooks/limits.ts b/hooks/limits.ts
+new file mode 100644
+index 0000000..021bfa5
+--- /dev/null
++++ b/hooks/limits.ts
+@@ -0,0 +1,68 @@
++// Your plan's limits: one shared figure for each, the furthest any source has seen in the present window.
++// Two sources, neither costs a token. The figure that comes with every answer is cut down to a whole percent
++// on the way, so it can stand a point under the app's for most of that point. The app's own figure is the one
++// you see there, so it is asked for it, by one session for all.
++export type Limit = {
++  kind: string
++  pct: number
++  resets?: number
++  /** When a source last said this figure. */
++  at: number
++  /** Since when every source has said clearly less, which is how a limit reset early looks. */
++  low?: number
++}
++/** When the app is asked next, by whichever open panel gets there first. */
++export type Asking = { next: number; pace: number; at?: number; ok?: number; took?: number; no?: string }
++
++/** While something runs, and while nothing does. */
++const PACE = 15_000
++const IDLE = 60_000
++/** A session that vanished while asking holds the others up no longer than this. */
++export const TURN = 45_000
++
++/** The app's answer as limits: the whole week and the 5 hours, not the week of one model alone. */
++export function fromApp(answer: any, now: number): Limit[] {
++  const list = answer?.plan?.windows
++  if (!Array.isArray(list)) return []
++  const out: Limit[] = []
++  for (const x of list) {
++    const label = String(x?.label ?? '')
++    const kind = /week|7[ -]?day|seven/i.test(label) ? (/·/.test(label) && !/all/i.test(label) ? '' : 'seven_day') : /\b(5|five)[ -]?h|session/i.test(label) ? 'five_hour' : ''
++    if (kind === '' || typeof x.percentUsed !== 'number' || out.some(l => l.kind === kind)) continue
++    out.push({ kind, pct: x.percentUsed, ...(Date.parse(x.resetsAt) ? { resets: Date.parse(x.resetsAt) } : {}), at: now })
++  }
++  return out
++}
++export function fromAnswer(list: any[], now: number): Limit[] {
++  return list.filter(x => typeof x?.percentUsed === 'number').map(x => ({ kind: String(x.kind), pct: x.percentUsed, ...(Date.parse(x.resetsAt) ? { resets: Date.parse(x.resetsAt) } : {}), at: now }))
++}
++
++/** Within one window use only grows, so the higher figure is the newer one, whoever says it and in whatever order they arrive. */
++export function merged(old: Limit[], heard: Limit[]): Limit[] {
++  const next = [...old]
++  for (const l of heard) {
++    const i = next.findIndex(o => o.kind === l.kind)
++    const o = next[i]
++    if (!o) {
++      next.push(l)
++      continue
++    }
++    const isAnew = (l.resets ?? 0) > (o.resets ?? 0) + 60_000 || (o.resets !== undefined && o.resets <= l.at && l.resets === undefined)
++    const isPast = o.resets !== undefined && l.resets !== undefined && l.resets < o.resets - 60_000
++    if (isAnew) next[i] = l
++    else if (isPast) continue
++    else if (l.pct >= o.pct) next[i] = l
++    // A point less is only the cut to whole percents. Clearly less, and nobody has said more for a while: the limit was reset early.
++    else if (l.pct < o.pct - 1) next[i] = o.low !== undefined && o.low > o.at && l.at - o.low >= 180_000 ? l : { ...o, low: o.low !== undefined && o.low > o.at ? o.low : l.at }
++  }
++  return next
++}
++
++/** When to ask again. A slow or refusing app is asked less often, and more often again as it answers. */
++export function after(a: Asking | undefined, now: number, took: number, isBusy: boolean, no?: string): Asking {
++  const pace = no === undefined ? Math.max(PACE, (a?.pace ?? PACE) / 3) : Math.min(300_000, Math.max(30_000, (a?.pace ?? PACE) * 2))
++  const wait = Math.max(pace, took * 3, isBusy ? 0 : IDLE)
++  return { next: now + wait, pace, at: now, took, ok: no === undefined ? now : a?.ok, ...(no === undefined ? {} : { no }) }
++}
++/** A window that has just begun anew is asked for at once. */
++export const isTurned = (list: Limit[], a: Asking | undefined, now: number) => a?.no === undefined && list.some(l => l.resets !== undefined && l.resets <= now && l.resets > (a?.at ?? 0))
+diff --git a/hooks/register.ts b/hooks/register.ts
+index 6ca937c..5df4c74 100644
+--- a/hooks/register.ts
++++ b/hooks/register.ts
+@@ -11,7 +11,8 @@ import { again, byAge, demandText, FINE_STEPS, firstFigure, isDue, isKept, isKey
+ import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
+ import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
+ import { applyTool, isPlanTool } from './plan'
+-import { isBroken, noted, PARTS, wordFor, type Proof } from './proof'
++import { after, fromAnswer, fromApp, isTurned, merged, TURN, type Asking, type Limit } from './limits'
++import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
+ import { clock, doing } from './words'
+ import { draw, type Model } from './view'
+ import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
+@@ -51,7 +52,6 @@ let isShown = false
+ let isAuto = true
+ let setting: Promise<void> | undefined
+ /** What this session's copy hands to the next one when an update loads in the middle of its work. */
+-export type Limit = { kind: string; pct: number; resets?: number; at: number }
+ type Live = {
+   /** The process it ran in, by a mark in that process's own environment. */
+   proc: string; run: string; turnId?: string; commandTurn?: string; isLet: boolean; isShown: boolean; isSummed: boolean; open: string; carry: string; handingAt: number
+@@ -83,6 +83,7 @@ let wokeAt = 0
+ let slept = 0
+ let beatAt = 0
+ let limits: Limit[] = []
++let asking: Asking | undefined
+ /** Sessions being archived, by card, and the sweep over all that do not run. */
+ const archiving = new Map<string, number>()
+ let sweeping: { done: number; of: number } | undefined
+@@ -322,7 +323,7 @@ async function report($: any): Promise<string> {
+     `4-6 minutes: ${cards.filter(b => b.due).length} of ${cards.length} cards have a clock, ${low} below their own steps; learned from ${learned.steps.length} steps, ${learned.turns.length} replies`,
+     `18 model known on ${cards.filter(b => b.model).length}, effort on ${cards.filter(b => b.effort).length} of ${cards.length}`,
+     `24 messages shown on ${n('said-') || cards.filter(b => b.says?.length).length} of ${cards.length} cards`,
+-    `25-26 weekly limit: ${wk ? `${wk.pct}% used, heard ${ago(wk.at)}, reset time ${wk.resets ? 'known' : 'missing'}` : 'no figure yet'}`,
++    `25-26 weekly limit: ${wk ? `${wk.pct}% used, heard ${ago(wk.at)}, reset time ${wk.resets ? 'known' : 'missing'}` : 'no figure yet'}; the app's own: ${!asking ? 'not asked yet' : asking.no ? `no answer ${ago(asking.at)} (${asking.no}), last one ${ago(asking.ok)}` : `asked ${ago(asking.at)}, took ${((asking.took ?? 0) / 1000).toFixed(1)}s, again every ${Math.round(asking.pace / 1000)}s`}`,
+     ...PARTS.map(([no, part, name]) => `${no} ${name}: ${wordFor(proof[part], clock)}`),
+     `cards: ${cards.map(b => `${b.state}${b.steps.length ? ` ${b.steps.filter(x => x.status === 'done').length}/${b.steps.length}` : ' no list'}${b.jobs?.length ? ` jobs ${b.jobs.length}` : ''} v${b.app?.split('@')[0] ?? 'none'}`).join('; ') || 'none'}`,
+     `app: ${(w.rows ?? []).filter(isAtWork).length} at work of ${(w.rows ?? []).length} open; records ${w.beats.length}, off the panel ${w.beats.filter(b => !ids.has(b.id)).length}; own id ${me?.lid ? 'known' : 'missing'}; demands ${[...demands.values()].flat().map(d => d.state).join(' ') || 'none'}`,
+@@ -437,29 +438,35 @@ async function heard($: any, answer: unknown, usage: unknown) {
+   }
+   if (usage) await readLimits($).catch((err: unknown) => log($, String(err)))
+ }
+-/** The figures the server sent with an answer, of whichever session heard them last. A session that has heard nothing new changes nothing. */
+-let limitsSeen = ''
++/** The figures that came with an answer. Each session adds what it heard to the one record all of them share. */
+ async function readLimits($: any, given?: any[]) {
+   const got = given ?? (await $.session.usage().catch(() => undefined))?.rateLimits
+-  if (!Array.isArray(got) || got.length === 0) return
+-  const now = await $.clock.now()
+-  const key = JSON.stringify(got)
+-  const isNews = key !== limitsSeen
+-  limitsSeen = key
+-  const c = await $.store.get('lim', { isVersioned: true })
+-  const next = [...((c?.value as Limit[] | undefined) ?? [])]
+-  for (const x of got) {
+-    if (typeof x?.percentUsed !== 'number') continue
+-    const l: Limit = { kind: String(x.kind), pct: x.percentUsed, ...(Date.parse(x.resetsAt) ? { resets: Date.parse(x.resetsAt) } : {}), at: now }
+-    const i = next.findIndex(o => o.kind === l.kind)
+-    if (i < 0) next.push(l)
+-    // Within one window use only grows, so a lower figure is an older one, unless the window has begun anew.
+-    else if (l.pct >= next[i]!.pct || (l.resets ?? 0) > (next[i]!.resets ?? 0) + 60_000 || (isNews && now - next[i]!.at > 600_000)) next[i] = l
+-  }
+-  limits = next
+-  if ((await $.store.set('lim', next, { ifVersion: c?.version ?? 0 }))?.isSet === false) limitsSeen = ''
++  if (Array.isArray(got) && got.length > 0) await addLimits($, fromAnswer(got, await $.clock.now()))
++}
++async function addLimits($: any, heard: Limit[]) {
++  if (heard.length === 0) return
++  // Two sessions may write at once: the second reads again, so neither figure is lost.
++  for (let i = 0; i < 5; i++) {
++    const c = await $.store.get('lim', { isVersioned: true })
++    limits = merged((c?.value as Limit[] | undefined) ?? [], heard)
++    if ((await $.store.set('lim', limits, { ifVersion: c?.version ?? 0 }))?.isSet !== false) break
++  }
+   $.ui.invalidate('ui.render')
+ }
++/** Asks the app for the figure it shows itself. One open panel does it for all, whichever comes first. */
++async function askLimits($: any, now: number) {
++  const c = await $.store.get('limask', { isVersioned: true })
++  const a = c?.value as Asking | undefined
++  asking = a
++  if (a && now < a.next && !isTurned(limits, a, now)) return
++  if ((await $.store.set('limask', { pace: 0, ...a, at: now, next: now + TURN }, { ifVersion: c?.version ?? 0 }))?.isSet === false) return
++  const r = await $.tool.call({ tool: APP + 'get_usage' }).catch((err: unknown) => ({ deny: String(err) }))
++  const t = await $.clock.now()
++  const heard = r?.deny || r?.isError ? [] : fromApp(jsonIn(r, '{'), t)
++  await addLimits($, heard)
++  asking = after(a, t, t - now, beats.some(b => b.state === 'work'), heard.length > 0 ? undefined : plain(String(r?.deny ?? jsonIn(r, '{')?.plan?.status ?? 'no figure in the answer')))
++  await $.store.set('limask', asking)
++}
+ 
+ // ---------- the countdown ----------
+ 
+@@ -2188,6 +2195,7 @@ async function begin($: any) {
+     if (me && !me.lid && t - askedAt > 5000) void readApp($).catch((err: unknown) => log($, String(err)))
+     if (!isShown) return
+     if (demoSince === 0 && t - readAt >= 900) await readBeats($)
++    if (demoSince === 0) void askLimits($, t).catch((err: unknown) => log($, 'limits: ' + String(err)))
+     if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))
+     $.ui.invalidate('ui.render')
+   })
+@@ -2349,7 +2357,7 @@ export const register: Register = (on: any) => {
+   })
+   // The app says when a limit has moved.
+   on('session.measure', async ($: any, e: any, next: any) => {
+-    if (Array.isArray(e.rateLimits)) await readLimits($, e.rateLimits).catch((err: unknown) => log($, String(err)))
++    if (Array.isArray(e.rateLimits) && (e.changed?.includes('rateLimits') ?? true)) await readLimits($, e.rateLimits).catch((err: unknown) => log($, String(err)))
+     return next(e)
+   })
+ 
+diff --git a/hooks/view.ts b/hooks/view.ts
+index 4c2c255..522c88f 100644
+--- a/hooks/view.ts
++++ b/hooks/view.ts
+@@ -555,7 +555,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
+     const used = Math.round(l.pct)
+     const age = m.now - l.at
+     const note = isAnew ? `began anew at ${day(l.resets!)}; the new figure comes with the next answer`
+-      : [l.resets ? `resets ${l.resets - m.now < 20 * 3_600_000 ? clock(l.resets) : day(l.resets)}` : '', age > 60_000 ? `heard ${left(age)} ago` : ''].filter(Boolean).join(', ')
++      : [l.resets ? `resets ${l.resets - m.now < 20 * 3_600_000 ? clock(l.resets) : day(l.resets)}` : '', age > 150_000 ? `last checked ${left(age)} ago` : ''].filter(Boolean).join(', ')
+     return col([
+       row([T(names[l.kind]!, { size: 'caption', weight: 'semibold', color: c.text }), T(isAnew ? '' : `${used}% used, ${Math.max(0, 100 - used)}% left`, { size: 'caption', color: used >= 85 ? c.slow : c.text, tabular: true })], { justifyContent: 'space-between' }),
+       canSvg && Svg({ source: gauge(isAnew ? 0 : l.pct / 100, used >= 85 ? '#F5794E' : SPIRITS[4]!.b, m.look, Math.round(isNarrow ? px - 40 : px / 2 - 40)), alt: `${used}% used` }),
+-- 
+2.43.0
+

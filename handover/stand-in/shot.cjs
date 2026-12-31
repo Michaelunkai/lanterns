@@ -1,0 +1,2 @@
+const { chromium: pw } = require('playwright')
+;(async()=>{const c=(await import('@sparticuz/chromium')).default;const [,,html,out,w,h,scale]=process.argv;const b=await pw.launch({executablePath:await c.executablePath(),args:c.args,headless:true});const p=await b.newPage({viewport:{width:+w,height:+h},deviceScaleFactor:+(scale||2)});await p.goto('file://'+html);await p.waitForTimeout(1300);await p.screenshot({path:out,fullPage:true});await b.close()})()

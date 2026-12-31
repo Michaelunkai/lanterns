@@ -12,9 +12,11 @@ import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choi
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
 import { applyTool, isPlanTool } from './plan'
 import { easel, faceKey, FRESH, hang, isOwn, LOOKED, touchKey, wishKey, type Face, type Touch, type Wish } from './relay'
-import { isBroken, noted, PARTS, wordFor, type Proof } from './proof'
+import { after, fromAnswer, fromApp, isTurned, merged, TURN, type Asking, type Limit } from './limits'
+import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
 import { draw, type Acts, type Model } from './view'
+import { isQuick } from './race'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
 import { appId, isApp, isAtWork, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
@@ -52,7 +54,6 @@ let isShown = false
 let isAuto = true
 let setting: Promise<void> | undefined
 /** What this session's copy hands to the next one when an update loads in the middle of its work. */
-export type Limit = { kind: string; pct: number; resets?: number; at: number }
 type Live = {
   /** The process it ran in, by a mark in that process's own environment. */
   proc: string; run: string; turnId?: string; commandTurn?: string; isLet: boolean; isShown: boolean; isSummed: boolean; open: string; carry: string; handingAt: number
@@ -84,6 +85,7 @@ let wokeAt = 0
 let slept = 0
 let beatAt = 0
 let limits: Limit[] = []
+let asking: Asking | undefined
 /** Sessions being archived, by card, and the sweep over all that do not run. */
 const archiving = new Map<string, number>()
 let sweeping: { done: number; of: number } | undefined
@@ -323,7 +325,7 @@ async function report($: any): Promise<string> {
     `4-6 minutes: ${cards.filter(b => b.due).length} of ${cards.length} cards have a clock, ${low} below their own steps; learned from ${learned.steps.length} steps, ${learned.turns.length} replies`,
     `18 model known on ${cards.filter(b => b.model).length}, effort on ${cards.filter(b => b.effort).length} of ${cards.length}`,
     `24 messages shown on ${n('said-') || cards.filter(b => b.says?.length).length} of ${cards.length} cards`,
-    `25-26 weekly limit: ${wk ? `${wk.pct}% used, heard ${ago(wk.at)}, reset time ${wk.resets ? 'known' : 'missing'}` : 'no figure yet'}`,
+    `25-26 weekly limit: ${wk ? `${wk.pct}% used, heard ${ago(wk.at)}, reset time ${wk.resets ? 'known' : 'missing'}` : 'no figure yet'}; the app's own: ${!asking ? 'not asked yet' : asking.no ? `no answer ${ago(asking.at)} (${asking.no}), last one ${ago(asking.ok)}` : `asked ${ago(asking.at)}, took ${((asking.took ?? 0) / 1000).toFixed(1)}s, again every ${Math.round(asking.pace / 1000)}s`}`,
     ...PARTS.map(([no, part, name]) => `${no} ${name}: ${wordFor(proof[part], clock)}`),
     `cards: ${cards.map(b => `${b.state}${b.steps.length ? ` ${b.steps.filter(x => x.status === 'done').length}/${b.steps.length}` : ' no list'}${b.jobs?.length ? ` jobs ${b.jobs.length}` : ''} v${b.app?.split('@')[0] ?? 'none'}`).join('; ') || 'none'}`,
     `app: ${(w.rows ?? []).filter(isAtWork).length} at work of ${(w.rows ?? []).length} open; records ${w.beats.length}, off the panel ${w.beats.filter(b => !ids.has(b.id)).length}; own id ${me?.lid ? 'known' : 'missing'}; demands ${[...demands.values()].flat().map(d => d.state).join(' ') || 'none'}`,
@@ -524,28 +526,34 @@ async function heard($: any, answer: unknown, usage: unknown) {
   }
   if (usage) await readLimits($).catch((err: unknown) => log($, String(err)))
 }
-/** The figures the server sent with an answer, of whichever session heard them last. A session that has heard nothing new changes nothing. */
-let limitsSeen = ''
+/** The figures that came with an answer. Each session adds what it heard to the one record all of them share. */
 async function readLimits($: any, given?: any[]) {
   const got = given ?? (await $.session.usage().catch(() => undefined))?.rateLimits
-  if (!Array.isArray(got) || got.length === 0) return
-  const now = await $.clock.now()
-  const key = JSON.stringify(got)
-  const isNews = key !== limitsSeen
-  limitsSeen = key
-  const c = await $.store.get('lim', { isVersioned: true })
-  const next = [...((c?.value as Limit[] | undefined) ?? [])]
-  for (const x of got) {
-    if (typeof x?.percentUsed !== 'number') continue
-    const l: Limit = { kind: String(x.kind), pct: x.percentUsed, ...(Date.parse(x.resetsAt) ? { resets: Date.parse(x.resetsAt) } : {}), at: now }
-    const i = next.findIndex(o => o.kind === l.kind)
-    if (i < 0) next.push(l)
-    // Within one window use only grows, so a lower figure is an older one, unless the window has begun anew.
-    else if (l.pct >= next[i]!.pct || (l.resets ?? 0) > (next[i]!.resets ?? 0) + 60_000 || (isNews && now - next[i]!.at > 600_000)) next[i] = l
+  if (Array.isArray(got) && got.length > 0) await addLimits($, fromAnswer(got, await $.clock.now()))
+}
+async function addLimits($: any, heard: Limit[]) {
+  if (heard.length === 0) return
+  // Two sessions may write at once: the second reads again, so neither figure is lost.
+  for (let i = 0; i < 5; i++) {
+    const c = await $.store.get('lim', { isVersioned: true })
+    limits = merged((c?.value as Limit[] | undefined) ?? [], heard)
+    if ((await $.store.set('lim', limits, { ifVersion: c?.version ?? 0 }))?.isSet !== false) break
   }
-  limits = next
-  if ((await $.store.set('lim', next, { ifVersion: c?.version ?? 0 }))?.isSet === false) limitsSeen = ''
   $.ui.invalidate('ui.render')
+}
+/** Asks the app for the figure it shows itself. One open panel does it for all, whichever comes first. */
+async function askLimits($: any, now: number) {
+  const c = await $.store.get('limask', { isVersioned: true })
+  const a = c?.value as Asking | undefined
+  asking = a
+  if (a && now < a.next && !isTurned(limits, a, now)) return
+  if ((await $.store.set('limask', { pace: 0, ...a, at: now, next: now + TURN }, { ifVersion: c?.version ?? 0 }))?.isSet === false) return
+  const r = await $.tool.call({ tool: APP + 'get_usage' }).catch((err: unknown) => ({ deny: String(err) }))
+  const t = await $.clock.now()
+  const heard = r?.deny || r?.isError ? [] : fromApp(jsonIn(r, '{'), t)
+  await addLimits($, heard)
+  asking = after(a, t, t - now, beats.some(b => b.state === 'work'), heard.length > 0 ? undefined : plain(String(r?.deny ?? jsonIn(r, '{')?.plan?.status ?? 'no figure in the answer')))
+  await $.store.set('limask', asking)
 }
 
 // ---------- the countdown ----------
@@ -2277,8 +2285,11 @@ async function begin($: any) {
     if (me && !me.lid && t - askedAt > 5000) void readApp($).catch((err: unknown) => log($, String(err)))
     if (!isShown) return
     if (demoSince === 0 && t - readAt >= 900) await readBeats($)
+    if (demoSince === 0) void askLimits($, t).catch((err: unknown) => log($, 'limits: ' + String(err)))
     if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))
     $.ui.invalidate('ui.render')
+    // A short one crosses its line fast, so it is drawn more often.
+    if (isQuick()) for (const ms of [250, 500, 750]) $.clock.after(ms, () => $.ui.invalidate('ui.render'))
   })
   $.clock.after(2000, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
   $.clock.every(5000, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
@@ -2468,7 +2479,7 @@ export const register: Register = (on: any) => {
   })
   // The app says when a limit has moved.
   on('session.measure', async ($: any, e: any, next: any) => {
-    if (Array.isArray(e.rateLimits)) await readLimits($, e.rateLimits).catch((err: unknown) => log($, String(err)))
+    if (Array.isArray(e.rateLimits) && (e.changed?.includes('rateLimits') ?? true)) await readLimits($, e.rateLimits).catch((err: unknown) => log($, String(err)))
     return next(e)
   })
 
@@ -2606,7 +2617,7 @@ export const register: Register = (on: any) => {
       if (wasHanded && !didWork && !me.handoff) me.handoff = wasHanded
       wasHanded = undefined
       const isAsk = me.handoff?.state !== 'done' && !e.isAborted && /\?["'”*_)\s]*$/.test(lastLine)
-      me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver ? 'done' : 'rest'
+      me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver && jobs.size === 0 ? 'done' : 'rest'
       me.ask = isAsk ? lastLine.replace(/[*_`#]/g, '').slice(0, 140) : undefined
       // The reply is over, but the list is not: a background job is the step under way, so the clock runs on with it.
       const isAway = me.state === 'rest' && jobs.size > 0 && me.steps.some(isOpen)
@@ -2615,7 +2626,10 @@ export const register: Register = (on: any) => {
         me.due = withJob(me.due, me.steps, jobsLeft(now, String(e.answer ?? '')), working(me, now))
       } else
       // Background work without a list has a countdown of its own, on the wall clock.
-      if (me.state === 'rest' && jobs.size > 0) me.due = startReply({ ...estimateTurn(0, learned, wordsFor([...jobs.values()][0]!.what)), isRough: true }, now, 'jobs', me.due && shifted(me.due, now - me.ms))
+      if (me.state === 'rest' && jobs.size > 0) {
+        const due = startReply({ ...estimateTurn(0, learned, wordsFor([...jobs.values()][0]!.what)), isRough: true }, now, 'jobs', me.due && shifted(me.due, now - me.ms))
+        me.due = { ...due, from: now - (me.ms - me.turn), plus: { ms: due.end - now, n: 0, at: now, why: 'job' } }
+      }
       else if (!me.steps.some(isOpen)) me.due = isAsk || me.due?.adds?.length ? demandsOnly(me.due, me.ms) : me.due
       try {
         const u = await $.session.usage()

@@ -1,0 +1,636 @@
+diff --git a/bench/pause.sim.ts b/bench/pause.sim.ts
+index edba353..53ff7ec 100644
+--- a/bench/pause.sim.ts
++++ b/bench/pause.sim.ts
+@@ -610,3 +610,52 @@ test('the check says what has worked here, what failed and what was not tried, w
+   w.noArchive = 'the "Secret title" in C:\\x\\a is locked'; await panel.press('arch-b'); await w.advance(20_000); await panel.press('check'); for (let i = 0; i < 50; i++) await w.advance(100); t = w.copied.at(-1)!
+   expect(t).toMatch(/31 Archive one: failed at \d+:\d+: /); expect(t).not.toMatch(/Secret|C:/); expect(await panel.text()).toContain('Not working on this computer yet')
+ }, 60_000)
++
++// ---- answers from the panel ----
++const Q = (n: number, isMany = false) => ({ questions: Array.from({ length: n }, (_, i) => ({ question: `Which one for part ${i + 1}?`, header: 'Part', multiSelect: isMany, options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: 'Cold' }] })) })
++/** Drawn, and looked at for a second: a press sooner than that is not taken for an answer. */
++const look = async (w: World, p: any) => { await w.advance(2500); await p.tree(); await w.advance(1000) }
++const keysOf = async (p: any, start: string) => { const out: string[] = []; const f = (x: any): void => { const k = String(x?.props?.key ?? ''); if (k.startsWith(start) && !out.includes(k)) out.push(k); (x?.children ?? []).forEach?.(f) }; f(await p.tree()); return out }
++const enter = async (p: any, start: string, text: string) => { let hit: any; const f = (x: any): void => { if (String(x?.props?.key ?? '').startsWith(start) && x.props.onSubmit) hit = x; (x?.children ?? []).forEach?.(f) }; f(await p.tree()); if (!hit) throw new Error('no field ' + start); hit.props.onSubmit(text); for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)) }
++test('a permission: the whole command on the card, Allow and Deny answer it, once, and only by a press', async () => {
++  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const cmd = 'git push origin main && ' + 'x'.repeat(900) + ' --end'
++  void a.asks('Bash', { command: cmd, description: 'Send it' }); await look(w, panel)
++  expect(await panel.text()).toContain(cmd); expect(await panel.text()).toContain('Wants to run this command')
++  await w.advance(3_600_000); expect(a.decided).toEqual([])
++  const [yes] = await keysOf(panel, 'yes-'); await panel.press(yes!); await w.advance(6000); expect(a.decided).toEqual([{ by: 'panel', behavior: 'allow' }]); expect(await keysOf(panel, 'yes-')).toEqual([])
++  void a.asks('Bash', { command: 'rm -r build' }); await look(w, panel); await panel.press((await keysOf(panel, 'no-'))[0]!); await w.advance(3000); expect(a.decided[1].behavior).toBe('deny')
++  void a.asks('Bash', { command: 'rm -r dist' }); await look(w, panel); await enter(panel, 'nowhy-', 'Move it away instead'); await w.advance(3000); expect(a.decided[2].message).toContain('Move it away instead')
++}, 120_000)
++test('a wider yes only where Claude Code offers it, and exactly that one', async () => {
++  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const s = [{ type: 'addRules', behavior: 'allow', destination: 'localSettings', rules: [{ toolName: 'Bash', ruleContent: 'npm test' }] }]
++  void a.asks('Bash', { command: 'npm test' }, s); await look(w, panel); expect(await panel.text()).toContain('Always allow Bash: npm test in this project'); await panel.press((await keysOf(panel, 'wider-'))[0]!); await w.advance(3000); expect(a.decided).toEqual([{ by: 'panel', behavior: 'allow', updatedPermissions: s }])
++  void a.asks('Bash', { command: 'npm run x' }); await look(w, panel); expect(await keysOf(panel, 'wider-')).toEqual([])
++}, 60_000)
++test('a question: one press on an option answers it, own words too, and several are sent together', async () => {
++  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a')
++  void a.asks('AskUserQuestion', Q(1)); await look(w, panel); await panel.press((await keysOf(panel, 'opt-'))[1]!); await w.advance(3000); expect(a.decided[0]).toEqual({ by: 'panel', behavior: 'allow', updatedInput: { ...Q(1), answers: { 'Which one for part 1?': 'Blue' } } })
++  void a.asks('AskUserQuestion', Q(1)); await look(w, panel); await enter(panel, 'own-', 'Green, please'); await w.advance(3000); expect(a.decided[1].updatedInput.answers).toEqual({ 'Which one for part 1?': 'Green, please' })
++  void a.asks('AskUserQuestion', Q(2, true)); await look(w, panel); const o = await keysOf(panel, 'opt-'); expect(await keysOf(panel, 'send-')).toEqual([]); for (const k of [o[0], o[1], o[2]]) await panel.press(k!); await panel.press((await keysOf(panel, 'send-'))[0]!); await w.advance(3000)
++  expect(a.decided[2].updatedInput.answers).toEqual({ 'Which one for part 1?': 'Red, Blue', 'Which one for part 2?': 'Red' })
++}, 60_000)
++test('a plan: shown whole, approved or sent back with what to change', async () => {
++  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); void a.asks('ExitPlanMode', { plan: '1. Read\n2. Write' }); await look(w, panel); expect(await panel.text()).toContain('1. Read\n2. Write')
++  await enter(panel, 'nowhy-', 'Add tests'); await w.advance(3000); expect(a.decided[0].message).toContain('Add tests'); void a.asks('ExitPlanMode', { plan: '3' }); await look(w, panel); await panel.press((await keysOf(panel, 'yes-'))[0]!); await w.advance(3000); expect(a.decided[1]).toEqual({ by: 'panel', behavior: 'allow', updatedInput: { plan: '3' } })
++}, 60_000)
++test('answered in the session first: the card takes the ask down, and a late press sends nothing', async () => {
++  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); void a.asks('Bash', { command: 'ls' }); await look(w, panel); const [yes] = await keysOf(panel, 'yes-'); const t = await panel.tree(); let hit: any; const f = (x: any): void => { if (x?.props?.key === yes) hit = x; (x?.children ?? []).forEach?.(f) }; f(t)
++  a.inApp('deny'); await w.advance(3000); expect(await keysOf(panel, 'yes-')).toEqual([]); hit.props.onPress(); await w.advance(3000); expect(a.decided).toEqual([{ by: 'app', behavior: 'deny' }]); expect([...w.store.keys()].filter(k => /^[nr]:/.test(k))).toEqual([]); expect(await panel.text()).toContain('already answered')
++}, 60_000)
++test('two asks at once are answered one by one, and a closed session leaves none behind', async () => {
++  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); const b = await busy(w, 'b'); void a.asks('Bash', { command: 'one' }); void a.asks('Bash', { command: 'two' }); void b.asks('Bash', { command: 'three' }); await look(w, panel)
++  const yes = await keysOf(panel, 'yes-'); expect(yes.length).toBe(3); await panel.press(yes[0]!); await w.advance(3000); expect([...a.decided, ...b.decided].length).toBe(1); expect((await keysOf(panel, 'yes-')).length).toBe(2)
++  b.kill(); await w.advance(200_000); expect([...w.store.keys()].filter(k => k.startsWith('n:')).length).toBe(1)
++}, 60_000)
++test('an ask the app keeps to itself says so, and offers the session', async () => {
++  const w = new World(); w.isStubborn = true; const panel = await w.boot('panel'); const a = await busy(w, 'a'); void a.asks('Bash', { command: 'ls' }); await look(w, panel); await panel.press((await keysOf(panel, 'yes-'))[0]!); await w.advance(20_000)
++  expect(await panel.text()).toContain('The app wants this one answered in the session'); expect(await panel.has('go-a')).toBe(true)
++}, 60_000)
++test('a question that ends a reply is answered with a message, once, word for word', async () => {
++  const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await a.finish('I found two ways.\n\nShould I take the first?'); await look(w, panel)
++  expect(await panel.text()).toContain('I found two ways.'); await enter(panel, 'own-', 'Yes, the “first” one'); await w.advance(8000); expect(a.prompts.filter((x: string) => x === 'Yes, the “first” one').length).toBe(1); expect(await keysOf(panel, 'own-')).toEqual([])
++}, 60_000)
+diff --git a/bench/world.ts b/bench/world.ts
+index 011cb2a..d608a54 100644
+--- a/bench/world.ts
++++ b/bench/world.ts
+@@ -52,7 +52,7 @@ export class World {
+         delete: async (k: string, o?: any) => { const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isDeleted: false, version: c?.n ?? 0 }; w.store.delete(k); return { isDeleted: true, version: 0 } }, keys: async () => [...w.store.keys()],
+       },
+       session: { version: async () => ({ base: w.engine }), messages: async () => p.messages.map((text: string) => ({ role: 'user', text })), id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', transcriptPath: w.noFile ? undefined : '/t/' + id + '.jsonl', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: p.limits ?? [] }) },
+-      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, http: { fetch: async (url: string) => { w.fetched.push(url); return w.web(url) } }, fs: { write: async (f: string, v: string) => { w.mod!.set(w.inMod(f), v) }, rename: async (a: string, b: string) => { const v = w.mod!.get(w.inMod(a)); if (v === undefined) throw new Error('missing'); w.mod!.delete(w.inMod(a)); w.mod!.set(w.inMod(b), v); if (b.endsWith('/hooks/register.ts')) w.onSwap() }, remove: async (f: string) => { w.mod!.delete(w.inMod(f)) }, exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { if (w.mod && f.startsWith(w.root)) { const v = w.mod.get(w.inMod(f)); if (v === undefined) throw new Error('missing ' + f); return v } if (f === '/plugin/.claude-plugin/plugin.json') return JSON.stringify({ version: w.onDisk }); const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => (w.mod && f.startsWith(w.root) ? w.modList(f) : w.dir(f)) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : p.env[k]), set: async (k: string, v: string) => { p.env[k] = v; return {} } }, plugin: { name: 'lanterns', root: w.mod ? w.root : '/plugin' }, process: { run: async () => ({}) },
++      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (command === 'reload-plugins') { while (p.turn) await new Promise<void>(r => w.after(200, r)); w.reloads++; w.onReload(p); return { text: 'Reloaded' } } if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, false)) } }, process: { run: (c: string[]) => new Promise<any>(done => { timer(/PING/.test(c[0]!) ? (Number(c[2]) - 1) * 1000 : 50, () => done({ exitCode: 0 })) }) }, http: { fetch: async (url: string) => { w.fetched.push(url); return w.web(url) } }, fs: { write: async (f: string, v: string) => { w.mod!.set(w.inMod(f), v) }, rename: async (a: string, b: string) => { const v = w.mod!.get(w.inMod(a)); if (v === undefined) throw new Error('missing'); w.mod!.delete(w.inMod(a)); w.mod!.set(w.inMod(b), v); if (b.endsWith('/hooks/register.ts')) w.onSwap() }, remove: async (f: string) => { w.mod!.delete(w.inMod(f)) }, exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { if (w.mod && f.startsWith(w.root)) { const v = w.mod.get(w.inMod(f)); if (v === undefined) throw new Error('missing ' + f); return v } if (f === '/plugin/.claude-plugin/plugin.json') return JSON.stringify({ version: w.onDisk }); const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => (w.mod && f.startsWith(w.root) ? w.modList(f) : w.dir(f)) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : p.env[k]), set: async (k: string, v: string) => { p.env[k] = v; return {} } }, plugin: { name: 'lanterns', root: w.mod ? w.root : '/plugin' }, process: { run: async () => ({}) },
+       ui: { copy: async (x: any) => { w.copied.push(x.text); return { isCopied: true } }, open: async (x: any) => { p.panes = [{ id: x.id }]; return { isPlaced: true } }, panes: async () => p.panes, toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => 0, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input'), Select: el('Select') }) },
+       config: { list: async () => [] },
+       agent: { list: async () => [...p.agents.values()] },
+@@ -199,6 +199,21 @@ export class World {
+     p.typed = async (cmd: string) => { await load(cmd); await p.say('/' + cmd, 3) }
+     p.tool = (tool: string, args: any, result: any = 'ok') => fire('tool.call', { tool, tool_use_id: 'x' + ++n, ...args }, async () => ({ result })).then((r: any) => { p.notes.push(...(r?.context ?? [])); return r })
+     p.ask = (q: string) => void (p.isAsked = true, fire)('tool.call', { tool: 'AskUserQuestion', tool_use_id: 'q', questions: [{ question: q }] }, () => new Promise(() => 0))
++    /** A call Claude Code asks you about, as it goes there: the app's own question and the hooks side by side, and whichever decides first applies. */
++    p.asks = async (tool: string, args: any, suggestions?: any[]) => {
++      const uid = 'ask' + ++n
++      const r = await fire('tool.call', { tool, tool_use_id: uid, ...args }, async () => {
++        await fire('tool.check', { tool, input: args, tool_use_id: uid }, async () => ({ decision: 'ask' }))
++        const app = new Promise<any>(done => { p.inApp = (behavior: string, more: any = {}) => done({ by: 'app', behavior, ...more }) })
++        const hook = fire('classic.PermissionRequest', { tool_name: tool, tool_input: args, permission_suggestions: suggestions }, async () => ({})).then((x: any) => (x?.decision && !w.isStubborn ? { by: 'panel', ...x.decision } : new Promise(() => 0)))
++        const d: any = await Promise.race([app, hook])
++        p.decided.push(d)
++        if (d.behavior !== 'allow') return { deny: d.message ?? 'no' }
++        return fire('tool.run', { tool, tool_use_id: uid, ...args, ...(d.updatedInput ?? {}) }, async () => ({ result: 'ok' }))
++      })
++      return r
++    }
++    p.decided = []
+     p.helper = (hid: string) => { const t: any = { id: 'h' + hid }; const g = { id: hid, description: 'Helper ' + hid, status: 'running', kill: () => { t.isAborted = true; t.stop?.() } }; p.agents.set(hid, g); void loop(t, hid) }
+     p.shell = async (sid: string, command: string) => { p.bg.set(sid, command); await p.tool('Bash', { command, run_in_background: true }, { backgroundTaskId: sid }) }
+     /** Its own words with the next answer, between two actions. */
+@@ -238,7 +253,7 @@ export class World {
+   web = (_url: string): any => ({ ok: false, status: 404, text: '' })
+   inMod(f: string) { return f.slice(this.root.length + 1) }
+   modList(f: string) { const at = this.inMod(f) + '/'; const out = new Map<string, any>(); for (const k of this.mod!.keys()) if (k.startsWith(at)) { const [name, ...rest] = k.slice(at.length).split('/'); out.set(name!, { name, kind: rest.length ? 'dir' : 'file' }) } return [...out.values()] }
+-  noArchive = ''; copied: string[] = []; archived: string[] = []; back: string[] = []; refusals = 0; reads = 0; page = 500; listsLeft = Infinity; unread = new Set<string>(); onRead = (_lid: string) => {}; onArchive = (_x: any) => {}
++  reloads = 0; onReload = (_p: any) => {}; isStubborn = false; noArchive = ''; copied: string[] = []; archived: string[] = []; back: string[] = []; refusals = 0; reads = 0; page = 500; listsLeft = Infinity; unread = new Set<string>(); onRead = (_lid: string) => {}; onArchive = (_x: any) => {}
+   revived: string[] = []; stops: string[] = []; oldOnes: any[] = []; isMute = false
+   /** A session the app runs in which this mod is not loaded. */
+   plain(id: string) {
+diff --git a/hooks/demo.ts b/hooks/demo.ts
+index ea86874..f352238 100644
+--- a/hooks/demo.ts
++++ b/hooks/demo.ts
+@@ -1,6 +1,7 @@
+ // Five made-up sessions, for `/lanterns demo` and for the tests.
+ import type { Beat } from './beat'
+ import { nextList, startReply } from './due'
++import type { Need } from './needs'
+ import { emptyLearned, estimate, estimateTurn, learnSteps, type Learned, type Step } from './estimate'
+ const MIN = 60_000
+ 
+@@ -46,3 +47,5 @@ export function demoLearned(): Learned {
+   }
+   return l
+ }
++/** What the sample session that waits needs. */
++export const demoNeeds = new Map<string, Need[]>([['demo-2', [{ v: 1, id: 'demo-need', sid: 'demo-2', kind: 'question', tool: 'AskUserQuestion', head: 'Asks you', body: 'Which certificate should sign the installer?', at: 0, questions: [{ q: 'Which certificate should sign the installer?', head: 'Signing', isMany: false, options: [{ label: 'The new company one', note: 'Valid until 2029, trusted by Windows at once' }, { label: 'The old one', note: 'Runs out in March' }] }] }]]])
+diff --git a/hooks/needs.ts b/hooks/needs.ts
+new file mode 100644
+index 0000000..1699f68
+--- /dev/null
++++ b/hooks/needs.ts
+@@ -0,0 +1,102 @@
++// What a session that has stopped needs from you, and your answer to it. Plain functions.
++// Only a press of yours makes an answer. Nothing here answers by itself, after a time, or for several asks at once.
++export type Question = { q: string; head: string; options: { label: string; note: string }[]; isMany: boolean }
++/** A wider yes, only as Claude Code itself suggests it for this very ask. */
++export type Wider = { label: string; n: number }
++export type Need = {
++  v: 1
++  id: string
++  sid: string
++  /** permit: may a tool run. question: Claude's own question. plan: a plan to approve. reply: its last message ends on a question. other: only the app can take the answer. */
++  kind: 'permit' | 'question' | 'plan' | 'reply' | 'other'
++  tool: string
++  head: string
++  /** All of what it asks: the whole command, the whole plan, the whole question. */
++  body: string
++  /** Its own word on why, where it gives one. */
++  why?: string
++  questions?: Question[]
++  wider?: Wider[]
++  at: number
++  /** The call it belongs to, to take it down once that call goes on. */
++  use?: string
++  /** Who asks, when it is a helper of the session. */
++  by?: string
++  /** Answered from the panel, but the app keeps the question to itself. */
++  isStuck?: boolean
++}
++export type Reply = { at: number; act: 'allow' | 'deny' | 'wider' | 'answers' | 'text'; n?: number; answers?: Record<string, string>; text?: string; isTaken?: boolean }
++
++export const needKey = (id: string) => 'n:' + id
++export const replyKey = (id: string) => 'r:' + id
++const MOST = 60_000
++const flat = (v: unknown) => String(v ?? '').replace(/\r\n/g, '\n').slice(0, MOST)
++
++/** What a tool wants to do, in full. A long file body is what it is: all of it, up to what a panel can hold. */
++export function wanted(tool: string, input: Record<string, unknown>): { head: string; body: string; why?: string } {
++  const why = typeof input.description === 'string' && input.description ? input.description : undefined
++  if (tool === 'Bash' || tool === 'PowerShell' || tool === 'Monitor') return { head: 'Wants to run this command', body: flat(input.command ?? JSON.stringify(input, null, 2)), why }
++  if (tool === 'Write') return { head: 'Wants to write this file', body: `${flat(input.file_path)}\n\n${flat(input.content)}` }
++  if (tool === 'Edit') return { head: 'Wants to change this file', body: `${flat(input.file_path)}${input.replace_all ? '\n(every place it stands)' : ''}\n\nTake out:\n${flat(input.old_string)}\n\nPut in:\n${flat(input.new_string)}` }
++  if (tool === 'Read' || tool === 'Glob' || tool === 'Grep') return { head: 'Wants to read this', body: flat(input.file_path ?? input.path ?? input.pattern ?? JSON.stringify(input, null, 2)) }
++  if (tool === 'WebFetch') return { head: 'Wants to open this page', body: flat(input.url) }
++  const name = /^mcp__(.+?)__(.+)$/.exec(tool)
++  return { head: name ? `Wants to use ${name[2]!.replace(/_/g, ' ')} from ${name[1]!.replace(/_/g, ' ')}` : `Wants to use ${tool}`, body: flat(JSON.stringify(input, null, 2)), why: undefined }
++}
++
++const PLACE: Record<string, string> = { session: 'for this session', localSettings: 'in this project', projectSettings: 'in this project, for everyone in it', userSettings: 'in every project' }
++/** Says a suggestion of Claude Code in plain words, or nothing for one that is not a plain wider yes. */
++export function widerOf(list: unknown): Wider[] {
++  if (!Array.isArray(list)) return []
++  const out: Wider[] = []
++  list.forEach((s: any, n) => {
++    const where = PLACE[String(s?.destination)] ?? ''
++    if (s?.type === 'addRules' && s.behavior === 'allow' && Array.isArray(s.rules)) out.push({ n, label: `Always allow ${s.rules.map((r: any) => (r.ruleContent ? `${r.toolName}: ${r.ruleContent}` : `every ${r.toolName}`)).join(', ')} ${where}`.trim() })
++    else if (s?.type === 'addDirectories' && Array.isArray(s.directories)) out.push({ n, label: `Allow, and open the folder ${s.directories.join(', ')} ${where}`.trim() })
++    else if (s?.type === 'setMode' && s.mode === 'acceptEdits') out.push({ n, label: `Allow, and accept all file edits ${where}`.trim() })
++  })
++  return out
++}
++
++/** The need behind a permission request, a question or a plan. */
++export function needOf(e: { tool_name?: string; tool_input?: unknown; permission_suggestions?: unknown; agent_id?: string; agent_type?: string }, sid: string, id: string, at: number): Need {
++  const tool = String(e.tool_name ?? '')
++  const input = (e.tool_input ?? {}) as Record<string, any>
++  const base = { v: 1 as const, id, sid, tool, at, ...(e.agent_id ? { by: String(e.agent_type ?? 'a helper') } : {}) }
++  if (tool === 'AskUserQuestion' && Array.isArray(input.questions)) {
++    const questions = input.questions.map((q: any): Question => ({ q: flat(q?.question), head: String(q?.header ?? ''), isMany: q?.multiSelect === true, options: (Array.isArray(q?.options) ? q.options : []).map((o: any) => ({ label: String(o?.label ?? o), note: String(o?.description ?? '') })) }))
++    return { ...base, kind: 'question', head: questions.length === 1 ? 'Asks you' : `Asks you ${questions.length} things`, body: questions.map(q => q.q).join('\n'), questions }
++  }
++  if (tool === 'ExitPlanMode') return { ...base, kind: 'plan', head: 'Has a plan for you to approve', body: flat(input.plan ?? '') }
++  const w = wanted(tool, input)
++  return { ...base, kind: 'permit', ...w, wider: widerOf(e.permission_suggestions) }
++}
++
++/** Your press as the decision Claude Code reads. Undefined when it does not fit the ask, and then nothing is decided. */
++export function decisionOf(n: Need, r: Reply, e: { tool_input?: unknown; permission_suggestions?: unknown }): Record<string, unknown> | undefined {
++  const input = (e.tool_input ?? {}) as Record<string, unknown>
++  const no = (text: string) => ({ behavior: 'deny', message: r.text?.trim() ? `The user said no in the Lanterns panel and wrote: ${r.text.trim()}` : text })
++  if (r.act === 'deny') return no(n.kind === 'plan' ? 'The user wants to keep planning. Ask what to change.' : n.kind === 'question' ? 'The user did not want to answer this question. Go on without it or ask in another way.' : 'The user said no to this in the Lanterns panel.')
++  if (n.kind === 'question') {
++    if (r.act !== 'answers' || !r.answers || (n.questions ?? []).some(q => !r.answers![q.q]?.trim())) return undefined
++    return { behavior: 'allow', updatedInput: { ...input, answers: r.answers } }
++  }
++  if (n.kind === 'plan') return r.act === 'allow' ? { behavior: 'allow', updatedInput: { ...input } } : undefined
++  if (n.kind !== 'permit') return undefined
++  if (r.act === 'allow') return { behavior: 'allow' }
++  if (r.act === 'wider') {
++    const pick = Array.isArray(e.permission_suggestions) && r.n !== undefined && n.wider?.some(w => w.n === r.n) ? e.permission_suggestions[r.n] : undefined
++    return pick ? { behavior: 'allow', updatedPermissions: [pick] } : undefined
++  }
++  return undefined
++}
++
++/** The end of a reply, from the paragraph its question belongs to: what you need to read to answer. */
++export function closingOf(answer: string): string {
++  const text = answer.replace(/\r\n/g, '\n').trim()
++  if (text.length <= 1500) return text
++  const parts = text.split(/\n{2,}/)
++  let out = parts.pop() ?? ''
++  while (parts.length && out.length + parts[parts.length - 1]!.length < 1500) out = parts.pop() + '\n\n' + out
++  return out.slice(-6000)
++}
+diff --git a/hooks/register.ts b/hooks/register.ts
+index 6ca937c..382352d 100644
+--- a/hooks/register.ts
++++ b/hooks/register.ts
+@@ -17,7 +17,8 @@ import { draw, type Model } from './view'
+ import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
+ import { groupOf, replayer, type Standing } from './history'
+ import { appId, isApp, isAtWork, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
+-import { demoBeats, demoLearned } from './demo'
++import { demoBeats, demoLearned, demoNeeds } from './demo'
++import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
+ import { findCommand, handoffText, isNamed, isOver, needsWord, pressText, resumeText, type Ask, type Job, type Order } from './pause'
+ 
+ const VERSION = '0.9.1'
+@@ -83,6 +84,13 @@ let wokeAt = 0
+ let slept = 0
+ let beatAt = 0
+ let limits: Limit[] = []
++/** What each stopped session needs from you, the answers pressed here, and the ones half made. */
++let needs = new Map<string, Need[]>()
++const sentAt = new Map<string, number>()
++const picks = new Map<string, Record<string, string[]>>()
++const drawnFirst = new Map<string, number>()
++const uses = new Map<string, { tool: string; text: string }>()
++let needCount = 0
+ /** Sessions being archived, by card, and the sweep over all that do not run. */
+ const archiving = new Map<string, number>()
+ let sweeping: { done: number; of: number } | undefined
+@@ -225,15 +233,17 @@ function clockOff(now: number) {
+   me.ms += Math.max(0, now - me.since)
+   me.since = undefined
+ }
+-async function wait($: any, id: string, why: string) {
++async function wait($: any, id: string, why: string, tool = '', input: unknown = undefined) {
+   if (!me || isHeld) return
+   waits.add(id)
++  uses.set(id, { tool, text: sameText(input) })
+   clockOff(await $.clock.now())
+   me.state = 'ask'
+   me.ask = why
+   await save($)
+ }
+ async function go($: any, id: string) {
++  if (uses.delete(id)) await settleNeeds($, n => n.use === id)
+   if (!me || !waits.delete(id) || waits.size > 0 || isHeld) return
+   const now = await $.clock.now()
+   me.state = 'work'
+@@ -425,6 +435,108 @@ async function giveUp($: any, now: number, why: string) {
+   await takeBack($, rootOf($), from)
+ }
+ 
++// ---------- what it needs from you ----------
++
++const sameText = (v: unknown) => {
++  const o = (v ?? {}) as Record<string, unknown>
++  return JSON.stringify(Object.keys(o).filter(k => !['tool', 'tool_use_id', 'agentId', 'turnId'].includes(k)).sort().map(k => [k, o[k]]))
++}
++/** Takes down the asks of this session that are over, however they were answered. */
++async function settleNeeds($: any, which: (n: Need) => boolean) {
++  if (!me) return
++  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith(needKey(me!.id)))) {
++    const n = (await $.store.get(k)) as Need | undefined
++    if (n && n.sid === me.id && !which(n)) continue
++    await $.store.delete(k)
++    if (n) await $.store.delete(replyKey(n.id))
++  }
++}
++/**
++ * A second or so that does not count against the hook's time limit: only time inside a call of the
++ * mods API is left out, and the clock's own sleep is not. Undefined where this computer has no such program.
++ */
++async function lull($: any, isLong: boolean): Promise<boolean> {
++  const cmd = platform === 'windows' ? ['C:\\Windows\\System32\\PING.EXE', '-n', isLong ? '4' : '2', '127.0.0.1'] : ['/bin/sleep', isLong ? '3' : '1']
++  const r = await $.process.run(cmd, { timeoutMs: 20_000 }).catch((err: unknown) => { log($, 'lull: ' + String(err)); return undefined })
++  return r !== undefined
++}
++/** Shows the ask on every panel and waits for your press, beside the app's own question. Whichever is answered first counts. */
++async function askHere($: any, need: Need, e: any): Promise<Record<string, unknown> | undefined> {
++  await $.store.set(needKey(need.id), need)
++  dirty = true
++  let short = 0
++  try {
++    for (;;) {
++      if ((await $.store.get(needKey(need.id))) === undefined) return undefined
++      const got = (await $.store.get(replyKey(need.id))) as Reply | undefined
++      if (got) {
++        const d = decisionOf(need, got, e)
++        if (d) {
++          // Some asks stay with the app whatever a mod says. Then the card says so.
++          if (need.use !== undefined) {
++            const use = need.use
++            $.clock.after(5000, () => void (async () => { if (waits.has(use) && !isRetired) await $.store.set(needKey(need.id), { ...need, isStuck: true }) })().catch(() => undefined))
++          }
++          return d
++        }
++        await $.store.delete(replyKey(need.id))
++      }
++      // Asked for long: a slower look is enough. One that returns at once is no wait at all.
++      const from = await $.clock.now()
++      const isWait = await lull($, from - need.at > 600_000)
++      if (!isWait || (await $.clock.now()) - from < 300) {
++        if (++short > 20) return undefined
++        await $.clock.sleep(400)
++      }
++    }
++  } finally {
++    await $.store.delete(needKey(need.id)).catch(() => undefined)
++    await $.store.delete(replyKey(need.id)).catch(() => undefined)
++  }
++}
++/** Your press on an ask. One that is over already gets nothing. */
++async function pressAnswer($: any, id: string, title: string, reply: Omit<Reply, 'at'>) {
++  const now = await $.clock.now()
++  if (demoSince > 0) return tell($, 'This is sample data, so nothing was answered.')
++  // An ask that slid under the pointer this very moment was not what you aimed at.
++  if (now - (drawnFirst.get(id) ?? 0) < 600) return
++  if ((await $.store.get(needKey(id))) === undefined) return tell($, `"${title}" was already answered in the session, so nothing was sent.`)
++  const did = await $.store.set(replyKey(id), { ...reply, at: now }, { ifVersion: 0 })
++  if (did?.isSet === false) return tell($, 'That one already has its answer.')
++  sentAt.set(id, now)
++  picks.delete(id)
++  quickUntil = now + 10_000
++  // Nobody took it: the session has closed or been updated since it asked. Your press must not lie about that.
++  $.clock.after(9000, () => void (async () => {
++    const left = (await $.store.get(replyKey(id))) as Reply | undefined
++    const n = (await $.store.get(needKey(id))) as Need | undefined
++    if (!n || !left || left.isTaken || isRetired) return
++    await $.store.delete(replyKey(id))
++    await $.store.set(needKey(id), { ...n, isStuck: true })
++    sentAt.delete(id)
++  })().catch(() => undefined))
++}
++/** An answer to a question that ended a reply goes in as your next message. */
++async function answerReply($: any) {
++  if (!me || me.state !== 'ask' || turnId !== undefined || isHeld) return
++  const n = (needs.get(me.id) ?? []).find(n => n.kind === 'reply') ?? replyNeed
++  if (!n) return
++  const c = await $.store.get(replyKey(n.id), { isVersioned: true })
++  const got = c?.value as Reply | undefined
++  if (!got || got.isTaken || !got.text?.trim()) return
++  const mine = await $.store.set(replyKey(n.id), { ...got, isTaken: true }, { ifVersion: c.version })
++  if (mine?.isSet === false) return
++  void $.prompt.submit({ text: got.text, asUser: true, wait: false }).then(
++    async (r: any) => { if (r?.drop !== undefined) await notTaken($, n, got, String(r.drop)) },
++    (err: unknown) => notTaken($, n, got, String(err)),
++  ).catch((err: unknown) => log($, String(err)))
++}
++async function notTaken($: any, n: Need, got: Reply, why: string) {
++  await $.store.delete(replyKey(n.id))
++  if ((await $.store.get(needKey(n.id))) !== undefined) await $.store.set(needKey(n.id), { ...n, why: `Your answer did not go in (${why.slice(0, 100)}). It was: ${got.text}` })
++}
++let replyNeed: Need | undefined
++
+ // ---------- what it says, and your limits ----------
+ 
+ /** The session's own words between its actions, as it wrote them. The last five are kept, for its card. */
+@@ -924,7 +1036,7 @@ async function sweep($: any) {
+ }
+ /** How many sessions the button would archive, as far as is known now. */
+ function idleCount(now: number): number {
+-  const w = { beats, orders, holds, demands: [...demands.values()].flat(), needs: new Set<string>() }
++  const w = { beats, orders, holds, demands: [...demands.values()].flat(), needs: new Set(needs.keys()) }
+   const isOwn = me?.lid !== undefined && turnId === undefined && !isHeld && me.state !== 'ask' && jobs.size === 0 && helpers.size === 0 && !(me.wakes ?? 0) && !me.isCut
+   return (rows ?? []).filter(r => r.lid !== me?.lid && !isAtWork(r) && standOf(r.lid, r.cwd, w, now) === 'idle').length + (isOwn ? 1 : 0)
+ }
+@@ -1674,6 +1786,18 @@ async function readBeats($: any) {
+     const b = out.find(b => b.id === k.slice(2))
+     if (!b || b.ver === undefined || now - b.at > STALE) await bringOver($, k.slice(2), k.slice(2), b?.lid ?? (isApp({ id: k.slice(2) }) ? k.slice(6) : undefined), b?.title ?? '')
+   }
++  const asked2 = new Map<string, Need[]>()
++  for (const k of ((await $.store.keys()) as string[]).filter(k => k.startsWith('n:'))) {
++    const n = (await $.store.get(k)) as Need | undefined
++    if (!n) continue
++    const b = n.sid === me?.id ? me : out.find(b => b.id === n.sid)
++    // A closed session asks nothing any more. The question that ended a reply can still be answered once it is open.
++    if (!b || (b.id !== me?.id && now - b.at > STALE && now - n.at > STALE)) {
++      await $.store.delete(k)
++      await $.store.delete(replyKey(n.id))
++    } else asked2.set(n.sid, [...(asked2.get(n.sid) ?? []), n].sort((a, b) => a.at - b.at))
++  }
++  needs = asked2
+   const show = cardsNow(now)
+   await keepClocks($, now, show)
+   await feedFar($, show)
+@@ -2024,7 +2148,9 @@ function modelNow(now: number): Model {
+   drawnAt = now
+   const choices = (b: { model?: string }) => offer(said, [...new Set([...used, ...(b.model ? [b.model] : [])])], refused)
+   const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
+-  const common = { now, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
++  const open2 = demoSince > 0 ? demoNeeds : needs
++  for (const l of open2.values()) for (const n of l) if (!drawnFirst.has(n.id)) drawnFirst.set(n.id, now)
++  const common = { now, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 5000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
+     broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
+   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
+   const beats = cardsNow(now).map(b0 => {
+@@ -2177,6 +2303,7 @@ async function begin($: any) {
+     beatAt = t
+     // The earlier copy may still write once while it finishes: this one has the last word.
+     if (dirty || (isTakenOver && t - loadedAt < 30_000)) await save($, !dirty)
++    if (me?.state === 'ask' && turnId === undefined) await answerReply($)
+     await witness($, t)
+     if (t - diskAt > 10_000) {
+       diskAt = t
+@@ -2237,6 +2364,8 @@ export const register: Register = (on: any) => {
+     turnId = e.turnId
+     beganAt = now
+     hasInput = true
++    // A new message is the answer, wherever it was written.
++    if (me) await settleNeeds($, () => true)
+     const added = (demands.get(me?.id ?? '') ?? []).find(d => isOpenDemand(d) && String(e.text ?? '').includes(markOf(d)))
+     if (added) takenIn.set(added.id, e.turnId)
+     const isErrand = errand !== undefined && !errand.isPlain && commandTurn === undefined && String(e.text ?? '').startsWith('/' + errand.name)
+@@ -2314,6 +2443,7 @@ export const register: Register = (on: any) => {
+           me.state = 'work'
+           clockOn(me.moved)
+         }
++        if (waits.has('note')) await go($, 'note')
+         ensureClock(me.moved)
+         const x = wanted(e)
+         ranOn($, x, undefined)
+@@ -2356,7 +2486,7 @@ export const register: Register = (on: any) => {
+   // A permission question: the clock stops from the question until the tool runs or is refused.
+   on('tool.check', async ($: any, e: any, next: any) => {
+     const r = await next(e)
+-    if (r?.decision === 'ask' && e.approver !== 'host' && e.tool_use_id) await wait($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`)
++    if (r?.decision === 'ask' && e.approver !== 'host' && e.tool_use_id) await wait($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`, e.tool, e.input)
+     return r
+   })
+   on('tool.run', async ($: any, e: any, next: any) => {
+@@ -2374,7 +2504,7 @@ export const register: Register = (on: any) => {
+     const id = e.tool_use_id
+     const isMain = main(e)
+     if (isMain) await seen($, e)
+-    if (HUMAN.has(e.tool)) await wait($, id, e.tool === 'ExitPlanMode' ? 'Has a plan for you to approve' : `Asks: ${String(e.questions?.[0]?.question ?? 'a question')}`)
++    if (HUMAN.has(e.tool)) await wait($, id, e.tool === 'ExitPlanMode' ? 'Has a plan for you to approve' : `Asks: ${String(e.questions?.[0]?.question ?? 'a question')}`, e.tool, e)
+     else if (isMain && !isPlanTool(e.tool)) {
+       const now = await $.clock.now()
+       me.doing = { what: doing(e.tool, e), since: now }
+@@ -2489,6 +2619,9 @@ export const register: Register = (on: any) => {
+       const isAsk = me.handoff?.state !== 'done' && !e.isAborted && /\?["'”*_)\s]*$/.test(lastLine)
+       me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver ? 'done' : 'rest'
+       me.ask = isAsk ? lastLine.replace(/[*_`#]/g, '').slice(0, 140) : undefined
++      await settleNeeds($, () => true)
++      uses.clear()
++      if (isAsk) await $.store.set(needKey(me.id + '-reply'), { v: 1, id: me.id + '-reply', sid: me.id, kind: 'reply', tool: '', head: 'Asks you', body: closingOf(String(e.answer ?? '')), at: now } satisfies Need)
+       // The reply is over, but the list is not: a background job is the step under way, so the clock runs on with it.
+       const isAway = me.state === 'rest' && jobs.size > 0 && me.steps.some(isOpen)
+       if (isAway && me.due) {
+@@ -2515,6 +2648,45 @@ export const register: Register = (on: any) => {
+     return next(e)
+   })
+ 
++  // Claude Code is about to ask you. The app shows its own question as ever; the panel shows it too, and the first answer counts.
++  on('classic.PermissionRequest', async ($: any, e: any, next: any) => {
++    await setUp($)
++    const r = await next(e)
++    if (r?.decision || !me || (isHeld && !isLet)) return r
++    const now = await $.clock.now()
++    const text = sameText(e.tool_input)
++    const use = [...uses].reverse().find(([, u]) => u.tool === e.tool_name && u.text === text)?.[0] ?? [...uses].reverse().find(([, u]) => u.tool === e.tool_name)?.[0]
++    const need = { ...needOf(e, me.id, `${me.id}-${now}-${++needCount}`, now), ...(use !== undefined ? { use } : {}) }
++    const decision = await askHere($, need, e).catch((err: unknown) => { log($, 'ask: ' + String(err)); return undefined })
++    return decision ? { ...(r ?? {}), decision } : r
++  })
++  // Asks that only the app can answer are shown all the same.
++  on('classic.Notification', async ($: any, e: any, next: any) => {
++    await setUp($)
++    if (me && !isHeld && turnId !== undefined && e.notification_type === 'permission_prompt') $.clock.after(1500, () => void (async () => {
++      if (!me || isRetired || waits.size > 0 || turnId === undefined) return
++      const at = await $.clock.now()
++      await wait($, 'note', String(e.message))
++      const id = `${me.id}-${at}-${++needCount}`
++      await $.store.set(needKey(id), { v: 1, id, sid: me.id, kind: 'other', tool: '', head: String(e.title ?? 'Asks for your permission'), body: String(e.message ?? ''), at, use: 'note' } satisfies Need)
++    })().catch((err: unknown) => log($, String(err))))
++    return next(e)
++  })
++  on('classic.Elicitation', async ($: any, e: any, next: any) => {
++    await setUp($)
++    if (me && !isHeld) {
++      const at = await $.clock.now()
++      await wait($, 'form', `Asks: ${String(e.message)}`)
++      const id = `${me.id}-${at}-${++needCount}`
++      await $.store.set(needKey(id), { v: 1, id, sid: me.id, kind: 'other', tool: '', head: `${String(e.mcp_server_name)} asks you`, body: String(e.message ?? ''), at, use: 'form' } satisfies Need)
++    }
++    return next(e)
++  })
++  on('classic.ElicitationResult', async ($: any, e: any, next: any) => {
++    await go($, 'form')
++    return next(e)
++  })
++
+   // The engine's own list of what still runs in the background, at every stop.
+   on('classic.Stop', async ($: any, e: any, next: any) => {
+     if (Array.isArray(e.background_tasks)) {
+@@ -2597,6 +2769,13 @@ export const register: Register = (on: any) => {
+       look: () => { look = look === 'dark' ? 'light' : 'dark'; void $.store.set('look', look); redraw() },
+       hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
+       run: list => { void press($, list, 'run').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
++      answer: (b, n, reply) => void pressAnswer($, n.id, b.title, reply).then(redraw).catch((err: unknown) => tell($, 'Your answer did not go in: ' + String(err).slice(0, 120), true)),
++      pick: (n, q, label, isMany) => {
++        const old = picks.get(n.id) ?? {}
++        const had = old[q] ?? []
++        picks.set(n.id, { ...old, [q]: isMany ? (had.includes(label) ? had.filter(x => x !== label) : [...had, label]) : [label] })
++        redraw()
++      },
+       archive: b => void pressArchive($, b).catch((err: unknown) => tell($, `\"${b.title}\" was not archived: ${String(err).slice(0, 120)}`, true)),
+       sweep: () => void sweep($).catch((err: unknown) => tell($, 'Archiving stopped: ' + String(err).slice(0, 120), true)),
+       undo: () => void pressUndo($).catch((err: unknown) => tell($, 'Undo did not work: ' + String(err).slice(0, 120), true)),
+diff --git a/hooks/view.ts b/hooks/view.ts
+index 4c2c255..7e79df1 100644
+--- a/hooks/view.ts
++++ b/hooks/view.ts
+@@ -6,6 +6,7 @@ import { record, type Learned } from './estimate'
+ import { figure, gauge, glyph, horizon, segments, SPIRITS, unlit, type Look, type Mood } from './figures'
+ import { isSame, levelName, modelLabel, type Choice } from './models'
+ import type { Ask, Order } from './pause'
++import type { Need, Reply } from './needs'
+ import { STALE } from './roster'
+ import { brief, clock, left, span, ticking } from './words'
+ 
+@@ -21,6 +22,10 @@ export type Model = {
+   learned: Learned
+   /** Your plan's limits, each as last heard from the server. */
+   limits: { kind: string; pct: number; resets?: number; at: number }[]
++  /** What each session that has stopped needs from you, answers under way, and picks half made. */
++  needs: Map<string, Need[]>
++  sent: Set<string>
++  picks: Map<string, Record<string, string[]>>
+   /** Cards whose session is being archived now. */
+   archiving: Set<string>
+   /** How many sessions the button at the top would archive. */
+@@ -77,6 +82,9 @@ export type Acts = {
+   hold: (list: Beat[]) => void
+   run: (list: Beat[]) => void
+   handoff: (b: Beat) => void
++  /** Your answer to one ask. Nothing but a press or what you type gets here. */
++  answer: (b: Beat, n: Need, reply: Omit<Reply, 'at'>) => void
++  pick: (n: Need, q: string, label: string, isMany: boolean) => void
+   archive: (b: Beat) => void
+   /** Archives every session in which nothing runs. */
+   sweep: () => void
+@@ -494,6 +502,50 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
+         b.want?.no && T(b.want.no, { size: 'caption', color: c.slow }),
+       ], { rowGap: 'xs' })
+     }
++    // What it needs from you, in full, and your answer to it.
++    const ask = (n: Need) => {
++      const wide = (key: string, label: string, note: string, isOn: boolean, press: () => void) => Button({ key, label: note ? `${label}: ${note}` : label, plain: true, onPress: press, children: [
++        Box({ flexDirection: 'column', backgroundColor: isOn ? (m.look === 'dark' ? '#5A4417' : '#FFE3A8') : c.lift, borderStyle: 'round', borderColor: isOn ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [T(label, { size: 'footnote', weight: 'semibold', color: c.text }), note !== '' && T(note, { size: 'caption' })].filter(Boolean) }),
++      ] })
++      const rows = n.body.split('\n')
++      const isLong = !isOpen && n.kind !== 'question' && rows.length > 40
++      const body = isLong ? rows.slice(0, 40).join('\n') : n.body
++      const has = m.picks.get(n.id) ?? {}
++      const list = n.questions ?? []
++      const isOne = list.length === 1 && !list[0]!.isMany
++      const isWhole = list.every(q => (has[q.q] ?? []).length > 0)
++      const typed = (key: string, label: string, submitLabel: string, onSubmit: (text: string) => void) => Input({ key: `${key}-${n.id}`, label: '', placeholder: label, submitLabel, onSubmit: (text: string) => { if (text.trim()) onSubmit(text) } })
++      const answers = (more: Record<string, string> = {}) => ({ act: 'answers' as const, answers: { ...Object.fromEntries(list.map(q => [q.q, (has[q.q] ?? []).join(', ')])), ...more } })
++      const send = (x: Omit<Reply, 'at'>) => acts.answer(b, n, x)
++      return col([
++        T(n.by ? `${n.head} (its helper: ${n.by})` : n.head, { size: 'footnote', weight: 'semibold', color: c.ask }),
++        n.why && T(n.why, { size: 'caption' }),
++        n.kind !== 'question' && n.body !== '' && Box({ flexDirection: 'column', backgroundColor: m.look === 'dark' ? '#14161F' : '#FFFFFF', borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', ...(n.kind === 'permit' ? { mono: true } : {}), children: [T(body, { size: 'caption', color: c.text })] }),
++        isLong && T(`and ${rows.length - 40} more lines. Press the card to read them all before you allow it.`, { size: 'caption', color: c.ask }),
++        ...(m.sent.has(n.id) && !n.isStuck ? [T('Your answer is on its way.', { size: 'footnote', color: c.ok })]
++          : n.isStuck || n.kind === 'other' ? [T(n.isStuck ? 'Your answer did not reach it from here. The app wants this one answered in the session.' : 'The app takes the answer to this one only in the session.', { size: 'caption' })]
++          : n.kind === 'permit' ? [
++            row([pill(`yes-${n.id}`, 'Allow', () => send({ act: 'allow' }), true), pill(`no-${n.id}`, 'Deny', () => send({ act: 'deny' }))]),
++            ...(n.wider ?? []).map(w => wide(`wider-${n.id}-${w.n}`, w.label, '', false, () => send({ act: 'wider', n: w.n }))),
++            typed('nowhy', 'Or deny, and say what to do instead', 'Deny', text => send({ act: 'deny', text })),
++          ]
++          : n.kind === 'plan' ? [
++            row([pill(`yes-${n.id}`, 'Approve the plan', () => send({ act: 'allow' }), true), pill(`no-${n.id}`, 'Keep planning', () => send({ act: 'deny' }))]),
++            typed('nowhy', 'Or say what to change', 'Send', text => send({ act: 'deny', text })),
++          ]
++          : n.kind === 'question' ? [
++            ...list.flatMap((q, i) => [
++              T(q.isMany ? `${q.q} (pick any number)` : q.q, { size: 'footnote', color: c.text }),
++              ...q.options.map((o, k) => wide(`opt-${n.id}-${i}-${k}`, o.label, o.note, (has[q.q] ?? []).includes(o.label), () => (isOne ? send({ act: 'answers', answers: { [q.q]: o.label } }) : acts.pick(n, q.q, o.label, q.isMany)))),
++              isOne ? typed('own', 'Or answer in your own words', 'Answer', text => send({ act: 'answers', answers: { [q.q]: text } }))
++                : typed(`own${i}`, (has[q.q] ?? []).some(x => !q.options.some(o => o.label === x)) ? `Yours: ${has[q.q]!.join(', ')}`.slice(0, 60) : 'Or in your own words', 'Use', text => acts.pick(n, q.q, text.trim(), false)),
++            ]),
++            !isOne && (isWhole ? row([pill(`send-${n.id}`, list.length > 1 ? 'Send the answers' : 'Send the answer', () => send(answers()), true)]) : T('Pick an answer for each, then send them together.', { size: 'caption' })),
++          ]
++          : [typed('own', 'Write your answer', 'Answer', text => send({ act: 'text', text }))]),
++      ], { key: `need-${n.id}`, rowGap: 'xs' })
++    }
++    const wanting = isAsk ? m.needs.get(b.id) ?? [] : []
+     // Demands typed here, and what became of them.
+     const mine = m.demands.get(b.id) ?? []
+     const demands = () => {
+@@ -535,6 +587,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
+       flexDirection: 'column', backgroundColor: isAsk ? c.askCard : isHeld ? c.holdCard : c.card, borderStyle: 'round', borderColor: isAsk ? c.askLine : isHeld ? c.holdLine : c.line, paddingX: 'md', paddingY: 'sm', rowGap: 'sm',
+       children: [
+         head,
++        ...wanting.map(ask),
+         words(),
+         (added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.some(x => x.status === 'todo'))) && col(list(), { rowGap: 'xs', paddingTop: 'xs' }),
+         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
+@@ -542,7 +595,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
+         isNarrow && Box({ flexDirection: 'row', children: [archive] }),
+         engine(),
+         demands(),
+-        isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && m.canOpen && row([pill(`go-${b.id}`, isAsk ? 'Answer it' : 'Open session', () => acts.jump(b), isAsk)]),
++        isSelf ? isOpen && T('You are in this session.', { size: 'caption', color: c.faint }) : (isOpen || isAsk) && m.canOpen && row([pill(`go-${b.id}`, isAsk && wanting.every(n => n.isStuck || n.kind === 'other') ? 'Answer it' : 'Open session', () => acts.jump(b), isAsk && wanting.every(n => n.isStuck || n.kind === 'other'))]),
+       ].filter(Boolean),
+     })
+   }

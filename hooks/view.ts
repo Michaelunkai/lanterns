@@ -3,7 +3,9 @@ import { reading, working, type Beat } from './beat'
 import { isOpenDemand, type Demand } from './demand'
 import { leftOf, type Due, type Left } from './due'
 import { record, type Learned } from './estimate'
-import { figure, gauge, glyph, horizon, segments, SPIRITS, unlit, type Look, type Mood } from './figures'
+import { figure, gauge, glyph, segments, SPIRITS, unlit, type Look, type Mood } from './figures'
+import { percentOf } from './percent'
+import { race } from './race'
 import { isSame, levelName, modelLabel, type Choice } from './models'
 import type { Ask, Order } from './pause'
 import { STALE } from './roster'
@@ -184,7 +186,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const ahead = now ? time?.steps[now.id] : undefined
     const spent = now ? Math.max(0, working(b, m.now) - (now.a ?? 0)) : 0
     const part = ahead === undefined ? 0 : Math.min(0.97, spent / Math.max(1, spent + ahead))
-    return { b, mood, isGone, due, time, press: pressOf(b, m.now, m.orders.get(b.id)), kind: kinds.get(b.id)!, done, total: live.length, pct: live.length ? (done + part * (now ? 1 : 0)) / live.length : 0 }
+    return { b, mood, isGone, due, time, press: pressOf(b, m.now, m.orders.get(b.id)), kind: kinds.get(b.id)!, done, total: live.length, pct: percentOf(b, due, time, m.now) ?? (live.length ? (done + part * (now ? 1 : 0)) / live.length : 0) }
   })
   seen.sort((x, y) => ORDER[x.mood] - ORDER[y.mood] || (x.time?.total ?? 9e9) - (y.time?.total ?? 9e9) || y.b.moved - x.b.moved)
 
@@ -312,24 +314,17 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     ? wideBox('sweep', 'Archiving', `Archiving ${m.sweeping.done}${m.sweeping.of > 0 ? ` of ${m.sweeping.of}` : ''}…`, undefined)
     : wideBox('sweep', 'Archive every session that is not running', m.idle > 0 ? (isNarrow ? `Archive ${m.idle} not running` : `Archive ${m.idle} ${m.idle === 1 ? 'session that is' : 'sessions that are'} not running`) : 'Archive all not running', acts.sweep)
 
-  // ---- the horizon ----
-  let sky: any
-  if (canSvg && timed.length > 1 && !isNarrow) {
-    const top_ = Math.max(2, ...timed.map(s => (s.due!.hi - reading(s.b, m.now)) / 60_000))
-    const marks = [2, 5, 10, 15, 30, 60, 120, 240, 480, 960].filter(t => t <= top_ * 0.92).slice(-4)
-    const lanes = timed.map(s => {
-      const t = reading(s.b, m.now)
-      const mid = s.time!.total / 60_000
-      return { kind: s.kind, mood: s.mood, lo: Math.min(mid, Math.max(0, Math.round((s.due!.lo - t) / 60_000))), mid, hi: Math.max(mid, Math.round((s.due!.hi - t) / 60_000)), label: s.b.title }
-    })
-    sky = Box({
-      flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', rowGap: 'xs',
-      children: [
-        T('Who finishes when', { size: 'footnote', weight: 'medium', color: c.soft }),
-        Svg({ source: horizon(lanes, marks.map(t => ({ at: t, text: t < 60 ? `${t} min` : `${t / 60} h` })), top_, m.look, px - 40), alt: timed.map(s => `${s.b.title}: ${left(s.time!.total)} left`).join('. ') }),
-      ],
+  // Added demands as rows of their own.
+  const addedOf = (b: Beat, due: Seen['due'], time: Seen['time']) => {
+    // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
+    return (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && !due?.took?.includes(d.id)).flatMap(d => {
+      const a = time?.adds[d.id]
+      return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
     })
   }
+
+  // ---- who finishes when ----
+  const sky = race(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T, c, look: m.look, isNarrow, isWide: columns >= 96, now: m.now })
 
   // ---- one session ----
   const card = (s: Seen) => {
@@ -345,11 +340,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const unheard = m.asks.get(b.id)
     const isAsked = unheard !== undefined && !unheard.isTaken && !hand
     const isOver = time?.isOver === true && !isHeld
-    // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
-    const added = (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && !due?.took?.includes(d.id)).flatMap(d => {
-      const a = time?.adds[d.id]
-      return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
-    })
+    const added = addedOf(b, due, time)
     // Every figure on the card comes from the same whole minutes, so they add up.
     const whole = time && agree(time, b.steps, added)
     const minutes = (key: string | number, ms: number) => whole?.of.get(String(key)) ?? ms
@@ -583,7 +574,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const used = Math.round(l.pct)
     const age = m.now - l.at
     const note = isAnew ? `began anew at ${day(l.resets!)}; the new figure comes with the next answer`
-      : [l.resets ? `resets ${l.resets - m.now < 20 * 3_600_000 ? clock(l.resets) : day(l.resets)}` : '', age > 60_000 ? `heard ${left(age)} ago` : ''].filter(Boolean).join(', ')
+      : [l.resets ? `resets ${l.resets - m.now < 20 * 3_600_000 ? clock(l.resets) : day(l.resets)}` : '', age > 150_000 ? `last checked ${left(age)} ago` : ''].filter(Boolean).join(', ')
     return col([
       row([T(names[l.kind]!, { size: 'caption', weight: 'semibold', color: c.text }), T(isAnew ? '' : `${used}% used, ${Math.max(0, 100 - used)}% left`, { size: 'caption', color: used >= 85 ? c.slow : c.text, tabular: true })], { justifyContent: 'space-between' }),
       canSvg && Svg({ source: gauge(isAnew ? 0 : l.pct / 100, used >= 85 ? '#F5794E' : SPIRITS[4]!.b, m.look, Math.round(isNarrow ? px - 40 : px / 2 - 40)), alt: `${used}% used` }),

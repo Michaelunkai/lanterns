@@ -96,7 +96,11 @@ Every update has to take effect in running sessions, with no restart. [CONTRIBUT
 
 ## What each card shows
 
-The last five messages the session wrote in its own chat, newest first, in its own words. Press the card to read them whole. Your weekly and 5-hour limits stand at the top, with how much is used and left: the newest figure any session has heard from the server, which sends one with each answer. All of it is read on this computer and uses no tokens.
+The last five messages the session wrote in its own chat, newest first, in its own words. Press the card to read them whole. Your weekly and 5-hour limits stand at the top, with how much is used and left: the figure the app itself shows, asked of it every 15 seconds while something runs and every minute otherwise, by one session for all, and every figure that comes with an answer of any session. The higher one counts, since use only grows until the limit resets. When the app does not answer, it is asked less often and the panel says how old the figure is. None of this uses tokens.
+
+## Who finishes when
+
+Every session has a line of its own, soonest first. Its figure moves along the line as the work goes on, with its percentage beside it and the time it should be done at the end. The percentage is the same count as the minutes on the card: the work so far, out of that plus what is left, so each step counts by its minutes. It goes back only when work is added, and stays under 100 until the session is done, when its line leaves the panel. A session that waits for you or is paused stands still. The figures do not bob where Windows is set to show no animations.
 
 ## How the time left works
 

@@ -19,7 +19,7 @@ export const SPIRITS: Spirit[] = [
 ]
 
 // Eight silhouettes on a 64 x 64 board, body centred near (32, 35).
-const BODY: string[] = [
+export const BODY: string[] = [
   // Wisp: a drop of light with a curled tip
   'M33 9C36 16 49 23 49 37C49 47 41 53 32 53C23 53 15 47 15 37C15 25 27 21 29 14C30 11 31 9 33 9Z',
   // Bloom: a five-lobed flower
@@ -38,7 +38,7 @@ const BODY: string[] = [
   'M21 18C24 15 40 15 43 18C52 24 52 44 43 50C40 53 24 53 21 50C12 44 12 24 21 18Z',
 ]
 // What makes each one itself, drawn behind (0) or in front (1) of its body.
-const EXTRA = (k: number, s: Spirit): [string, string] => {
+export const EXTRA = (k: number, s: Spirit): [string, string] => {
   const L = `stroke="${s.c}" stroke-width="2.2" stroke-linecap="round" fill="none"`
   switch (k) {
     case 0:
@@ -60,7 +60,7 @@ const EXTRA = (k: number, s: Spirit): [string, string] => {
   }
 }
 
-function face(k: number, s: Spirit, m: Mood): string {
+export function face(k: number, s: Spirit, m: Mood): string {
   const y = k === 5 ? 30 : k === 1 ? 33 : 36
   const eye = (x: number) =>
     m === 'rest' || m === 'hold'
@@ -78,7 +78,7 @@ function face(k: number, s: Spirit, m: Mood): string {
   return eye(25.5) + eye(38.5) + mouth + blush
 }
 
-const TONE = { ask: '#FFB224', done: '#3FCF8E', hold: '#8C9BFF' }
+export const TONE = { ask: '#FFB224', done: '#3FCF8E', hold: '#8C9BFF' }
 
 /** One spirit in its ring of progress. `pct` is 0 to 1, or undefined for no ring figure. */
 export function figure(kind: number, mood: Mood, pct: number | undefined, look: Look, size = 72): string {
@@ -143,37 +143,6 @@ export function segments(marks: ('done' | 'now' | 'todo')[], part: number, color
     })
     .join('')
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${H}" width="${width}" height="${H}" font-family="Segoe UI, Inter, system-ui, sans-serif">${body}</svg>`
-}
-
-export type Lane = { kind: number; mood: Mood; lo: number; mid: number; hi: number; label: string }
-/** The horizon: every session on one time axis, its light at the likely finish and its range as a glow. */
-export function horizon(lanes: Lane[], ticks: { at: number; text: string }[], span: number, look: Look, width: number): string {
-  const row = lanes.length > 6 ? 22 : 30
-  const top = 10
-  const H = top + lanes.length * row + 26
-  const left = 44
-  const right = width - 18
-  // Early minutes get more room than late ones, so close finishes stay apart.
-  const x = (m: number) => left + (right - left) * Math.sqrt(Math.min(1, Math.max(0, m / span)))
-  const ink = look === 'dark' ? '#AEB4CC' : '#565C74'
-  const line = look === 'dark' ? '#FFFFFF' : '#1A1D2B'
-  let lastX = -99
-  const grid = ticks
-    .filter(t => { const at = x(t.at); if (at - lastX < 52) return false; lastX = at; return true })
-    .map(t => `<path d="M${x(t.at).toFixed(1)} 4V${H - 22}" stroke="${line}" stroke-opacity=".1" stroke-dasharray="2 4"/><text x="${Math.min(right - 2, x(t.at)).toFixed(1)}" y="${H - 7}" fill="${ink}" font-size="13" text-anchor="middle">${esc(t.text)}</text>`)
-    .join('')
-  const body = lanes
-    .map((l, i) => {
-      const s = SPIRITS[l.kind % SPIRITS.length]!
-      const y = top + i * row + row / 2
-      const a = x(l.lo)
-      const b = Math.max(a + 8, x(l.hi))
-      const m = Math.min(b, Math.max(a, x(l.mid)))
-      const col = l.mood === 'ask' ? TONE.ask : s.b
-      return `<defs><linearGradient id="r${i}"><stop offset="0" stop-color="${col}" stop-opacity=".12"/><stop offset="${((m - a) / (b - a)).toFixed(2)}" stop-color="${col}" stop-opacity=".95"/><stop offset="1" stop-color="${col}" stop-opacity=".08"/></linearGradient></defs><g transform="translate(3 ${y - 13}) scale(.38)">${EXTRA(l.kind % SPIRITS.length, s)[0]}<path d="${BODY[l.kind % SPIRITS.length]}" fill="${s.b}"/><ellipse cx="25" cy="35" rx="3.4" ry="4.4" fill="${s.ink}"/><ellipse cx="39" cy="35" rx="3.4" ry="4.4" fill="${s.ink}"/></g><path d="M${left - 8} ${y}H${a.toFixed(1)}" stroke="${col}" stroke-opacity=".3" stroke-width="2" stroke-linecap="round"${l.mood === 'ask' ? ' stroke-dasharray="1 5"' : ''}/><rect x="${a.toFixed(1)}" y="${y - 5}" width="${(b - a).toFixed(1)}" height="10" rx="5" fill="url(#r${i})"/><circle cx="${m.toFixed(1)}" cy="${y}" r="9" fill="${col}" opacity=".28"><animate attributeName="r" dur="${2.2 + i * 0.3}s" repeatCount="indefinite" values="7;12;7"/></circle><circle cx="${m.toFixed(1)}" cy="${y}" r="4.6" fill="#fff"/><circle cx="${m.toFixed(1)}" cy="${y}" r="4.6" fill="none" stroke="${col}" stroke-width="2"/>`
-    })
-    .join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${H}" width="${width}" height="${H}" font-family="Segoe UI, Inter, system-ui, sans-serif">${grid}${body}</svg>`
 }
 
 /** The glyph on a pause or resume button. */

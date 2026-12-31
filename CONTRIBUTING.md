@@ -15,4 +15,4 @@ To keep it so:
 7. **Installed copies update themselves** from the signed release on `main` (`hooks/update.ts`): signed, checked file by file, swapped in one move, taken back if it does not load. The files are `release/latest.json` and `release/lanterns.json`, made by `release/sign.mjs` with the private key, which never goes into the repo. A change to the entry's place, to `PLACES` or to `KEY` cuts installed copies off.
 8. **Release with `release/build.sh`.** It runs `release/check-live.sh`, which fails an update that would need a restart. Do not go round it.
 
-Tests: `bun test ./bench/pause.sim.ts ./bench/live.sim.ts`, `bun bench/adds.ts 300`, and `claude plugin validate .`
+Tests: `bun test ./bench/*.sim.ts --timeout 60000`, `bun bench/adds.ts 300`, and `claude plugin validate .`

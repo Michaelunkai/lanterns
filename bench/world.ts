@@ -5,6 +5,8 @@ let n = 0
 export type Opt = { stubborn?: number; lid?: string; noSelf?: boolean; isDeaf?: boolean }
 export class World {
   now = Date.parse('2026-12-31T12:00:00Z'); timers: any[] = []; store = new Map<string, { v: any; n: number }>(); procs = new Map<string, any>(); toasts: string[] = []; refuse = false
+  /** The app's own figures for your limits: a list of windows, or its refusal. */
+  usage: (() => any[]) | string | undefined = undefined; usageMs = 0; usageBy: string[] = []
   async advance(ms: number) {
     const end = this.now + ms
     for (;;) {
@@ -99,6 +101,7 @@ export class World {
           x.isArchived = true; w.archived.push(x.id); if (x.kill && x.alive) void w.archive(x.id)
           return say('Archived')
         }
+        if (a.tool.endsWith('get_usage')) { w.usageBy.push(id); const u = w.usage; if (w.usageMs) await new Promise<void>(r => timer(w.usageMs, r)); return u === undefined ? say('Tool not found', true) : typeof u === 'string' ? { deny: u } : say(JSON.stringify({ plan: { status: 'ok', plan: 'Max', windows: u() }, context: { session: 'self', percentUsed: 17 } }, null, 2)) }
         if (a.tool.endsWith('list_sessions')) {
           if (w.listsLeft-- <= 0) return { deny: 'the app is busy' }
           const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, Math.min(w.page, a.limit ?? 20))
