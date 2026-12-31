@@ -41,8 +41,10 @@ import { asMoved, move, movesNow, newMoves, noteChange, noteClean, notePin, read
 import { aimed, type Move } from './moves'
 import { answerable, heldFor, questionsIn, TOOL as QUESTION_TOOL } from './asked'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
+import { still, type Held } from './still'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { crewForgets, crewGate, crewUnsaid, crewWord, heardFrom, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
+import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
 const VERSION = '0.12.10'
@@ -81,6 +83,8 @@ let isNavSaving = false
 let runs: Run[] = []
 let demoSince = 0
 let isShown = false
+/** The last drawing and how many cards it had, so the panel never gets shorter for a moment. */
+let heldDraw: Held | undefined
 let isAuto = true
 let setting: Promise<void> | undefined
 /** The start has finished, which start counts, how often it was tried, and the clocks' last tick. */
@@ -1070,7 +1074,8 @@ async function commandFile($: any, name: string): Promise<string | undefined> {
 /** What goes beside /handoff here: the title the app shows right now, and demands still on their way. */
 async function selfNote($: any): Promise<string> {
   const own = jsonIn(await $.tool.call({ tool: APP + 'get_session', session_id: 'self' }).catch(() => undefined), '{')
-  return handoffNote(realTitle(own?.title), unsaid(demands.get(me?.id ?? '') ?? []))
+  const ledger = await ledgerNote($, await rootOfConfig($).catch(() => ''), me?.id ?? '', me?.steps).catch(() => '')
+  return [handoffNote(realTitle(own?.title), unsaid(demands.get(me?.id ?? '') ?? [])), ledger].filter(Boolean).join('\n')
 }
 
 /** This session has begun a handoff, whoever asked for it: a button, your typing, or /alloff from another session. */
@@ -1434,8 +1439,10 @@ async function sweep($: any, isTrial = false) {
       const recs = await records($)
       const one = async (r: Row) => {
         if (isAtWork(r)) return void kept.set(r.lid, r.state === 'needs_input' && !r.isRunning ? 'asks' : 'running')
-        // The list says what the app knows of each one, and the app itself refuses to archive a session that still
-        // works or has work behind it (kept as running below). So none is asked about one by one: that took a second each.
+        // Asked of the app for all of them at the same time, right before it would go: what started since the list
+        // was read, and one the app cannot read, stays.
+        const word = readStand(await askApp($, 'get_session', { session_id: r.lid }))
+        if (word !== 'idle') return void kept.set(r.lid, word)
         const mine = standOf(r.lid, r.cwd, recs, at)
         if (mine !== 'idle') return void kept.set(r.lid, mine)
         const t0 = await $.clock.now()
@@ -2019,6 +2026,10 @@ async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; 
   const d: Demand = { v: 2, id, sid: b.id, lid: b.lid, title: b.title, text: words, at, state: 'waiting', since: at, ms: order?.ms ?? firstFigure(words, learned, b.steps, working(b, at)), plan: steps0 ? 'done' : isFine && !order ? 'planning' : 'none', ...(order ? { isOrder: true, ...(order.skip ? { skip: order.skip } : {}), ...(order.unskip ? { unskip: order.unskip } : {}) } : {}), ...(steps0 ? { steps: steps0, plannedAt: at } : {}) }
   if (demoSince > 0) { demoDemands.set(b.id, sameDemand(demoDemands.get(b.id) ?? [], { ...d, plan: 'none' })); return id }
   unsaved = unsaved.filter(x => x.sid !== b.id || x.text !== words)
+  // First of all into the session's ledger, the file every hand-off is checked against: whatever happens to the demand
+  // after this line, a hand-off of that session names it.
+  // (Started here and not waited for: the card shows the demand at the press.)
+  void rootOfConfig($).then(root => noteWords($, root, b.id, { at, kind: 'panel', text: words })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
   try {
     if (words.length > MOST) throw new Error(`it is longer than ${MOST.toLocaleString('en-US')} characters`)
     await put($, keyOf(id), d, { ifVersion: 0 })
@@ -2045,7 +2056,10 @@ async function dropDemand($: any, sid: string, id: string) {
     const d = held?.value as Demand | undefined
     if (!d) break
     if (d.state === 'sending' || (d.state === 'sent' && !d.isUnsure)) return tell($, 'That one is already on its way.')
-    if ((await drop($, keyOf(id), { ifVersion: held.version }))?.isDeleted !== false) break
+    if ((await drop($, keyOf(id), { ifVersion: held.version }))?.isDeleted !== false) {
+      void Promise.all([rootOfConfig($), $.clock.now()]).then(([root, at]) => noteWords($, root, sid, { at, kind: 'withdrawn', text: `The user took back this demand, added in the panel before: ${d.text}` })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
+      break
+    }
   }
   demands.set(sid, (demands.get(sid) ?? []).filter(x => x.id !== id))
 }
@@ -2179,7 +2193,8 @@ async function handFar($: any, b: Beat, isClosed = false) {
   const isBusyNow = rows?.some(r => r.lid === b.lid && (r.isRunning || r.state === 'working'))
   if (b.lid && isBusyNow && !isClosed) await stopFar($, b.lid, b.title)
   const title = realTitle(rows?.find(r => r.lid === b.lid)?.title)
-  const no = await message($, b, handoffText(name, await commandFile($, name), handoffNote(title, unsaid(demands.get(b.id) ?? []))))
+  const ledger = await ledgerNote($, await rootOfConfig($).catch(() => ''), b.id, b.steps).catch(() => '')
+  const no = await message($, b, handoffText(name, await commandFile($, name), [handoffNote(title, unsaid(demands.get(b.id) ?? [])), ledger].filter(Boolean).join('\n')))
   if (no === undefined) {
     if (b.lid) {
       holds.delete(b.lid)
@@ -3628,6 +3643,7 @@ export const register: Register = (on: any) => {
     if (word !== '' && r?.drop !== undefined) await crewUnsaid($, crewSeat($), String(r.drop)).catch(() => undefined)
     if (r?.drop !== undefined) return r
     try {
+      if (me && me.under === undefined) { const id = me.id; void Promise.all([rootOfConfig($), $.clock.now()]).then(([root, at]) => hearPrompt($, root, id, e, at)).catch((err: unknown) => log($, 'ledger: ' + String(err))) }
       if (isFirst && me) noteAsked(working(me, await $.clock.now()))
     } catch {
       // replaced in the middle
@@ -3692,6 +3708,11 @@ export const register: Register = (on: any) => {
       if (errand && !errand.isSeen && !errand.isPlain && !errand.isOnWay && e.reason === 'answer') asTyped($, 'was not loaded')
       else errand = undefined
       if (me.handoff?.state === 'running') me.handoff.state = e.reason === 'error' ? 'failed' : 'done'
+      if (me.handoff?.state === 'done') {
+        const over = me.handoff
+        over.sum = await sumOf($, await rootOfConfig($).catch(() => ''), me.id, over.at)
+        $.ui.toast(sumLine(over.sum)!)
+      }
       // Back to a full stop, and checked again.
       if (me.hold) me.hold.isStopped = false
     }
@@ -3909,6 +3930,9 @@ export const register: Register = (on: any) => {
     } catch (err) {
       if (drawn === undefined) throw err
     }
-    return drawn
+    // A drawing that lost cards for a moment is not shown: the panel would shrink, and the view would jump to the top.
+    const kept = still(heldDraw, drawn, await $.clock.now(), `${open}|${archiving.size}|${sweeping ? 1 : 0}|${demoSince}|${e.props.bodyColumns ?? 50}|${undo?.at ?? 0}|${nav.pressedAt}|${nav.find}|${nav.findNo}`)
+    heldDraw = kept.held
+    return kept.draw
   })
 }

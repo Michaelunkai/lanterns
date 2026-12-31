@@ -7,6 +7,7 @@ import type { Going, Next } from './going'
 import type { Spent } from './spent'
 import type { Trail } from './trail'
 import type { Kid } from './kids'
+import type { Sum } from './ledger'
 
 /** What each session writes about itself to the mod's own store on this computer. */
 export type Beat = {
@@ -35,7 +36,7 @@ export type Beat = {
   state: 'work' | 'ask' | 'rest' | 'done' | 'hold'
   hold?: Hold
   /** Your own /handoff command, run in this session from the panel. */
-  handoff?: { at: number; state: 'waiting' | 'running' | 'done' | 'missing' | 'failed' }
+  handoff?: { at: number; state: 'waiting' | 'running' | 'done' | 'missing' | 'failed'; /** What its save's check found. */ sum?: Sum }
   /** A turn was open when this was written. */
   isMid?: boolean
   /** How it goes on by itself until its steps are done. */

@@ -10,6 +10,7 @@ import { kidRows, sumUp, type Kid } from './kids'
 import { breadth, lined } from './letters'
 import type { Line, LinePress } from './line'
 import { lineBox, waitWords } from './lineview'
+import { sumLine } from './ledger'
 import { percentOf } from './percent'
 import { race } from './race'
 import { cardText } from './cardtext'
@@ -474,7 +475,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : hand?.state === 'running' ? '/handoff is running'
       : hand?.state === 'missing' ? 'There is no /handoff command here, so nothing was sent.'
       : hand?.state === 'failed' ? '/handoff did not run. Open it and type /handoff.'
-      : hand?.state === 'done' && !isHeld ? (s.total > s.done ? `Handed off with ${s.total - s.done} steps left` : 'Handed off')
+      : hand?.state === 'done' && !isHeld ? sumLine(hand.sum) ?? (s.total > s.done ? `Handed off with ${s.total - s.done} steps left` : 'Handed off')
       : s.press === 'pausing' && !isHeld ? (askedFor > 15_000 ? 'It does not answer. Open it and press Stop.' : 'Asking it to stop')
       : isAsk ? (b.ask ?? 'Waiting for your answer')
       : b.next && b.state === 'rest' ? (b.next.at - m.now < 10_000 ? `${b.next.why}${now ? ` with step ${where.n} of ${s.total}: ${now.text}` : ''}` : `${b.next.why}, at ${clock(b.next.at)}`)

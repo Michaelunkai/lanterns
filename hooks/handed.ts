@@ -32,4 +32,4 @@ export const handoffText = (name: string, file: string | undefined, note: string
 
 /** Put into a reply already under way, as a message you type there would be. */
 export const intoReplyText = (name: string, file: string | undefined) =>
-  `I pressed ${name} in the Lanterns panel. Stop the present work and run my own /${name} command now. ${follow(name, file)}`
+  `I pressed ${name} in the Lanterns panel. Stop the present work and run my own /${name} command now. ${follow(name, file)}${name === 'handall' ? ' Every session it starts reads its handoff document, its ledger of my messages and its step list in full before any work.' : ''}`

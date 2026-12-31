@@ -88,7 +88,8 @@ export const isUnder = (b: Beat, all: Beat[], now: number) => b.under !== undefi
 export const isDead = (b: Beat, now: number, self: string) => b.id !== self && now - b.at > 2 * STALE && !b.lid
 /** At work, waiting for you, or with helpers or background work. One that has handed off is over. */
 const isBusy = (b: Beat) => b.state === 'work' || (b.handoff?.state !== 'done' && (b.state === 'ask' || b.next !== undefined || b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running'))
-const isNews = (b: Beat, now: number) => (b.handoff?.state === 'failed' || b.handoff?.state === 'missing') && now - b.moved < 60_000
+/** What its check found in a handoff is told on the card for a minute; one that misses something of yours, for ten. */
+const isNews = (b: Beat, now: number) => (b.handoff?.state === 'failed' || b.handoff?.state === 'missing' || (b.handoff?.state === 'done' && b.handoff.sum !== undefined && b.handoff.sum.is !== 'none')) && now - b.moved < (b.handoff.sum?.is === 'fail' ? 600_000 : 60_000)
 
 /** The cards to draw, and the sessions the app has to be asked about one by one. */
 export function roster(w: World): { show: Beat[]; ask: string[] } {
