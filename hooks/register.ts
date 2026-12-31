@@ -8,7 +8,7 @@ import type { Register } from 'claude-code'
 import { drop, jam, keysIn, put, take } from './store'
 import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due } from './due'
-import { again, byAge, demandText, fileSteps, FINE_ALL, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
+import { again, byAge, demandText, fileSteps, FINE_ALL, ruleSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
 import { moreExact } from './dial'
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
@@ -28,13 +28,13 @@ import { groupOf, replayer, type Standing } from './history'
 import { pastReader, voiceOf } from './past'
 import { steady as unraised } from './steady'
 import { askedOf, learnTalk } from './talks'
-import { appId, isApp, isAtWork, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
+import { appId, isApp, isAtWork, isDead, isUnder, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.5'
+const VERSION = '0.12.6'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -74,6 +74,8 @@ type Live = {
 let loadedAt = 0
 /** A mark in this process's environment: it outlives an update of this code, and not a restart of the app. */
 let proc = ''
+/** The mark this copy of the code set itself, to tell it from one that came along from another session. */
+let ownMark = ''
 /** An update took over here while the session was open. */
 let isTakenOver = false
 /** Steps the earlier copy may have seen last: the session's own file is read once more. */
@@ -215,8 +217,17 @@ const log = ($: any, text: string) => $.ui.log('Lanterns: ' + text, { to: 'debug
 
 // ---------- this session's own record ----------
 
+/** Whether this run belongs to a session that is alive: then that session's card is the only one. */
+async function aside($: any, now: number): Promise<boolean> {
+  if (!me?.under) return (isAside = false)
+  const parent = (await take($, 's:' + me.under).catch(() => undefined)) as Beat | undefined
+  const is = parent?.v === 1 && now - parent.at <= STALE
+  if (is && !isAside) await drop($, 's:' + me.id).catch(() => undefined)
+  return (isAside = is)
+}
 async function save($: any, isUrgent = true) {
   if (!me || (await isOld($))) return
+  if (me.under !== undefined && (await aside($, await $.clock.now()))) return
   dirty = true
   const now = await $.clock.now()
   if (now - wroteAt < (isUrgent ? (isSlow && me.state === wroteState ? 1500 : 0) : 3000)) return
@@ -601,7 +612,12 @@ async function lull($: any, isLong: boolean): Promise<boolean> {
   return r !== undefined
 }
 /** Shows the ask on every panel and waits for your press, beside the app's own question. Whichever is answered first counts. */
-const ASK_HERE = 120_000
+/** How long a permission waits for your press on the panel before the app asks itself. Short: a held question blocks the session. */
+const ASK_HERE = 20_000
+/** You are on your phone or the web: the panel is not in front of you, so nothing is held for a press on it. */
+let isRemote = false
+/** This run was started from inside another session and is part of it: no card, no queue, no going on, nothing held. */
+let isAside = false
 /** Every open session does this, shown or not, so no session is left waiting on a card that nobody sees. */
 let freedAt = 0
 async function freeOverdue($: any, now: number) {
@@ -626,7 +642,7 @@ async function askHere($: any, need: Need, e: any): Promise<Record<string, unkno
   // While this waits, the app does not show its own question, so the session looks as if nothing were asked.
   // It says so in its own chat, and after two minutes without your press the app's own question takes over,
   // there and on your phone.
-  try { $.ui.log('Lanterns: this waits for your Allow or Deny on its card in the panel. Without a press, the question appears here in 2 minutes.') } catch { /* no window */ }
+  try { $.ui.log('Lanterns: this waits for your Allow or Deny on its card in the panel. Without a press, the question appears here in 20 seconds.') } catch { /* no window */ }
   const until = (await $.clock.now()) + ASK_HERE
   try {
     for (;;) {
@@ -1050,6 +1066,9 @@ async function runHere($: any, cmd: string) {
   const name = await locate($, cmd)
   if (!name) return say(`There is no /${cmd} command on this computer, so nothing was sent.`, true)
   const wasBusy = turnId !== undefined && !isHeld
+  // On your phone the app starts sessions only in a reply to a message you typed yourself. A press on an idle session
+  // would open a reply it refuses, which then goes round in circles: said at once instead, and nothing is sent.
+  if (cmd === 'handall' && !wasBusy && isRemote) return say('handall: on Remote Control the app starts sessions only after a message you type. Type /handall in a session, or press this while a session works.', true)
   errand = { name, cmd, isSeen: false, isPlain: false, at: now }
   // alloff: the order itself is given here and now, by the owner's own script, before any reply starts. Every running
   // session then hands off at its next action, whichever session this button was pressed in and whatever that
@@ -1680,7 +1699,8 @@ async function planDemand($: any, d: Demand, b: Beat) {
   }
   const now = await $.clock.now()
   const steps = names && timePlan(names, b.steps, working(b, now), learned, d.text)
-  await editDemand($, d.id, x => (x.plan === 'planning' ? { ...x, plan: steps ? 'done' : 'none', cost, ...(steps && x.state !== 'listed' && x.state !== 'done' ? { steps, plannedAt: now } : {}) } : undefined))
+  // The small model's finer plan replaces the rule's only while the demand has not gone out: what the session was sent stands.
+  await editDemand($, d.id, x => (x.plan === 'planning' ? { ...x, plan: steps || x.steps?.length ? 'done' : 'none', cost, ...(steps && x.state === 'waiting' ? { steps, plannedAt: now } : {}) } : undefined))
   if (steps) await change($, l => ({ ...l, asks: [...(l.asks ?? []), Math.log(steps.reduce((s, x) => s + x.ms, 0))].slice(-12) }))
   if (!cost || cost.in + cost.out === 0) return
   for (let i = 0; i < 6; i++) {
@@ -1841,7 +1861,10 @@ async function pressDemand($: any, b: Beat, text: string) {
   const at = Math.max(drawnAt, lastAt + 1)
   lastAt = at
   const id = at.toString(36) + Math.random().toString(36).slice(2, 8)
-  const d: Demand = { v: 2, id, sid: b.id, lid: b.lid, title: b.title, text: words, at, state: 'waiting', since: at, ms: firstFigure(words, learned, b.steps, working(b, at)), plan: isFine ? 'planning' : 'none' }
+  // Its steps stand on the card with the press itself, cut by rule: no model is waited for, and it goes out at once.
+  const ruled = isFine ? ruleSteps(words) : []
+  const steps0 = ruled.length > 0 ? timePlan(ruled, b.steps, working(b, at), learned, words) : undefined
+  const d: Demand = { v: 2, id, sid: b.id, lid: b.lid, title: b.title, text: words, at, state: 'waiting', since: at, ms: firstFigure(words, learned, b.steps, working(b, at)), plan: steps0 ? 'done' : isFine ? 'planning' : 'none', ...(steps0 ? { steps: steps0, plannedAt: at } : {}) }
   if (demoSince > 0) return void demoDemands.set(b.id, sameDemand(demoDemands.get(b.id) ?? [], { ...d, plan: 'none' }))
   unsaved = unsaved.filter(x => x.sid !== b.id || x.text !== words)
   try {
@@ -2085,8 +2108,11 @@ async function jobOver($: any, id: string) {
   if (j?.at && j.kind !== 'watch') await change($, l => learnJob(l, j.what, beatAt - j.at!)).catch(() => undefined)
 }
 
-async function planTool($: any, tool: string, args: Record<string, unknown>, result: unknown) {
+async function planTool($: any, tool: string, args: Record<string, unknown>, result: unknown, isFromFile = false) {
   if (!me) return
+  // Its full list stands in its own file (a list tool may take 12 steps at most): while that file has open steps, it
+  // is the list, and the tool's shorter one changes nothing here.
+  if (!isFromFile && me.filed !== undefined && me.steps.some(isOpen) && tool !== 'TodoWrite') return
   const t = working(me, await $.clock.now())
   // The list taken from your own words gives way, whole, to the one the session writes.
   if (me.steps.length > 0 && me.steps.every(s => s.isGuess) && (Array.isArray(args.items) || Array.isArray(args.todos) || tool === 'TaskCreate')) me.steps = []
@@ -2173,8 +2199,7 @@ async function dirOfSteps($: any): Promise<string> {
 /** What a session is asked for, once: fine steps for every demand, and the file where it has no list tool. */
 async function askText($: any): Promise<string> {
   if (!me) return ''
-  const hasTool = me.filed === undefined && me.steps.some(s => !s.isGuess)
-  const path = hasTool ? '' : `${await dirOfSteps($).catch(() => '')}/${me.id}.md`
+  const path = `${await dirOfSteps($).catch(() => '')}/${me.id}.md`
   return [me.told === undefined ? FINE_ALL + (keeper.isOn ? WHOLE : '') : '', path.length > 40 ? fileSteps(path) : ''].filter(Boolean).join(' ')
 }
 function noteAsked(t: number) {
@@ -2192,7 +2217,7 @@ async function ownFile($: any) {
   const items = fileItems(String(await $.fs.read(path).catch(() => '')))
   if (!items) return
   me.filed = st.mtimeMs
-  await planTool($, 'TodoWrite', { todos: items }, undefined)
+  await planTool($, 'TodoWrite', { todos: items }, undefined, true)
 }
 /** Every session's file, for the cards of the others. */
 async function readFiled($: any, all: Beat[], now: number) {
@@ -2246,6 +2271,11 @@ async function readBeats($: any) {
     // A paused session is kept until you resume it, however long that takes.
     // Just back from sleep, a session that was alive before has not had the time to say so yet.
     if (now - wokeAt < 90_000 && b.at > wokeAt - slept - STALE && b.at < wokeAt) b.at = now
+    // No sign of life and no session in the app behind it: nothing can run or resume it. Its record goes, paused or
+    // not, with its order, so no card, no count and no place in the queue is left of it.
+    if (isDead(b, now, me?.id ?? '')) { await drop($, keys[i]); await drop($, 'p:' + b.id); await drop($, 'c:' + b.id); continue }
+    // A run inside a living session is that session's, and is not listed.
+    if (b.id !== me?.id && isUnder(b, all.filter((x): x is Beat => x?.v === 1), now)) continue
     // One that is over leaves its record for two hours, any other for a day: a smaller store is written faster by all.
     if (now - b.at > (b.state === 'done' || (b.state === 'rest' && !b.isCut && !b.isMid) ? 2 * HOUR : KEEP) && !b.hold) await drop($, keys[i])
     else out.push(b)
@@ -2292,6 +2322,7 @@ async function readBeats($: any) {
     if (!b || b.ver === undefined || now - b.at > STALE) await bringOver($, k.slice(2), k.slice(2), b?.lid ?? (isApp({ id: k.slice(2) }) ? k.slice(6) : undefined), b?.title ?? '')
   }
   await readFiled($, out, now).catch((err: unknown) => log($, 'step files: ' + String(err)))
+  await readCleaned($, out).catch((err: unknown) => log($, 'cleaned: ' + String(err)))
   const asked2 = new Map<string, Need[]>()
   for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('n:'))) {
     const n = (await take($, k)) as Need | undefined
@@ -2370,6 +2401,7 @@ async function readSelf($: any) {
   if (!me) return
   const own = jsonIn(await $.tool.call({ tool: APP + 'get_session', session_id: 'self' }), '{')
   const lid = String(own?.sessionId ?? own?.id ?? '')
+  if (own?.sessionId) isRemote = own.remoteControlActive === true || own.remoteControlState === 'on'
   const isFresh = (/^local_/.test(lid) && lid !== me.lid) || (own?.title && own.title !== me.title)
   if (/^local_/.test(lid)) me.lid = lid
   if (own?.title) me.title = String(own.title)
@@ -2648,6 +2680,37 @@ async function message($: any, b: Beat, text: string): Promise<string | undefine
 let showTries = 0
 /** A first prompt as a title: without the markup a typed command comes wrapped in. */
 const plainTitle = (text: string) => { const m = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/.exec(text); const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? ''; return (m ? `/${m[1]} ${args}` : text.replace(/<[^>]{1,40}>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 60) }
+// ---------- clean finished ----------
+
+// One press hides every finished step on every card and numbers the rest from one. It changes what is shown,
+// at once and in every panel; no session's own list is touched. A step is known by its number and its words,
+// so a new list is never hidden by an old press.
+let cleaned = new Map<string, Set<string>>()
+const cleanKey = (s: Step) => `${s.id}|${s.text.slice(0, 48)}`
+function pressClean($: any) {
+  for (const b of me ? [me, ...allBeats.filter(x => x.id !== me!.id)] : allBeats) {
+    const f = b.id === me?.id ? undefined : filed.get(b.id)
+    const done = (f && f.steps.length > 0 && !b.steps.some(s => isOpen(s) && !s.isGuess) ? f.steps : b.steps).filter(s => s.status === 'done' || s.status === 'skip')
+    if (done.length === 0) continue
+    const set = new Set([...(cleaned.get(b.id) ?? []), ...done.map(cleanKey)])
+    cleaned.set(b.id, set)
+    void put($, 'cl:' + b.id, [...set].slice(-400)).catch((err: unknown) => log($, 'clean: ' + String(err)))
+  }
+}
+const tidy2 = (b: Beat): Beat => {
+  const set = cleaned.get(b.id)
+  if (!set || set.size === 0) return b
+  const steps = b.steps.filter(s => !((s.status === 'done' || s.status === 'skip') && set.has(cleanKey(s))))
+  return steps.length === b.steps.length ? b : { ...b, steps, first: Math.min(b.first, steps.length) }
+}
+async function readCleaned($: any, all: Beat[]) {
+  for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('cl:'))) {
+    const id = k.slice(3)
+    if (!all.some(b => b.id === id)) { await drop($, k); cleaned.delete(id); continue }
+    const list = (await take($, k)) as string[] | undefined
+    if (Array.isArray(list)) cleaned.set(id, new Set([...(cleaned.get(id) ?? []), ...list]))
+  }
+}
 async function show($: any) {
   isShown = true
   await keep($)
@@ -2679,6 +2742,7 @@ function cardsNow(now: number): Beat[] {
     if (f && f.steps.length > 0 && !b.steps.some(s => isOpen(s) && !s.isGuess) && (b.filed === undefined || b.filed < f.m)) b = { ...b, steps: f.steps, first: f.first, due: undefined }
     // A title written by an older version from a typed command still carries its markup.
     if (b.title.includes('<command-')) b = { ...b, title: plainTitle(b.title) }
+    b = tidy2(b)
     const p = picked.get(b.id)
     if (p && (now - p.at > 15_000 || (b.want?.at ?? 0) >= p.at)) picked.delete(b.id)
     else if (p) b = { ...b, want: { ...(b.want?.no ? {} : b.want), ...p } }
@@ -2771,7 +2835,10 @@ async function begin($: any) {
   proc = live ? mark : `${id}:${RUN}`
   // After a reload the panel comes back by itself, unless you had closed it in this session.
   if (kept?.isShown ?? true) $.clock.after(1500, () => { if (isAuto) void show($).catch(() => undefined) })
-  if (!live) await $.env.set('LANTERNS_PROCESS', proc).catch((err: unknown) => log($, 'mark: ' + String(err)))
+  // A mark that another session's process left in the environment: this run was started from inside that session.
+  const isFirstHere = ownMark === ''
+  const isForeign = mark !== '' && mark !== ownMark && !mark.startsWith(id + ':') && /^[\w-]{8,}:/.test(mark)
+  if (!live && !isForeign) { await $.env.set('LANTERNS_PROCESS', proc).catch((err: unknown) => log($, 'mark: ' + String(err))); ownMark = proc }
   const status = (await $.session.info().catch(() => undefined))?.state?.status
   isTakenOver = old?.v === 1 && (live !== undefined || (now - old.at < 25_000 && (status === 'busy' || status === 'waiting')))
   if (isTakenOver) {
@@ -2798,6 +2865,15 @@ async function begin($: any) {
     ? { ...old, ver: TAKES, since: undefined, helpers: 0, doing: undefined, state: old.state === 'done' || old.hold ? old.state : 'rest', isCut: old.isCut || (old.isMid && !old.hold && !old.handoff) || undefined, handoff: old.handoff && { ...old.handoff, state: old.handoff.state === 'running' ? 'done' : old.handoff.state }, ask: undefined, at: now }
     : { v: 1, ver: TAKES, id, title: folder || 'New session', folder, state: 'rest', at: now, moved: now, startedAt: now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0 }
   me.cwd = cwd
+  // A run started from inside another session (its command ran `claude -p`, or a plugin's helper did) carries that
+  // session's mark in its environment. It is part of that session: it gets no card and is never paused or sent on.
+  const host = String((await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => '')) ?? '')
+  const born = String((await $.env.get('CLAUDE_CODE_SESSION_ID').catch(() => '')) ?? '')
+  const from = isForeign ? mark.split(':')[0]! : born !== '' && born !== id && /^[\w-]{8,}$/.test(born) && isFirstHere ? born : ''
+  if (!isTakenOver && old?.v !== 1 && from !== '' && from !== id) me.under = from
+  // The app tells every session its own id there. Without it a session showed as a second card, or as none.
+  if (me.under === undefined && me.lid === undefined && born === id && /^local_[\w-]+$/.test(host)) me.lid = host
+  if (me.under !== undefined) log($, `a run inside session ${me.under}: no card of its own`)
   await readSwitch($, keeper, await trialOf($, id))
   limits = ((await take($, 'lim')) as Limit[] | undefined) ?? limits
   // What was done before this copy took over counts as done.
@@ -2925,6 +3001,7 @@ function actsFor($: any): Acts {
     hold: list => { void press($, list, 'pause').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
     run: list => { void press($, list, 'run').then(redraw).catch((err: unknown) => log($, String(err))); redraw() },
     archive: b => void pressArchive($, b).catch((err: unknown) => tell($, `\"${b.title}\" was not archived: ${String(err).slice(0, 120)}`, true)),
+    clean: () => { pressClean($); redraw() },
     sweep: () => void sweep($).catch((err: unknown) => tell($, 'Archiving stopped: ' + String(err).slice(0, 120), true)),
     undo: () => void pressUndo($).catch((err: unknown) => tell($, 'Undo did not work: ' + String(err).slice(0, 120), true)),
     handoff: b => void pressHandoff($, b).then(redraw).catch((err: unknown) => log($, String(err))),
@@ -3370,6 +3447,8 @@ export const register: Register = (on: any) => {
     await setUp($)
     const r = await next(e)
     if (r?.decision || !me || (isHeld && !isLet)) return r
+    // On your phone, or in a run without a card, nobody can press here: the app's own question shows at once.
+    if (isRemote || isAside || me.under !== undefined) return r
     const now = await $.clock.now()
     const text = sameText(e.tool_input)
     const use = [...uses].reverse().find(([, u]) => u.tool === e.tool_name && u.text === text)?.[0] ?? [...uses].reverse().find(([, u]) => u.tool === e.tool_name)?.[0]
@@ -3382,7 +3461,7 @@ export const register: Register = (on: any) => {
   // Asks that only the app can answer are shown all the same.
   on('classic.Notification', async ($: any, e: any, next: any) => {
     await setUp($)
-    if (me && !isHeld && turnId !== undefined && e.notification_type === 'permission_prompt') $.clock.after(1500, () => void (async () => {
+    if (me && me.under === undefined && !isHeld && turnId !== undefined && e.notification_type === 'permission_prompt') $.clock.after(1500, () => void (async () => {
       if (!me || isRetired || waits.size > 0 || turnId === undefined) return
       const at = await $.clock.now()
       await wait($, 'note', String(e.message))

@@ -15,6 +15,8 @@ export type Beat = {
   id: string
   /** The desktop app's id for the session, once known. */
   lid?: string
+  /** The session whose command or helper started this run. While that one lives, this is part of it and has no card. */
+  under?: string
   title: string
   folder: string
   /** The whole folder path, to find the session in the app's list before its id there is known. */

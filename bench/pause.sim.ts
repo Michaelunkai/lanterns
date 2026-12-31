@@ -332,7 +332,7 @@ test('work past its time holds under a minute and says so; splitting steps adds 
   const cut = (await shown(panel, 'a'))!; expect(cut.total).toBeLessThanOrEqual(before); expect(cut.t).toContain('Test it on one page')
   await panel.type('a', 'Also add a dark theme'); await w.advance(20_000)
   await a.tool('TodoWrite', { todos: ['Read it', 'Build the scanner core', 'Build the scanner menu', 'Test it on one page', 'Test it on ten pages', 'Add a dark theme', 'Check the dark theme'].map((content, i) => ({ content, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' })) }); await w.advance(1000)
-  const more = (await shown(panel, 'a'))!; expect(more.total).toBeGreaterThan(cut.total); expect(more.plus).toMatch(/\+\d+ min, 3 steps added/)
+  const more = (await shown(panel, 'a'))!; expect(more.total).toBeGreaterThan(cut.total); expect(more.plus).toMatch(/\+\d+ min, 2 steps added/)
   await w.advance(6 * 3_600_000); const over = (await shown(panel, 'a'))!; expect(over.isOver).toBe(true)
   // The four steps to come keep their time, and the text says so.
   expect(over.total).toBeGreaterThanOrEqual(Object.values(over.steps).reduce((x, y) => x + y, 0) - 3); expect(over.total).toBeGreaterThan(4)
@@ -379,24 +379,25 @@ test('its steps stand on the card within seconds, while the session is in the mi
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); w.toolMs = 900_000; await w.advance(12_000)
   const before = (await shown(panel, 'a'))!, used = a.requests, turn = a.turn
   await panel.type('a', 'Add a CSV export')
-  // At once, before anything is planned: the demand itself is a step, with its minutes, and the total has them.
-  const first = await added(panel); expect(first.map(x => x[0])).toEqual(['Add a CSV export']); expect(first[0]!.at(-1)).toMatch(/min/)
-  const now = (await shown(panel, 'a'))!; expect(now.total).toBeGreaterThan(before.total); expect(now.plus).toMatch(/\+\d+ min, 1 step added/); expect(now.t).toContain('of 4: Build the scanner')
+  // At once, with the press and before any model has answered: cut by rule into the demand and its proof, each with its minutes, and the total has them.
+  const first = await added(panel); expect(first.map(x => x[0])).toEqual(['Add a CSV export', 'Prove it works in a real test']); expect(first[0]!.at(-1)).toMatch(/min/)
+  const now = (await shown(panel, 'a'))!; expect(now.total).toBeGreaterThan(before.total); expect(now.plus).toMatch(/\+\d+ min, 2 steps added/); expect(now.t).toContain('of 5: Build the scanner')
   await w.advance(4000)
-  const planned = await added(panel); expect(planned.map(x => x[0])).toEqual(['Write the new part', 'Join it to what is there', 'Run its test']); for (const x of planned) expect(x.at(-1)).toMatch(/min/)
-  expect((await shown(panel, 'a'))!.plus).toMatch(/\+\d+ min, 3 steps added/)
-  // The session has not been asked for anything yet and its work goes on.
-  expect(a.requests).toBe(used); expect(a.turn).toBe(turn); expect(turn.isAborted).toBeUndefined(); expect(w.plans.length).toBe(1); expect(JSON.stringify(w.plans[0])).toContain('Add a CSV export')
-  await w.advance(910_000); expect(a.entered.length).toBe(1); expect(a.entered[0]).toContain('1. Write the new part'); expect(a.turn).toBe(turn)
+  const planned = await added(panel); expect(planned.map(x => x[0])).toEqual(['Add a CSV export', 'Prove it works in a real test']); for (const x of planned) expect(x.at(-1)).toMatch(/min/)
+  // The session has not been asked for anything yet, its work goes on, and no model was asked: the steps cost nothing.
+  expect(a.requests).toBe(used); expect(a.turn).toBe(turn); expect(turn.isAborted).toBeUndefined(); expect(w.plans.length).toBe(0)
+  await w.advance(910_000); expect(a.entered.length).toBe(1); expect(a.entered[0]).toContain('1. Add a CSV export'); expect(a.entered[0]).toContain('2. Prove it works in a real test'); expect(a.turn).toBe(turn)
 })
-test('without a plan the demand is a step with its minutes all the same, and still goes in', async () => {
+test('without a plan from the model the demand is cut by rule, with its minutes, and goes in at once', async () => {
   for (const how of ['down', 'throw', 'junk', 'slow', 'off'] as const) {
     const w = new World(); if (how === 'off') w.store.set('fine', { v: false, n: 1 }); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000)
     if (how === 'slow') w.planMs = 60_000; else if (how !== 'off') w.planner = how
     await panel.type('a', 'Add a CSV export'); await w.advance(3000)
-    expect((await added(panel)).map(x => x[0])).toEqual(['Add a CSV export']); expect(w.plans.length).toBe(how === 'off' ? 0 : 1)
-    await w.advance(25_000); expect(asked(a, 'Add a CSV export').length).toBe(1); expect(a.entered[0]).not.toContain('as planned')
-    if (how === 'slow') { await w.advance(60_000); expect((await added(panel)).length).toBe(3); expect(asked(a, 'Add a CSV export').length).toBe(1) }
+    expect((await added(panel)).map(x => x[0])).toEqual(how === 'off' ? ['Add a CSV export'] : ['Add a CSV export', 'Prove it works in a real test']); expect(w.plans.length).toBe(0)
+    await w.advance(25_000); expect(asked(a, 'Add a CSV export').length).toBe(1)
+    if (how === 'off') expect(a.entered[0]).not.toContain('as planned'); else expect(a.entered[0]).toContain('2. Prove it works in a real test')
+    // What the session was sent stands: a plan that comes a minute late changes nothing, and nothing is sent twice.
+    if (how === 'slow') { await w.advance(60_000); expect(asked(a, 'Add a CSV export').length).toBe(1) }
   }
 })
 test('the total rises at the press, is corrected once, and does not count the steps again when the session lists them', async () => {
@@ -438,7 +439,7 @@ test('one that cannot be saved is said so at once, with its words kept, and is n
 })
 test('planning uses nothing of a paused session, and what you added goes in once you resume', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(5000); await panel.press('hold-a'); await w.advance(3000); const used = a.requests
-  await panel.type('a', 'Add a map'); await w.advance(600_000); expect(a.requests).toBe(used); expect(a.asked).toBe(0); expect((await added(panel)).length).toBe(3); expect((await shown(panel, 'a'))!.t).toContain('waits for Resume')
+  await panel.type('a', 'Add a map'); await w.advance(600_000); expect(a.requests).toBe(used); expect(a.asked).toBe(0); expect((await added(panel)).length).toBe(2); expect((await shown(panel, 'a'))!.t).toContain('waits for Resume')
   await panel.press('hold-a'); await w.advance(30_000); expect(asked(a, 'Add a map').length).toBe(1)
 })
 test('what version 0.4.0 still had waiting comes along, once', async () => {
@@ -446,7 +447,7 @@ test('what version 0.4.0 still had waiting comes along, once', async () => {
   expect(asked(a, 'Old wish').length).toBe(1); expect(asked(a, 'Had it').length).toBe(0); expect(w.val('d:a')).toBeUndefined(); void panel
 })
 test('a session without this mod: planned and timed at once, and its own file confirms it', async () => {
-  const w = new World(); w.hasDisk = true; const panel = await w.boot('panel'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); await panel.type('app:local_p', 'Add logs'); expect((await added(panel, 'app:local_p')).length).toBe(1); await w.advance(3000); expect((await added(panel, 'app:local_p')).length).toBe(3)
+  const w = new World(); w.hasDisk = true; const panel = await w.boot('panel'); const p = w.plain('p'); void p.say('x'); await w.advance(9000); await panel.type('app:local_p', 'Add logs'); expect((await added(panel, 'app:local_p')).length).toBe(2); await w.advance(3000); expect((await added(panel, 'app:local_p')).length).toBeGreaterThanOrEqual(2)
   await w.advance(30_000); expect(p.prompts.filter((x: string) => x.includes('Add logs')).length).toBe(1); expect(['taken', 'done']).toContain(recs(w)[0].state)
 })
 test.skip('with demands added at random, the total rises only at a press and at its plan, on every panel alike', async () => {

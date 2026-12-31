@@ -31,6 +31,8 @@ export type Going = {
   open: number
   /** It has read the terms once in this conversation. */
   isTold?: boolean
+  /** Sent on while a background job of its own ran, since its last finished step: once, so it never goes in circles. */
+  aside?: number
   /** Steps were ticked with no action behind them: asked about once. */
   check?: 'due' | 'asked'
   /** It stands still until you press the button, and why. */
@@ -47,7 +49,7 @@ const MIN = 60_000
 /** Long enough for your own message or a demand to go first. */
 export const PAUSE = 1500
 /** So many goes in a row without a finished step, and it asks for you. */
-export const MOST = 3
+export const MOST = 2
 /** Stands in every message of this kind, to know it again. */
 export const MARK = '(lanterns-go)'
 
@@ -78,7 +80,7 @@ export type Facts = {
   isAwaited: boolean
   limits: { kind: string; pct: number; resets?: number }[]
 }
-export type Word = { do: 'none' } | { do: 'go' | 'later'; at: number; why: string } | { do: 'stop'; why: string }
+export type Word = { do: 'none' } | { do: 'go' | 'later'; at: number; why: string; /** A job of its own still runs: it works on the rest meanwhile. */ isAside?: boolean } | { do: 'stop'; why: string }
 
 /** What follows from how the last reply ended. The same facts always give the same word, in whichever copy asks. */
 export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: Going | undefined, f: Facts, now: number): Word {
@@ -105,7 +107,14 @@ export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: G
   if (open === 0) return { do: 'none' }
   if (end.denied) return { do: 'stop', why: `It was not allowed to do this, and did nothing after it: ${end.denied}` }
   // A question is yours, and so is anything held for your word. A job or a wake-up brings it back by itself.
-  if (b.state === 'ask' || (f.isAwaited && !end.lost?.length)) return { do: 'none' }
+  if (b.state === 'ask') return { do: 'none' }
+  if (f.isAwaited && !end.lost?.length) {
+    // The owner's rule: no session sits idle on a background job while other steps are open. It is sent on once to
+    // work on those; if it answers that all of them need the job, it waits, and is not asked again.
+    if (open < 2 || (g.aside ?? 0) > 0) return { do: 'none' }
+    const w = at(PAUSE, 'A job runs in the background: working on the other steps meanwhile')
+    return w.do === 'none' || w.do === 'stop' ? w : { ...w, isAside: true }
+  }
   return at(PAUSE, 'Going on')
 }
 
@@ -118,7 +127,7 @@ export const TERMS = `This message is automatic. It answers nothing you asked me
 /** Rides along with the first request for a detailed list: a reply that never stops early costs less than one started again. */
 export const WHOLE = ' Work through the whole list before you end a reply; stop early only for a question that only I can answer.'
 
-export function goText(b: Pick<Beat, 'steps'>, g: Going): string {
+export function goText(b: Pick<Beat, 'steps'>, g: Going, isAside = false): string {
   const live = b.steps.filter(s => s.status !== 'skip')
   const next = live.find(s => s.status === 'now') ?? live.find(s => s.status === 'todo')
   const open = openOf(b.steps)
@@ -129,6 +138,7 @@ export function goText(b: Pick<Beat, 'steps'>, g: Going): string {
   else if (end.why === 'cut') out.push(`Go on: this session was cut off when its process ended. ${place} Check what was already changed before you repeat anything.${end.lost?.length ? '' : ' Anything that ran in the background then has ended.'}`)
   else if (end.why === 'quiet') out.push(`Go on: the last request got no answer. ${place}`)
   else if (end.why === 'error') out.push(`Go on: the last reply broke off on ${end.error === 'rate_limit' ? 'a usage limit' : end.error === 'max_output_tokens' ? 'the length limit for one answer, so work in smaller parts' : 'a server error'}. ${place}`)
+  else if (isAside) out.push(`Go on now, do not wait: a background job of yours is still running, and the user wants no session to sit idle on one. Work on every open step that does not need its result: prepare, write and test the other parts. Only if every open step truly needs it, say in one line which job you wait for and how long it has left, and end the reply. ${place}`)
   else out.push(`Go on until every step is done. ${place}`)
   if (end.lost?.length) out.push(`These background jobs ended and nothing told you so. Read their output, and start again only what is still needed:\n${end.lost.slice(0, 6).map(j => '- ' + cut(j, 120)).join('\n')}`)
   out.push(g.isTold ? 'The same terms as before: automatic, no answer and no approval; tick only what is done.' : TERMS)
@@ -147,7 +157,7 @@ export const isGoText = (text: unknown) => typeof text === 'string' && text.incl
  */
 export function waitsForYou(answer: string): string | undefined {
   const tail = answer.trim().split(/\n\s*\n/).slice(-2).join('\n').slice(-700)
-  const say = /[^.!?\n]*\b(?:(?:waiting|wait) (?:for|on) you(?:r)?\b(?! (?:machine|computer|pc|server|build|job))|need(?:s)? your (?:approval|permission|confirmation|go-ahead|decision|answer|ok|okay|sign-in|password)|(?:please|just) (?:confirm|approve|choose|decide|pick one|tell me|reply)|(?:won't|will not|can't|cannot|not going to) [^.!?\n]{0,80}(?:without|until|before) you(?:r)?\b|(?:once|when|after|until|as soon as) you(?:'ve| have)? (?:confirm|approve|decide|choose|answer|reply|say so|sign|log|plug|connect|allow)\w*|tell me (?:which|whether|when)|let me know (?:which|whether|when|once)|your (?:call|decision|go-ahead|approval)\b)[^.!?\n]*[.!?]?/i.exec(tail)
+  const say = /[^.!?\n]*\b(?:(?:waiting|wait) (?:for|on) you(?:r)?\b(?! (?:machine|computer|pc|server|build|job))|need(?:s)? your (?:approval|permission|confirmation|go-ahead|decision|answer|ok|okay|sign-in|password)|(?:please|just) (?:confirm|approve|choose|decide|pick one|tell me|reply)|(?:won't|will not|can't|cannot|not going to) [^.!?\n]{0,80}(?:without|until|before) you(?:r)?\b|(?:once|when|after|until|as soon as) you(?:'ve| have)? (?:confirm|approve|decide|choose|answer|reply|say so|sign|log|plug|connect|allow)\w*|\bblocked\b[^.!?\n]{0,90}\b(?:until|unless|without|needs?|waits?)\b[^.!?\n]{0,60}\b(?:you|your|message|approval|press|answer)\b|(?:still|same) block(?:ed)?\b|reply [“"'`]?(?:yes|no|ok)\b|(?:send|type|run|press|do) [^.!?\n]{0,60}\byourself\b|(?:a|your)(?: new| own)? message from you|only you can|tell me (?:which|whether|when)|let me know (?:which|whether|when|once)|your (?:call|decision|go-ahead|approval)\b)[^.!?\n]*[.!?]?/i.exec(tail)
   return say?.[0].replace(/[*_`#]/g, '').trim().slice(0, 140)
 }
 
@@ -156,8 +166,10 @@ export function counted(g: Going, steps: Step[], acts: number): Going {
   const done = doneOf(steps)
   const open = openOf(steps)
   const next: Going = { ...g, isOn: undefined, done, open }
+  if (done > g.done) next.aside = undefined
   if (!g.isOn || done > g.done) next.idle = 0
-  else next.idle = g.idle + (acts > 0 ? 0.5 : 1)
+  // A go that did nothing at all counts whole: two of those and it stops. One that worked on a long step counts a third.
+  else next.idle = g.idle + (acts > 0 ? 0.34 : 1)
   // Steps closed by a reply that did nothing else: real, or ticked to be done with it? The session looks once.
   if (g.isOn && acts === 0 && g.open - open >= 2 && !g.check) next.check = 'due'
   return next

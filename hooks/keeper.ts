@@ -173,7 +173,8 @@ const isYourStop = (no: string) => /stopped and nobody has sent input|removed fr
 export async function keepGoing($: any, seat: Seat) {
   const k = seat.k
   const me = seat.me()
-  if (!me) return
+  // A run inside another session is that session's business: it is never sent on from here.
+  if (!me || me.under !== undefined) return
   const now = await $.clock.now()
   await pressed($, seat, now)
   await notice($, seat, now)
@@ -194,7 +195,7 @@ export async function keepGoing($: any, seat: Seat) {
   if (word.do === 'later' || seat.isTaken()) return
   // One that was handed over a minute ago and began nothing is handed over again. The first, should it still come, does nothing.
   if (g.sent !== undefined && now - g.sent < 60_000) return
-  await go($, seat, now)
+  await go($, seat, now, word.isAside === true)
 }
 async function tellNext(seat: Seat, n: Next | undefined) {
   const k = seat.k
@@ -203,17 +204,18 @@ async function tellNext(seat: Seat, n: Next | undefined) {
   me.next = n
   await seat.save()
 }
-export async function go($: any, seat: Seat, now: number) {
+export async function go($: any, seat: Seat, now: number, isAside = false) {
   const k = seat.k
   const me = seat.me()!
   const g = me.go!
   const end = g.end!
   g.sent = now
+  if (isAside) g.aside = (g.aside ?? 0) + 1
   const mine = ++k.flying
   // On the disk first: should the process close right here, the next one finds what it was about to do.
   await seat.save()
   // Its own words, under the panel's name. They are not yours, so they approve nothing.
-  void $.prompt.submit({ text: goText(me, g) }).then((r: any) => (r?.drop === undefined ? undefined : String(r.drop)), (err: unknown) => String(err)).then(async (no: string | undefined) => {
+  void $.prompt.submit({ text: goText(me, g, isAside) }).then((r: any) => (r?.drop === undefined ? undefined : String(r.drop)), (err: unknown) => String(err)).then(async (no: string | undefined) => {
     const h = seat.me()?.go
     if (no === undefined || mine !== k.flying || !h || h.end !== end) return
     h.sent = undefined

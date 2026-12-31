@@ -105,6 +105,8 @@ export type Acts = {
   archive: (b: Beat) => void
   /** Archives every session in which nothing runs. */
   sweep: () => void
+  /** Hides every finished step on every card, and numbers the rest from one. */
+  clean: () => void
   undo: () => void
   all: (cmd: string) => unknown
 }
@@ -353,6 +355,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     m.undo && Box({ flexShrink: 0, children: [pill('undo', 'Undo', acts.undo)] }),
   ])
   // Every session in which nothing runs, gone in one press. The figure is what it would take now.
+  const cleaning = wideBox('clean', 'Clean finished: hide every finished step on every card and number the rest from one', 'Clean finished', acts.clean)
   const clearing = m.sweeping
     ? wideBox('sweep', 'Archiving', `Archiving ${m.sweeping.done}${m.sweeping.of > 0 ? ` of ${m.sweeping.of}` : ''}…`, undefined)
     : wideBox('sweep', 'Archive every session that is not running', m.idle > 0 ? (isNarrow ? `Archive ${m.idle} not running` : `Archive ${m.idle} ${m.idle === 1 ? 'session that is' : 'sessions that are'} not running`) : 'Archive all not running', acts.sweep)
@@ -744,7 +747,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' }),
       m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] }),
       top,
-      ...(isDrawn ? [Box({ flexDirection: 'row', columnGap: 'sm', children: [allButton && Box({ flexGrow: 3, flexShrink: 1, width: '40%', minWidth: 0, flexDirection: 'column', children: [allButton] }), Box({ flexGrow: 2, flexShrink: 1, width: '25%', minWidth: 0, flexDirection: 'column', children: [commands] }), Box({ flexGrow: 2, flexShrink: 1, width: '30%', minWidth: 0, flexDirection: 'column', children: [clearing] })].filter(Boolean) })] : [meters, allButton, commands, clearing]),
+      ...(isDrawn ? [Box({ flexDirection: 'row', columnGap: 'sm', children: [allButton && Box({ flexGrow: 3, flexShrink: 1, width: '40%', minWidth: 0, flexDirection: 'column', children: [allButton] }), Box({ flexGrow: 2, flexShrink: 1, width: '25%', minWidth: 0, flexDirection: 'column', children: [commands] }), Box({ flexGrow: 2, flexShrink: 1, width: '30%', minWidth: 0, flexDirection: 'column', children: [Box({ flexDirection: 'row', columnGap: 'sm', children: [Box({ flexGrow: 1, flexShrink: 1, width: '50%', minWidth: 0, flexDirection: 'column', children: [clearing] }), Box({ flexGrow: 1, flexShrink: 1, width: '50%', minWidth: 0, flexDirection: 'column', children: [cleaning] })] })] })].filter(Boolean) })] : [meters, allButton, commands, clearing, cleaning]),
       said,
       lost,
       sky,
@@ -753,7 +756,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       // What is set once stands under the sessions: side by side where there is room.
       ...(isDrawn ? [Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'flex-start', children: [third(meters), third(queue), third(engines)].filter(Boolean) })] : [queue, engines]),
       row([
-        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.isFine ? 'Detailed steps are on: each session is asked once for a finely cut list, about 90 tokens. Each added demand is planned by a small model' + (m.plans?.n ? `, so far about ${Math.round((m.plans.in + m.plans.out) / m.plans.n)} tokens each.` : '.') : 'Detailed steps are off: sessions write their lists as they like.', { size: 'caption', color: c.faint })] }),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.isFine ? 'Detailed steps are on: each session is asked once for a finely cut list, about 90 tokens. Each demand you add is cut into steps at the press, with no model and no wait.' : 'Detailed steps are off: sessions write their lists as they like.', { size: 'caption', color: c.faint })] }),
         Box({ flexShrink: 0, children: [pill('fine', m.isFine ? 'Turn off' : 'Turn on', acts.fine)] }),
       ]),
       row([

@@ -67,7 +67,17 @@ export type World = {
   stuck?: Set<string>
 }
 
+/** A session cut off in the middle of work stays in sight this long for its Resume, then it is gone. */
 const KEEP = 24 * 3_600_000
+/** Nothing is left to do in it: every step it listed is done or dropped. */
+const isThrough = (b: Beat) => b.steps.length > 0 && b.steps.every(s => s.status === 'done' || s.status === 'skip')
+/** A run started from inside another session (`claude -p`, a memory helper): part of that session, never a card of its own. */
+export const isUnder = (b: Beat, all: Beat[], now: number) => b.under !== undefined && all.some(p => p.id === b.under && now - p.at <= STALE)
+/**
+ * Whether a record is of a session that no longer runs and that nothing can start again: it has sent no sign of
+ * life, and the app does not know it. Such a record is deleted wherever it is met, paused or not.
+ */
+export const isDead = (b: Beat, now: number, self: string) => b.id !== self && now - b.at > 2 * STALE && !b.lid
 /** At work, waiting for you, or with helpers or background work. One that has handed off is over. */
 const isBusy = (b: Beat) => b.state === 'work' || (b.handoff?.state !== 'done' && (b.state === 'ask' || b.next !== undefined || b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running'))
 const isNews = (b: Beat, now: number) => (b.handoff?.state === 'failed' || b.handoff?.state === 'missing') && now - b.moved < 60_000
@@ -88,6 +98,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
   }
   for (const b0 of w.beats) {
     const isSelf = b0.id === w.self
+    if (!isSelf && (isUnder(b0, w.beats, w.now) || isDead(b0, w.now, w.self))) continue
     const row = isSelf ? undefined : rowFor(b0)
     if (b0.lid) taken.add(b0.lid)
     if (row) taken.add(row.lid)
@@ -107,10 +118,14 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     if (!isWanted) continue
     if (b.lid && word !== 'open' && !isSelf && w.rows) ask.push(b.lid)
     if (word === 'gone' || word === 'asking') continue
-    if (b.hold) show.push(b)
-    else if (isCut && !app) {
+    if (b.hold) {
+      // Paused, and its process is gone: it stays only while the app itself has the session, so Resume can start it.
+      // One the app does not know (no id there, or no answer about it) is not a session any more.
+      if (!isGone || (b.lid !== undefined && (word === 'open' || !w.rows))) show.push(b)
+    } else if (isCut && !app) {
       // Cut off by a crash or a restart: Resume still works, as long as the app has the session.
-      if (word === 'open' && !b.handoff && w.now - b.moved < KEEP) show.push(isSelf || !isGone ? b : { ...b, isCut: true })
+      // One that had finished its list has nothing to resume: it is over, and not shown.
+      if (word === 'open' && !b.handoff && w.now - b.at < KEEP && !isThrough(b)) show.push(isSelf || !isGone ? b : { ...b, isCut: true })
     } else if (!isGone && isBusy(b)) {
       // The app has called it idle for a while and nothing in it moves: it has finished.
       const isOver = row && !app && b.state === 'work' && b.helpers === 0 && !b.jobs?.length && w.now - b.moved > 45_000 && w.now - (w.idle.get(row.lid) ?? w.now) > 10_000
