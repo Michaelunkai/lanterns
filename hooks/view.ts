@@ -25,7 +25,7 @@ import { dial, exactName } from './dial'
 import { isSame, levelName, modelLabel, type Choice } from './models'
 import type { Ask, Order } from './pause'
 import type { Need, Reply } from './needs'
-import { STALE } from './roster'
+import { STALE, staleOf } from './roster'
 import { oldWords, staleFor, trustBox } from './trust'
 import { ROW, spare, tall } from './tall'
 import { spentCard, spentTop } from './spent'
@@ -524,7 +524,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       m.unresumed?.get(b.id) ? m.unresumed.get(b.id)!
       : isHeld && hand?.state === 'done' ? 'Handed off, still paused'
       : isLined(b) ? (now ? waitWords(spot(b)) : '')
-      : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}, named to it again on Resume` : '', b.hold!.aside ? `set aside ${b.hold!.aside} automatic messages` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
+      : b.term && m.now - b.at > staleOf(b) && (isHeld || b.isCut) ? 'Its terminal closed. Resume opens it again in a pane beside this one.'
+      : isHeld ?(b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}, named to it again on Resume` : '', b.hold!.aside ? `set aside ${b.hold!.aside} automatic messages` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
       : m.revivals.get(b.id)?.no ? `${m.revivals.get(b.id)!.no}.`
       : b.isCut ? (m.keeping.isOn && b.go ? 'Cut off in the middle. It is opened again by itself.' : 'Cut off in the middle. Resume picks it up.')
       : b.dropped?.length ? droppedLine(b.dropped.length)

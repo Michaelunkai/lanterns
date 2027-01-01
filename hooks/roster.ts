@@ -85,11 +85,13 @@ const KEEP = 24 * 3_600_000
 const isThrough = (b: Beat) => b.steps.length > 0 && b.steps.every(s => s.status === 'done' || s.status === 'skip')
 /** A run started from inside another session (`claude -p`, a memory helper): part of that session, never a card of its own. */
 export const isUnder = (b: Beat, all: Beat[], now: number) => b.under !== undefined && all.some(p => p.id === b.under && now - p.at <= STALE)
+/** A terminal session that closed paused or in the middle of a reply: Resume opens it again, so its record stays a day. */
+export const isShut = (b: Beat, now: number) => b.term === true && b.away === undefined && (b.hold !== undefined || b.isCut === true || b.isMid === true) && now - b.at < KEEP
 /**
  * Whether a record is of a session that no longer runs and that nothing can start again: it has sent no sign of
  * life, and the app does not know it. Such a record is deleted wherever it is met, paused or not.
  */
-export const isDead = (b: Beat, now: number, self: string) => b.id !== self && now - b.at > 2 * staleOf(b) && !b.lid
+export const isDead = (b: Beat, now: number, self: string) => b.id !== self && now - b.at > 2 * staleOf(b) && !b.lid && !isShut(b, now)
 /** Something of its own still runs or is about to: a helper, a background job, a hand-off under way. */
 const hasWork = (b: Beat) => b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running'
 /** A go-on that is still to come: never for a finished list, and one that did not happen within a minute is not one. */
@@ -137,23 +139,25 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     else if (order?.want === 'pause' && !b.hold && row && !app && w.now - order.at > 8000 && w.now - (w.idle.get(row.lid) ?? w.now) > 1000) b = { ...b, state: 'hold', helpers: 0, doing: undefined, since: undefined, hold: { at: order.at, isStopped: true, isMidway: true, jobs: [], held: 0 } }
     const isCut = b.isCut === true || (isGone && (b.isMid === true || w.stuck?.has(b.id) === true))
     const isAwaited = w.wants?.has(b.id) === true
-    const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b, w.now)) || (!isGone && isNews(b, w.now)) || app || (!isGone && (isAwaited || b.isNew === true))
+    // One brought back by Undo stands there though nothing runs in it: ten minutes.
+    const isBack = !isGone && b.back !== undefined && w.now - b.back < 600_000
+    const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b, w.now)) || (!isGone && isNews(b, w.now)) || app || (!isGone && (isAwaited || isBack || b.isNew === true))
     if (!isWanted) continue
     if (b.lid && !row && !isBorn && !isSelf && w.rows) ask.push(b.lid)
     if (word === 'gone' || word === 'asking') continue
     if (b.hold) {
       // Paused, and its process is gone: it stays only while the app itself has the session, so Resume can start it.
       // One the app does not know (no id there, or no answer about it) is not a session any more.
-      if (!isGone || (b.lid !== undefined && (word === 'open' || !w.rows))) show.push(b)
+      if (!isGone || isShut(b, w.now) || (b.lid !== undefined && (word === 'open' || !w.rows))) show.push(b)
     } else if (isCut && !app) {
       // Cut off by a crash or a restart: Resume still works, as long as the app has the session.
       // One that had finished its list has nothing to resume: it is over, and not shown.
-      if (word === 'open' && !b.handoff && w.now - b.at < KEEP && !isThrough(b)) show.push(isSelf || !isGone ? b : { ...b, isCut: true })
+      if ((word === 'open' || b.term) && !b.handoff &&w.now - b.at < KEEP && !isThrough(b)) show.push(isSelf || !isGone ? b : { ...b, isCut: true })
     } else if (!isGone && isBusy(b, w.now)) {
       // The app has called it idle for a while and nothing in it moves: it has finished.
       const isOver = row && !app && b.state === 'work' && b.helpers === 0 && !b.jobs?.length && w.now - b.moved > 12_000 && w.now - (w.idle.get(row.lid) ?? w.now) > 4_000
       if (!isOver || isAwaited) show.push(b)
-    } else if (!isGone && (b.isNew || isNews(b, w.now))) show.push(b)
+    } else if (!isGone && (b.isNew || isBack || isNews(b, w.now))) show.push(b)
     else if (app && (isGone || w.now - b.moved > 8000)) show.push({ ...b, heard: b.at, at: w.now, moved: Math.max(b.moved, row!.at), state: row!.state === 'needs_input' ? 'ask' : 'work', ask: row!.state === 'needs_input' ? 'It asked you something. Open it to answer.' : undefined, handoff: undefined, isCut: undefined, ...(isGone ? { ver: undefined } : {}) })
     // Its reply ended just as you added something: that starts the next one.
     else if (isAwaited && !isGone) show.push({ ...b, state: 'work', moved: w.now, doing: { what: 'Starting on what you added', since: w.now } })

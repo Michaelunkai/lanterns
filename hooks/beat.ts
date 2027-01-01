@@ -24,6 +24,8 @@ export type Beat = {
   /** Pinned from the panel, and off the panel until your next message there: for terminal sessions alone. */
   pin?: boolean
   away?: number
+  /** Brought back by Undo: its card stands for a while though nothing runs in it. */
+  back?: number
   /** How many steps its list tool last held, and how many its own file: the longer one is its list. */
   toolN?: number
   fileN?: number
