@@ -156,7 +156,7 @@ export const placeOf = (i: number, n: number) => (n < 4 ? 2 : i < n / 3 ? 1 : i 
 /** What is assumed of early, middle and late steps before your own have shown it. */
 const PLACE0 = [0, -0.45, 0.2, 0.2]
 /** A list cut finer has shorter steps: half again as many take about a twelfth less each. */
-const FINE = 0.2
+const FINE = Number(process.env.FINE ?? 0.2)
 const fineness = (n: number | undefined) => -FINE * Math.log(Math.min(80, Math.max(3, n ?? 8)) / 8)
 
 type Prior = { mean: (k: number, w: number[]) => number; place: (p: number) => number; between: number; within: number; n: number }
@@ -179,7 +179,7 @@ export function priorOf(l: Learned): Prior {
       shifts[p] = (mine.reduce((s, x) => s + x.y - usual(x.k), 0) + 15 * PLACE0[p]!) / (mine.length + 15)
     }
   }
-  const all = plain.map(x => ({ ...x, y: x.y - (x.p ? shifts[x.p]! : 0) }))
+  const all = plain.map(x => ({ ...x, y: x.y - (x.p ? shifts[x.p]! : 0) })).slice(-Number(process.env.RECENT ?? 500))
   const n = all.length
   const mu = (4 * MU0 + all.reduce((s, x) => s + x.y, 0)) / (4 + n)
   const kinds = new Map<number, { n: number; sum: number }>()
@@ -249,7 +249,7 @@ export function calibration(l: Learned): { shift: number; stretch: number; n: nu
   if (n < 8) return { shift: 0, stretch: UNPROVEN, n }
   const trust = n / (n + 25)
   // Only finished lists are scored, and those are the short ones. So they can show that figures are too low, never that they are too high.
-  const shift = Math.max(0, trust * at(up(l.scores.map(x => x.c)), 0.5))
+  const E = process.env; const tr = n / (n + Number(E.K ?? 25)); const shift = E.SHIFT ? tr * at(up(l.scores.slice(-Number(E.W ?? 200)).map(x => x.c)), Number(E.Q ?? 0.5)) * Number(E.S ?? 1) : Math.max(0, trust * at(up(l.scores.map(x => x.c)), 0.5))
   const z = up(l.scores.map(x => Math.abs(x.c - shift) / Math.max(0.05, x.s)))
   const stretch = Math.exp((1 - trust) * Math.log(UNPROVEN) + trust * Math.log(Math.min(2.5, Math.max(0.55, at(z, 0.8) / 1.2816))))
   return { shift, stretch, n }
@@ -284,7 +284,7 @@ export const isMeasured = (s: Step) => s.status === 'done' && s.a !== undefined 
  */
 export function estimate(steps: Step[], now: number, l: Learned): Estimate {
   const e = estimate0(steps, now, l)
-  if (!e.total) return e
+  if (!e.total || process.env.NOFLOOR) return e
   const out = { ...e.steps }
   let add = 0
   for (const s of steps) {
@@ -292,11 +292,15 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
     const r = out[s.id]
     if (!r) continue
     const ran = s.status === 'now' && s.a !== undefined ? Math.max(0, now - s.a) : 0
-    const floor = s.h ? Math.max(0.6 * s.h - ran, s.status === 'now' ? 0.15 * s.h : 0) : s.status === 'now' ? Math.max(15_000, 45_000 - ran) : 45_000
+    const H = Number(process.env.H ?? 0.6), F = Number(process.env.F ?? 45_000)
+    const floor = s.h ? Math.max(H * s.h - ran, s.status === 'now' ? 0.25 * H * s.h : 0) : s.status === 'now' ? Math.max(F / 3, F - ran) : F
     if (r.mid >= floor) continue
     add += floor - r.mid
     out[s.id] = { lo: Math.max(r.lo, 0.6 * floor), mid: floor, hi: Math.max(r.hi, 1.8 * floor) }
   }
+  const first = Math.min(...steps.map(s => s.a ?? now))
+  const more = Number(process.env.LINDY ?? 0) * (now - first) - (e.total.mid + add)
+  if (more > 0) { const k = (e.total.mid + add + more) / (e.total.mid + add); for (const id of Object.keys(out)) out[Number(id)] = { ...out[Number(id)]!, mid: out[Number(id)]!.mid * k }; add += more }
   if (add === 0) return e
   const within = e.within
   return { ...e, steps: out, total: { lo: e.total.lo + 0.6 * add, mid: e.total.mid + add, hi: e.total.hi + 1.8 * add }, ...(within ? { within: (q: number) => within(q) + add } : {}) }
@@ -313,7 +317,7 @@ function estimate0(steps: Step[], now: number, l: Learned): Estimate {
   const live = steps.filter(s => s.status !== 'skip')
   const expect = (s: Step) => p.mean(kindOf(s.text), wordsOf(s.text)) + p.place(placeOf(live.indexOf(s), live.length)) + fineness(live.length)
   const vw = p.within ** 2
-  const vb = p.between ** 2
+  const vb = p.between ** 2 * Number(process.env.VB ?? 1)
   // A time the session wrote beside a step says most about the odd long one. It counts by how well such times have held.
   const said = hints(l)
   const blend = (s: Step) => {
@@ -326,7 +330,7 @@ function estimate0(steps: Step[], now: number, l: Learned): Estimate {
   done.forEach((s, i) => {
     const r = Math.log(s.b! - s.a!) - expect(s)
     // A quick look-around says little about heavy work, so the first steps count for less.
-    const w = 0.93 ** (done.length - 1 - i) * (placeOf(live.indexOf(s), live.length) === 1 && live.length >= 4 ? 0.35 : 1)
+    const w = Number(process.env.DEC ?? 0.93) ** (done.length - 1 - i) * (placeOf(live.indexOf(s), live.length) === 1 && live.length >= 4 ? Number(process.env.EARLY ?? 0.35) : 1)
     const held = Math.max(-2 * p.within - 1, Math.min(2 * p.within + 1, r))
     sum += w * held
     weight += w
