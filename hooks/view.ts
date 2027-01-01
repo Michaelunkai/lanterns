@@ -263,7 +263,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const isLined = (b: Beat) => b.hold?.by === 'line' && m.line?.isOn === true
   const spot = (b: Beat) => (m.line?.list ?? []).filter(p => p.state === 'wait').findIndex(p => p.id === b.id) + 1
   const helds = seen.filter(s => s.mood === 'hold' && !isLined(s.b)).length
-  const canHold = seen.filter(s => s.press === 'pause' || (s.press === 'run' && isLined(s.b))).map(s => s.b)
+  const canHold = seen.filter(s => (s.press === 'pause' && !s.b.isNew) || (s.press === 'run' && isLined(s.b))).map(s => s.b)
   const canRun = seen.filter(s => s.press === 'run' && !isLined(s.b)).map(s => s.b)
 
   // ---- the small form of a minimized pane ----
@@ -768,7 +768,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     : 'Sessions stop where their reply ends, also with steps left.'
 
   // Updates load by themselves. This says how far one has got.
-  const mods = m.beats.filter(b => b.ver !== undefined && m.now - b.at <= STALE)
+  const mods = m.beats.filter(b => b.ver !== undefined && !b.isNew && m.now - b.at <= STALE)
   const olds = mods.filter(b => b.app?.split('@')[0] !== m.version).length
   const running = `Lanterns ${m.version}${mods.length === 0 ? '' : olds === 0 ? `, in ${mods.length === 1 ? 'the one running session' : `all ${mods.length} running sessions`}` : `, in ${mods.length - olds} of ${mods.length} running sessions. The others switch by themselves, at the latest with their next message`}.`
 

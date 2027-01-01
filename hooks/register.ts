@@ -163,6 +163,8 @@ let dirty = false
 let wroteAt = 0
 let wroteState = ''
 let readAt = 0
+/** The sessions' records there were at the last reading: one more is a session just opened, read at once. */
+let known = new Set<string>()
 /** For a while after a press the panel looks every second, so the answer shows at once. */
 let quickUntil = 0
 let askedAt = 0
@@ -2439,6 +2441,7 @@ async function readBeats($: any) {
   readAt = now
   dayLog = (await take($, DAY).catch(() => dayLog)) as DayLog | undefined
   const keys = ((await keysIn($)) as string[]).filter(k => k.startsWith('s:'))
+  known = new Set(keys)
   const all = await Promise.all(keys.map(k => take($, k) as Promise<Beat | undefined>))
   const out: Beat[] = []
   for (let i = 0; i < keys.length; i++) {
@@ -3138,6 +3141,10 @@ async function begin($: any, g: number) {
     me.hold = undefined
     me.state = 'rest'
   }
+  // Opened just now, with nothing said in it yet. Its record is written at once, so every panel has its card.
+  me.isNew = (isTakenOver ? me.isNew : me.state === 'rest' && !me.hold && !me.handoff && me.steps.length === 0 && me.ms === 0
+    && ((await $.session.messages().catch(() => undefined)) as unknown[] | undefined)?.length === 0) || undefined
+  if (me.isNew) await save($)
   try {
     platform = String((await $.session.info()).platform ?? '')
   } catch {
@@ -3199,7 +3206,8 @@ async function begin($: any, g: number) {
     const isSeen = seenAt === 1
     seenAt = 0
     if (isSeen) lookAt = t
-    if (demoSince === 0 && t - readAt >= (t < quickUntil || !isSlow ? 900 : t - lookAt < 6000 ? 4000 : 20_000)) await readBeats($)
+    const isDueNow = t - readAt >= (t < quickUntil || !isSlow ? 900 : t - lookAt < 6000 ? 4000 : 20_000)
+    if (demoSince === 0 && (isDueNow || ((await keysIn($)) as string[]).some(k => k.startsWith('s:') && !known.has(k)))) await readBeats($)
     if (demoSince === 0 && t - limitsAt >= (isSlow ? 5000 : 0)) void ((limitsAt = t), askLimits($, t)).catch((err: unknown) => log($, 'limits: ' + String(err)))
     if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))
     $.ui.invalidate('ui.render')
@@ -3278,6 +3286,7 @@ export const register: Register = (on: any) => {
   on('session.end', async ($: any, e: any, next: any) => {
     if (me) {
       clockOff(await $.clock.now())
+      me.isNew = undefined
       if (turnId !== undefined && !me.hold && !me.handoff) me.isCut = true
       // A conversation you cleared is over, and nothing of it goes on in the next one.
       if (e.reason === 'clear') Object.assign(me, { isCut: undefined, go: undefined, next: undefined, steps: [], first: 0, state: 'rest' })
@@ -3307,6 +3316,7 @@ export const register: Register = (on: any) => {
       return next(e)
     }
     if (turnBegins(seatOf($), e.text, e.turnId)) return next(e)
+    if (me) me.isNew = undefined
     await enter($, deskOf($), String(e.text ?? '')).catch((err: unknown) => log($, 'queue: ' + String(err)))
     if (me?.go?.isOn) await prove($, 'goon')
     turnId = e.turnId
