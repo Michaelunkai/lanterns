@@ -74,6 +74,8 @@ export type Model = {
   broken: string[]
   /** What planning has used so far, as reported by the model. */
   plans?: { n: number; in: number; out: number }
+  /** Why a Resume just pressed has not happened, by card. */
+  unresumed?: Map<string, string>
   /** Demands whose session has gone. */
   lost: { id: string; d: Demand; isThere?: boolean }[]
   /** What each session could change to. */
@@ -288,7 +290,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const isLined = (b: Beat) => b.hold?.by === 'line' && m.line?.isOn === true
   const spot = (b: Beat) => (m.line?.list ?? []).filter(p => p.state === 'wait').findIndex(p => p.id === b.id) + 1
   const helds = seen.filter(s => s.mood === 'hold' && !isLined(s.b)).length
-  const toHold = (l: Seen[]) => l.filter(s => s.press === 'pause' || (s.press === 'run' && isLined(s.b))).map(s => s.b)
+  const toHold = (l: Seen[]) => l.filter(s => (s.press === 'pause' && !s.b.isNew) || (s.press === 'run' && isLined(s.b))).map(s => s.b)
   const toRun = (l: Seen[]) => l.filter(s => s.press === 'run' && !isLined(s.b)).map(s => s.b)
   const canHold = toHold(seen), canRun = toRun(seen)
   // The buttons count sessions alone, and take along what those sessions started.
@@ -500,7 +502,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : b.doing?.what ?? (isBusy ? 'Thinking' : 'Waiting for your next message')
     const nowLeft = now && time?.steps[now.id] !== undefined ? whole!.now : undefined
     const third =
-      isHeld && hand?.state === 'done' ? 'Handed off, still paused'
+      m.unresumed?.get(b.id) ? m.unresumed.get(b.id)!
+      : isHeld && hand?.state === 'done' ? 'Handed off, still paused'
       : isLined(b) ? (now ? waitWords(spot(b)) : '')
       : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}, named to it again on Resume` : '', b.hold!.aside ? `set aside ${b.hold!.aside} automatic messages` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
       : m.revivals.get(b.id)?.no ? `${m.revivals.get(b.id)!.no}.`
@@ -964,7 +967,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     : 'Sessions stop where their reply ends, also with steps left.'
 
   // Updates load by themselves. This says how far one has got.
-  const mods = m.beats.filter(b => b.ver !== undefined && m.now - b.at <= STALE)
+  const mods = m.beats.filter(b => b.ver !== undefined && !b.isNew && m.now - b.at <= STALE)
   const olds = mods.filter(b => b.app?.split('@')[0] !== m.version).length
   const running = `Lanterns ${m.version}${mods.length === 0 ? '' : olds === 0 ? `, in ${mods.length === 1 ? 'the one running session' : `all ${mods.length} running sessions`}` : `, in ${mods.length - olds} of ${mods.length} running sessions. The others switch by themselves, at the latest with their next message`}.`
 
