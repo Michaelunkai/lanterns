@@ -57,7 +57,8 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { still, type Held } from './still'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, heardChunk, heardFrom, heardStep, isCrewAtWork, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
-import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
+import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf, wordsOf as typedWords } from './ledger'
+import { isNotice, plain as forReader, plainStep } from './plain'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
 const VERSION = '0.12.31'
@@ -1923,7 +1924,10 @@ function remember(d: Demand) {
 }
 async function loadDemands($: any): Promise<Demand[]> {
   const keys = ((await keysIn($)) as string[]).filter(isKey)
-  const all = ((await Promise.all(keys.map(k => take($, k)))) as (Demand | undefined)[]).filter((d): d is Demand => d?.v === 2).sort(byAge)
+  const found = ((await Promise.all(keys.map(k => take($, k)))) as (Demand | undefined)[]).filter((d): d is Demand => d?.v === 2).sort(byAge)
+  // Versions before 0.12.32 took notices of the app for demands: those go, wherever they stand.
+  for (const d of found) if (isNotice(d.text)) void drop($, keyOf(d.id)).catch(() => undefined)
+  const all = found.filter(d => !isNotice(d.text))
   const next = new Map<string, Demand[]>()
   for (const d of all) next.set(d.sid, [...(next.get(d.sid) ?? []), d])
   demands = overlaid(next, pressedDemands)
@@ -3530,6 +3534,20 @@ function evenFor(b: Beat, timed: Due, now: number): Due {
   const t = reading(b, now)
   return even(b.id, floored(timed, b.steps, t, truth()), t, b.steps.filter(isOpen).length + (timed.adds?.length ?? 0), b.shown)
 }
+const readSteps = new WeakMap<object, Beat['steps']>()
+/** A card's words as a person reads them. Its records stay as they are. */
+function readable(b: Beat): Beat {
+  let steps = readSteps.get(b.steps)
+  if (!steps) {
+    steps = b.steps.some(s => forReader(s.text) !== s.text) ? b.steps.map((s, i) => ({ ...s, text: plainStep(s.text, i + 1) })) : b.steps
+    readSteps.set(b.steps, steps)
+  }
+  const says = b.says?.map(x => ({ ...x, text: forReader(x.text) })).filter(x => x.text !== '')
+  const title = forReader(b.title) || b.folder || 'Session'
+  return { ...b, steps, title, ...(says ? { says } : {}), ...(b.doing ? { doing: { ...b.doing, what: forReader(b.doing.what) || 'Working' } } : {}) }
+}
+/** What you typed stands on a card until it is in the session's own list. Then the list shows it, and the note goes. */
+const stillOpen = (by: Map<string, Demand[]>, now: number) => new Map([...by].map(([id, l]) => [id, l.filter(d => !(d.state === 'listed' || d.state === 'done') || now - Math.max(d.at, d.since ?? 0) < 60_000).map(d => ({ ...d, text: forReader(d.text) || d.text, steps: d.steps?.map((s, i) => ({ ...s, text: plainStep(s.text, i + 1) })) }))]))
 function modelNow(now: number): Model {
   drawnAt = now
   const choices = (b: { model?: string }) => offer(said, [...new Set([...used, ...(b.model ? [b.model] : [])])], refused)
@@ -3546,12 +3564,12 @@ function modelNow(now: number): Model {
     // One just added counts from this very moment, before its session has read of it.
     const timed = unraised(b, withDemands(b.due, demands.get(b.id) ?? [], reading(b, now)), now)
     const due = timed && evenFor(b, timed, now)
-    return due === b.due ? b : { ...b, due }
+    return readable(due === b.due ? b : { ...b, due })
   })
   // Demands for a session that has left the panel are shown until you have seen them.
   const all = me ? [me, ...beatsAll()] : beatsAll()
   const lost = [...demands].filter(([id]) => !beats.some(b => b.id === id)).flatMap(([id, l]) => l.filter(d => d.state === 'failed' || d.isUnsure || (isDue(d, now) && now - d.at > 15_000)).map(d => ({ id, d, isThere: all.some(b => b.id === id && now - b.at < STALE) })))
-  return { ...common, orders, asks, demands, lost, beats, learned, limits, day: today(dayLog, now), self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos', keeping: { isOn: keeper.isOn, cost: keeper.cost }, revivals, unresumed: new Map([...unresumed].filter(([, u]) => now - u.at < 60_000).map(([id, u]) => [id, u.why])), line: lineGuess ?? queue.line }
+  return { ...common, orders, asks, demands: stillOpen(demands, now), lastTyped: new Map([...demands].map(([id, l]) => [id, l[l.length - 1]?.id ?? '0'])), lost, beats, learned, limits, day: today(dayLog, now), self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos', keeping: { isOn: keeper.isOn, cost: keeper.cost }, revivals, unresumed: new Map([...unresumed].filter(([, u]) => now - u.at < 60_000).map(([id, u]) => [id, u.why])), line: lineGuess ?? queue.line }
 }
 
 async function catchUp($: any, cwd: string) {
@@ -4104,7 +4122,7 @@ export const register: Register = (on: any) => {
       // Until the session writes its own list, the demands your prompt names stand in for it: there at once, at no cost.
       if (me.steps.length === 0 && !added && commandTurn !== e.turnId) {
         const named = wordSteps(String(e.text ?? ''))
-        const g = named.length > 0 ? named : isFine ? typedSteps(String(e.text ?? '')).map((text, i): Step => ({ id: i + 1, text, status: i === 0 ? 'now' : 'todo', isGuess: true })) : []
+        const g = named.length > 0 ? named : isFine ? typedSteps(typedWords(e)).map((text, i): Step => ({ id: i + 1, text, status: i === 0 ? 'now' : 'todo', isGuess: true })) : []
         if (g.length > 0) {
           const t0 = working(me, now)
           me.steps = g.map(s => (s.status === 'now' ? { ...s, a: t0 } : s))
@@ -4359,15 +4377,17 @@ export const register: Register = (on: any) => {
     }
     // Put away, it stays at rest in the same way, until you write there yourself.
     if (me?.away !== undefined && (AUTOMATIC.has(String(e.origin?.kind)) || e.origin?.kind === 'plugin')) return { drop: 'Put away in Lanterns' }
-    const isYours = e.origin?.kind !== 'plugin' && !e.isMeta && !e.command
+    const isYours = e.origin?.kind !== 'plugin' && !e.isMeta && !e.command && !AUTOMATIC.has(String(e.origin?.kind)) && !isNotice(e.text)
+    // Only what you typed yourself can be a demand: never the end of a job, another session's words or a notice of the app.
+    const ownWords = isYours ? typedWords(e) : ''
     const isFirst = isYours && isFine && me !== undefined && (me.told === undefined || me.toldFile === undefined) && !isHeld
     const text = isFirst ? await askText($) : ''
     const word = isYours && !isHeld ? await crewWord($, crewSeat($), true).catch(() => '') : ''
     // A demand you type stands in the list at once, whatever the session is doing, and the session is told to cut it itself.
-    const typed = isYours && !isHeld && isFine && me !== undefined && me.under === undefined && !String(e.text ?? '').includes('lanterns-') ? typedSteps(String(e.text ?? '')) : []
+    const typed = isYours && !isHeld && isFine && me !== undefined && me.under === undefined && ownWords !== '' && !String(e.text ?? '').includes('lanterns-') ? typedSteps(ownWords) : []
     const more = [text, typed.length > 0 && !isFirst ? MORE_STEPS : '', word].filter(Boolean)
     const r = await next(more.length > 0 ? { ...e, context: [...(e.context ?? []), ...more] } : e)
-    if (typed.length > 0 && r?.drop === undefined) void noteTyped($, String(e.text), typed).catch((err: unknown) => log($, 'typed: ' + String(err)))
+    if (typed.length > 0 && r?.drop === undefined) void noteTyped($, ownWords, typed).catch((err: unknown) => log($, 'typed: ' + String(err)))
     if (word !== '' && r?.drop !== undefined) await crewUnsaid($, crewSeat($), String(r.drop)).catch(() => undefined)
     if (r?.drop !== undefined) return r
     try {

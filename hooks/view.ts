@@ -41,6 +41,8 @@ import { atWork, crewBar, crewCount, LIVE_RED, liveWords, runningOf } from './ag
 export type Model = {
   now: number
   beats: Beat[]
+  /** The last thing you typed for each session: a field is empty again after it, and only then. */
+  lastTyped?: Map<string, string>
   /** What you last asked of each session: pause or run. */
   orders: Map<string, Order>
   asks: Map<string, Ask>
@@ -688,7 +690,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     }
     /** A field that is always there, right under the steps. */
     // On every session, always in sight: what you type here goes to it beside its work, which is not stopped.
-    const addBox = (rows = 1) => orangeBox({ Box, T: N, isTerm, isShort: isNarrow }, m.look, `field-${b.id}`, Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '', placeholder: isTerm || !isNarrow ? `Type a demand or step for ${b.title.slice(0, 40)}, then Enter. It keeps working.` : 'Type a demand or step', submitLabel: 'Add', ...(rows > 1 ? { rows } : {}), onSubmit: (text: string) => { if (text.trim()) acts.add(b, text) } }))
+    const addBox = (rows = 1) => orangeBox({ Box, T: N, isTerm, isShort: isNarrow }, m.look, `field-${b.id}`, Input({ key: `add-${b.id}-${m.lastTyped?.get(b.id) ?? (mine.length ? mine[mine.length - 1]!.id : 0)}`, label: '', placeholder: isTerm || !isNarrow ? `Type a demand or step for ${b.title.slice(0, 40)}, then Enter. It keeps working.` : 'Type a demand or step', submitLabel: 'Add', ...(rows > 1 ? { rows } : {}), onSubmit: (text: string) => { if (text.trim()) acts.add(b, text) } }))
     /** Closed: the step under way and the next three. Opened: all of them, in their groups, around the one under way. */
     const list = () => {
       const chapters = chaptersOf(b.steps)
