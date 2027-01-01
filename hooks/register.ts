@@ -2420,22 +2420,23 @@ async function pressChange($: any, list: Beat[], what: 'model' | 'effort', value
 
 /** Your words are on the disk before anything else happens. */
 /** Pictures beside the field of each session, until they go out with what you send. */
-const pics = new Map<string, { has: Pic[]; said?: string; at: number }>()
-let fieldOf = ''
-const saidOf = ($: any, id: string, said: string | undefined, has = pics.get(id)?.has ?? []) => {
+const pics = new Map<string, { has: Pic[]; said?: string; at: number; isFirst?: boolean }>()
+let fieldOf = '', isFirstField = false
+const saidOf = ($: any, id: string, said: string | undefined, has = pics.get(id)?.has ?? [], isFirst = pics.get(id)?.isFirst) => {
   const at = ++picTurn
-  pics.set(id, { has, said, at })
+  pics.set(id, { has, said, at, ...(isFirst && (has.length > 0 || said) ? { isFirst } : {}) })
   $.ui.invalidate('ui.render')
   if (said && !/…$/.test(said)) $.clock.after(6000, () => { const x = pics.get(id); if (x?.at === at) saidOf($, id, undefined) })
 }
 let picTurn = 0
-async function pressPicture($: any, b: Beat, off?: number) {
+async function pressPicture($: any, b: Beat, off?: number, isFirst = false) {
   const has = pics.get(b.id)?.has ?? []
   if (off !== undefined) return saidOf($, b.id, undefined, has.filter((_, i) => i !== off))
   if (platform !== 'windows') return saidOf($, b.id, 'Name the picture file in the text')
-  saidOf($, b.id, 'Taking the picture…')
+  saidOf($, b.id, 'Taking the picture…', has, has.length > 0 ? pics.get(b.id)?.isFirst : isFirst)
   const r = await takePictures($, await rootOfConfig($), (await $.clock.now()).toString(36) + Math.random().toString(36).slice(2, 5)).catch((err: unknown) => ({ pics: [] as Pic[], why: String(err).slice(0, 120) }))
-  saidOf($, b.id, r.pics.length ? undefined : r.why ? `No picture taken: ${r.why}` : 'No picture on the clipboard: copy one first', [...(pics.get(b.id)?.has ?? []), ...r.pics])
+  const now = pics.get(b.id)?.has ?? [], fresh = r.pics.filter(p => p.sum === undefined || !now.some(x => x.sum === p.sum))
+  saidOf($, b.id, fresh.length ? undefined : r.pics.length ? 'That picture is here already' : r.why ? `No picture taken: ${r.why}` : 'No picture in your clipboard history: copy one first', [...now, ...fresh])
 }
 /** What you typed, with the pictures beside the field and those whose files you dropped on it. */
 async function pressWithPictures($: any, b: Beat, typed: string, isFirst = false) {
@@ -4817,13 +4818,13 @@ export const register: Register = (on: any) => {
     $.ui.invalidate('ui.render')
     return {}
   })
-  // Alt+V and Ctrl+V in an orange box, as at the prompt: the picture on the clipboard goes beside the field.
-  on('ui.focus', async ($: any, e: any, next: any) => { fieldOf = /^(?:band-)?(?:add|first)-(.+)-[^-]+$/.exec(String(e.element ?? ''))?.[1] ?? ''; return next(e) })
+  // Alt+V in the orange or the purple box, as at the prompt: the newest picture of your clipboard goes beside the field.
+  on('ui.focus', async ($: any, e: any, next: any) => { const at = /^(?:band-)?(add|first)-(.+)-[^-]+$/.exec(String(e.element ?? '')); fieldOf = at?.[2] ?? ''; isFirstField = at?.[1] === 'first'; return next(e) })
   on('ui.key', async ($: any, e: any, next: any) => {
     if (e.component === 'Prompt' || fieldOf === '' || String(e.key).toLowerCase() !== 'v' || !(e.alt || e.meta || e.ctrl)) return next(e)
     const b = [...(me ? [me] : []), ...beats].find(x => x.id === fieldOf)
     if (!b) return next(e)
-    void pressPicture($, b).catch((err: unknown) => log($, 'picture: ' + String(err)))
+    void pressPicture($, b, undefined, isFirstField).catch((err: unknown) => log($, 'picture: ' + String(err)))
     return {}
   })
   on('ui.close', async ($: any, e: any, next: any) => {

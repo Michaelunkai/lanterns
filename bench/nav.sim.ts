@@ -251,7 +251,7 @@ test('a started session is a row under its parent, with its step and its own sma
   const d = desk(beats); let t = d.tree(); const fam = find(t, 'fam-s0')
   expect(keysOf(t, 'box-')).toEqual(['s0', 's1', 's2', 's5']); expect(keysOf(fam, 'kid-')).toEqual(['s3', 's4']); expect(says(find(fam, 'kids-s0'))).toBe('\n2 started sessions: 2 working')
   expect(says(find(fam, 'kid-s3'))).toContain(`Step ${whereOf(beats[3]!.steps).n} of 20`); for (const k of ['hold-s3', 'arch-s3', 'card-s3']) expect(find(fam, k)).toBeDefined()
-  expect(says(find(t, 'all'))).toContain('Pause all 4 sessions'); expect(says(find(t, 'sec-top'))).toContain('3 working')
+  expect(says(find(t, 'all'))).toContain('Pause all 4'); expect(says(find(t, 'sec-top'))).toContain('3 working')
   // Pause all takes them along: nothing of a family runs on.
   d.press('all'); expect(d.done.at(-1)![1][0].map((b: Beat) => b.id)).toEqual(beats.map(b => b.id))
   d.press('kids-s0'); expect(keysOf(find(d.tree(), 'fam-s0'), 'kid-')).toEqual([]); expect(d.nav.folds.get('k:s0')).toBe(false); d.press('kids-s0')
@@ -297,7 +297,7 @@ test('whole sessions: one that another started has its row there, takes no place
   const w = new World(), panel = await w.boot('kpanel'), dad = await w.boot('kidsdaddy'), son = await w.boot('kson'), other = await w.boot('kother')
   for (const p of [dad, son, other]) { void p.say('Do ' + p.id); await w.advance(500); await plan(p) }
   son.set = { startedBy: dad.lid }; await w.advance(15_000)
-  let t = await panel.tree(255); expect(keysOf(t, 'box-').sort()).toEqual(['kidsdaddy', 'kother']); expect(says(find(find(t, 'fam-kidsdaddy'), 'kid-kson'))).toContain('Step 2 of 3: Build it'); expect(says(find(t, 'all'))).toContain('Pause all 2 sessions'); expect(check(t)).toEqual([])
+  let t = await panel.tree(255); expect(keysOf(t, 'box-').sort()).toEqual(['kidsdaddy', 'kother']); expect(says(find(find(t, 'fam-kidsdaddy'), 'kid-kson'))).toContain('Step 2 of 3: Build it'); expect(says(find(t, 'all'))).toContain('Pause all 2'); expect(check(t)).toEqual([])
   // Its own buttons work from the row.
   await panel.press('hold-kson'); await w.advance(3000); expect(says(find(await panel.tree(255), 'kid-kson'))).toContain('paused'); await panel.press('hold-kson'); await w.advance(3000); expect(son.turn).toBeDefined()
   // A run inside a session, as `claude -p` from one of its commands: a row while it lives, never a card.

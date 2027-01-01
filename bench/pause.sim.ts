@@ -25,14 +25,14 @@ test('pause stops a session at once, helpers and background too, and uses nothin
 })
 test('pause all, resume all, one button by state', async () => {
   const w = new World(); const panel = await w.boot('panel'); const s = [await busy(w, 'a'), await busy(w, 'b'), await busy(w, 'c')]
-  await w.advance(4000); expect(await panel.text()).toContain('Pause all 3 sessions')
+  await w.advance(4000); expect(await panel.text()).toContain('Pause all 3')
   await panel.press('all'); await w.advance(4000)
   const used = s.map(p => p.requests)
   expect(await panel.text()).toContain('Resume all 3 sessions')
   await w.advance(3_600_000); expect(s.map(p => p.requests)).toEqual(used)
   await panel.press('all'); await w.advance(9000)
   s.forEach((p, i) => { expect(p.requests).toBeGreaterThan(used[i]!); expect(p.prompts.length).toBe(2) })
-  expect(await panel.text()).toContain('Pause all 3 sessions')
+  expect(await panel.text()).toContain('Pause all 3')
 })
 test('a restart in between: paused stays paused, resume all reopens every one exactly once', async () => {
   const w = new World(); let panel = await w.boot('panel'); const a = await busy(w, 'a'); const b = await busy(w, 'b')

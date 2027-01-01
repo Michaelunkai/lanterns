@@ -9,14 +9,17 @@ export const exactName = (id: string, label: string) => (parse(id)?.major === un
 /** Of two ids for one session, the one that says which version. */
 export const moreExact = (a: string | undefined, b: string | undefined) => (a && (parse(a)?.major !== undefined || parse(b)?.major === undefined) ? a : b ?? a)
 
-/** A heading with what is on now, and a button for each choice. With nothing shared or known, the choice with an empty value says so. */
-export function dial(ui: any, pill: (key: string, label: string, onPress: () => void, isMain?: boolean) => any, key: string, label: string, d: Dial, onSelect: (v: string) => void, heading: (text: string) => any) {
+/**
+ * A dropdown: one button that names what is on, and its choices right below it once it is pressed. A choice folds it
+ * again. Claude Code has one of its own on the desktop only, in small type; this one is the same in a terminal.
+ */
+export function menu(ui: any, pill: (key: string, label: string, onPress: () => void, isMain?: boolean) => any, key: string, d: Dial, isOpen: boolean, flip: () => void, onSelect: (v: string) => void, plain: (text: string) => any, edge: string) {
   const { Box } = ui
-  const on = d.options.find(o => o.value === d.value)?.label ?? ''
-  // In a terminal the heading and its choices stand in one row.
-  if (ui.isTerminal) return Box({ key, flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children: [Box({ flexShrink: 0, children: [heading(label)] }), ...d.options.map(o => Box({ flexShrink: 0, children: [o.value === '' ? heading(o.label) : pill(`${key}=${o.value}`, o.label, () => { if (o.value !== d.value) onSelect(o.value) }, o.value === d.value)] }))] })
-  return Box({ key, flexDirection: 'column', rowGap: 'xs', minWidth: 0, children: [
-    heading(`${label}: ${on}`),
-    Box({ flexDirection: 'row', flexWrap: 'wrap', columnGap: 'xs', rowGap: 'xs', children: d.options.filter(o => o.value !== '').map(o => pill(`${key}=${o.value}`, o.label, () => { if (o.value !== d.value) onSelect(o.value) }, o.value === d.value)) }),
+  const on = d.options.find(o => o.value === d.value)?.label ?? '', choices = d.options.filter(o => o.value !== '')
+  if (choices.length === 0) return Box({ key, flexShrink: 0, children: [plain(on)] })
+  const wide = Math.max(...choices.map(o => o.label.length))
+  return Box({ key, flexDirection: 'column', alignItems: 'flex-start', flexShrink: 0, children: [
+    pill(`dd-${key}`, `${on} ${isOpen ? '▴' : '▾'}`, flip, isOpen),
+    ...(isOpen ? [Box({ key: `menu-${key}`, flexDirection: 'column', borderStyle: 'round', borderColor: edge, ...(ui.isTerminal ? {} : { paddingX: 'xs', paddingY: 'xs', rowGap: 'xs' }), children: choices.map(o => pill(`${key}=${o.value}`, ui.isTerminal ? `${o.value === d.value ? '✓' : ' '} ${o.label.padEnd(wide)}` : `${o.value === d.value ? '✓ ' : ''}${o.label}`, () => { flip(); if (o.value !== d.value) onSelect(o.value) }, o.value === d.value)) })] : []),
   ] })
 }

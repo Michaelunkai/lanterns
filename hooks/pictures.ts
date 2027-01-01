@@ -2,7 +2,7 @@
 // writes them when they are dropped on it. Each becomes a file of its own that Claude can open, and goes with the demand.
 import type { Demand } from './demand'
 
-export type Pic = { path: string; /** "1280 × 720", or the file's own name. */ name: string }
+export type Pic = { path: string; /** "1280 × 720", or the file's own name. */ name: string; /** Of its bytes: the same picture twice is one. */ sum?: string }
 /** What Claude opens as it is. Every other kind is turned into one of these. */
 const KINDS = 'png|jpe?g|gif|webp|bmp|dib|tiff?|ico|heic|heif|avif|jxr|wdp|hdp|jfif|svg'
 const NAMED = new RegExp(`(?<![\\w:/\\\\])(?:file:///)?(?:"((?:[A-Za-z]:|\\\\\\\\|/)[^"\\n]+\\.(?:${KINDS}))"|'((?:[A-Za-z]:|\\\\\\\\|/)[^'\\n]+\\.(?:${KINDS}))'|((?:[A-Za-z]:[\\\\/]|\\\\\\\\|/(?=[\\w.]+/))[^\\s"'<>|]+\\.(?:${KINDS})))(?![\\w.])`, 'gi')
@@ -38,7 +38,23 @@ function Save($src, [string]$name) {
   $p = Next '.png'; $e = New-Object Windows.Media.Imaging.PngBitmapEncoder; $e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($src))
   $s = [IO.File]::Create($p); try { $e.Save($s) } finally { $s.Close() }
   if (-not $name) { $name = "$($src.PixelWidth) x $($src.PixelHeight)" }
-  [void]$out.Add(@{ path = $p.Replace('\\', '/'); name = $name })
+  [void]$out.Add(@{ path = $p.Replace('\\', '/'); name = $name; sum = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash })
+}
+# The newest picture of the clipboard's history (Win+V), for when something else was copied since.
+function Past {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  [void][Windows.ApplicationModel.DataTransfer.Clipboard,Windows.ApplicationModel.DataTransfer,ContentType=WindowsRuntime]
+  $as = ([WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation?1' })[0]
+  $wait = { param($op, [type]$t) $k = $as.MakeGenericMethod($t).Invoke($null, @($op)); [void]$k.Wait(4000); $k.Result }
+  $r = & $wait ([Windows.ApplicationModel.DataTransfer.Clipboard]::GetHistoryItemsAsync()) ([Windows.ApplicationModel.DataTransfer.ClipboardHistoryItemsResult])
+  foreach ($x in $r.Items) {
+    if (-not $x.Content.Contains('Bitmap')) { continue }
+    $ref = & $wait ($x.Content.GetBitmapAsync()) ([Windows.Storage.Streams.RandomAccessStreamReference,Windows.Storage.Streams,ContentType=WindowsRuntime])
+    $s = & $wait ($ref.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType,Windows.Storage.Streams,ContentType=WindowsRuntime])
+    $n = [IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($s)
+    try { Save ([Windows.Media.Imaging.BitmapDecoder]::Create($n, 'PreservePixelFormat', 'OnLoad').Frames[0]) '' } finally { $n.Dispose() }
+    return
+  }
 }
 function Take([string]$f) {
   if (-not [IO.File]::Exists($f)) { return }
@@ -60,6 +76,7 @@ try {
         $m = New-Object IO.MemoryStream; [Windows.Forms.Clipboard]::GetImage().Save($m, [Drawing.Imaging.ImageFormat]::Png); $m.Position = 0
         Save ([Windows.Media.Imaging.BitmapDecoder]::Create($m, 'PreservePixelFormat', 'OnLoad').Frames[0]) ''
       }
+      else { Past }
     }
   }
 } catch { $why = $_.Exception.Message }

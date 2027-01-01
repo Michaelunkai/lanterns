@@ -245,28 +245,31 @@ export function lane({ Box, T, c, columns }: { Box: any; T: any; c: Record<strin
 
 /** The orange of the box that takes new demands: nothing else on the panel has it. */
 export const ORANGE = { dark: { line: '#FF8A1F', back: '#3B220C', text: '#FFB066' }, light: { line: '#D96500', back: '#FFE8D1', text: '#9A4700' } }
+/** The pictures that go with what you type next: each can be taken off again. */
+export type Attached = { has: Pic[]; drop: (i: number) => void; said?: string; Button: any; id: string }
+function attached({ Box, T, isTerm }: { Box: any; T: any; isTerm: boolean }, look: 'dark' | 'light', color: string, p?: Attached): any {
+  const off = (x: Pic, i: number) => Box({ flexShrink: 0, children: [p!.Button({ key: `pic-off-${p!.id}-${i}`, label: `Take image ${i + 1} off: ${x.name}`, plain: true, onPress: () => p!.drop(i), children: [Box({ flexDirection: 'row', justifyContent: 'center', backgroundColor: color, paddingX: isTerm ? 1 : 'sm', children: [T(`Image #${i + 1} ${x.name.length > 28 ? x.name.slice(0, 27) + '…' : x.name} ×`, { color: look === 'dark' ? '#1E1030' : '#FFFFFF', weight: 'bold' })] })] })] })
+  return p && (p.has.length > 0 || p.said) ? Box({ key: `pics-${p.id}`, flexDirection: 'row', flexWrap: 'wrap', columnGap: isTerm ? 1 : 'sm', children: [...p.has.map(off), ...(p.said ? [T(p.said, { color })] : [])] }) : undefined
+}
 /** A field in an orange box, the same on every card, line and strip. */
-export function orangeBox({ Box, T, isTerm, isShort }: { Box: any; T: any; isTerm: boolean; isShort?: boolean }, look: 'dark' | 'light', key: string, field: any, picture?: { add: () => void; has: Pic[]; drop: (i: number) => void; said?: string; Button: any; id: string }): any {
+export function orangeBox({ Box, T, isTerm, isShort }: { Box: any; T: any; isTerm: boolean; isShort?: boolean }, look: 'dark' | 'light', key: string, field: any, picture?: Attached): any {
   const o = ORANGE[look]
-  const small = (k: string, label: string, text: string, onPress: () => void) => Box({ flexShrink: 0, children: [picture!.Button({ key: k, label, plain: true, onPress, children: [Box({ flexDirection: 'row', justifyContent: 'center', backgroundColor: o.line, paddingX: isTerm ? 1 : 'sm', children: [T(text, { color: look === 'dark' ? '#2B1400' : '#FFFFFF', weight: 'bold' })] })] })] })
-  const under = picture && (picture.has.length > 0 || picture.said) ? Box({ key: `pics-${picture.id}`, flexDirection: 'row', flexWrap: 'wrap', columnGap: isTerm ? 1 : 'sm', children: [
-    ...picture.has.map((p, i) => small(`pic-off-${picture.id}-${i}`, `Take image ${i + 1} off: ${p.name}`, `Image #${i + 1} ${p.name.length > 28 ? p.name.slice(0, 27) + '…' : p.name} ×`, () => picture.drop(i))),
-    ...(picture.said ? [T(picture.said, { color: o.line })] : []),
-  ] }) : undefined
+  const under = attached({ Box, T, isTerm }, look, o.line, picture)
   return Box({ key, flexDirection: 'row', alignItems: isTerm ? undefined : 'center', columnGap: isTerm ? 1 : 'sm', backgroundColor: o.back, borderStyle: 'round', borderColor: o.line, paddingX: isTerm ? 1 : 'sm', ...(isTerm ? {} : { paddingY: 'xs' }), children: [
     Box({ flexShrink: 0, children: [T(isShort ? '+' : '+ Add', { color: o.line, weight: 'bold' })] }),
     Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [field, under].filter(Boolean) }),
-    ...(picture ? [small(`pic-${picture.id}`, 'Add the picture on the clipboard', isShort ? 'Img' : '+ Image', picture.add)] : []),
+    // Alt+V, as at the prompt: no button for it, only the word that it works here.
+    ...(picture && !isShort ? [Box({ flexShrink: 0, children: [T('Alt+V: picture', { color: o.line, ...(isTerm ? {} : { size: 'caption' }) })] })] : []),
   ] })
 }
 
 /** The purple of the small box for what goes first in line: nothing else on the panel has it. */
 export const PURPLE = { dark: { line: '#B98CFF', back: '#2A1B45' }, light: { line: '#6B35C9', back: '#EFE6FF' } }
 /** A field much smaller than the orange one, right above it: one low row with no frame. */
-export function purpleBox({ Box, T, isTerm, isShort }: { Box: any; T: any; isTerm: boolean; isShort?: boolean }, look: 'dark' | 'light', key: string, field: any): any {
-  const o = PURPLE[look]
+export function purpleBox({ Box, T, isTerm, isShort }: { Box: any; T: any; isTerm: boolean; isShort?: boolean }, look: 'dark' | 'light', key: string, field: any, picture?: Attached): any {
+  const o = PURPLE[look], under = attached({ Box, T, isTerm }, look, o.line, picture)
   return Box({ key, flexDirection: 'row', alignSelf: 'flex-start', alignItems: isTerm ? undefined : 'center', columnGap: isTerm ? 1 : 'sm', width: isShort ? '100%' : '55%', backgroundColor: o.back, paddingX: isTerm ? 1 : 'sm', children: [
     Box({ flexShrink: 0, children: [T(isShort ? '▲' : '▲ First', { color: o.line, weight: 'bold', ...(isTerm ? {} : { size: 'caption' }) })] }),
-    Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [field] }),
+    Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [field, under].filter(Boolean) }),
   ] })
 }

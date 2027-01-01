@@ -34,12 +34,12 @@ export function countdown(ms: number, isShort = false): string {
 const SIGNS: Partial<Record<Mood, string>> = { work: '▶', plain: '◔', ask: '!', hold: '║' }
 
 const STATES: Partial<Record<Mood, string>> = { ask: 'needs you', hold: 'paused', done: 'done', rest: 'at rest' }
-type Kit = { Box: any; Button?: any; T: (text: string, p?: Record<string, unknown>) => any; c: Record<string, string>; look: Look; columns: number; now: number; red: string; gold: string }
-export function runLines(list: RunLine[], { Box, Button, T, c, look, columns, now, red, gold }: Kit): any {
+type Kit = { Box: any; Button?: any; T: (text: string, p?: Record<string, unknown>) => any; c: Record<string, string>; look: Look; columns: number; now: number; red: string; gold: string; /** How much wider a letter is than a cell: the app's letters grow with the panel. */ scale?: number }
+export function runLines(list: RunLine[], { Box, Button, T, c, look, columns, now, red, gold, scale = 1 }: Kit): any {
   if (list.length === 0) return undefined
   // In a narrow panel the figures keep their places and the words give way.
   const isTiny = columns < 48, isNarrow = columns < 64, isBroad = columns >= 100, isWide = columns >= 128
-  const fixed = (x: any, width?: number, isEnd = false) => Box({ flexShrink: 0, ...(width ? { width } : {}), ...(isEnd ? { flexDirection: 'row', justifyContent: 'flex-end' } : {}), children: [x] })
+  const fixed = (x: any, width?: number, isEnd = false) => Box({ flexShrink: 0, ...(width ? { width: Math.ceil(width * scale) } : {}), ...(isEnd ? { flexDirection: 'row', justifyContent: 'flex-end' } : {}), children: [x] })
   const grow = (x: any) => Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [x] })
   const row = (key: string, kids: any[], p: Record<string, unknown> = {}) => Box({ key, flexDirection: 'row', columnGap: 1, ...p, children: kids.filter(Boolean) })
   const timeOf = (r: RunLine) => (STATES[r.mood] ?? (r.shown === undefined ? 'timing it' : `${r.isLeast && r.shown > 0 ? '≥ ' : ''}${countdown(r.exact ?? r.shown, isTiny)}`))

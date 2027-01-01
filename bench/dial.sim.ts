@@ -11,11 +11,18 @@ const buttons = async (p: any, key: string) => {
   return f(await p.tree())
 }
 
-test('every offered model and level is a button of its own: one press changes it', async () => {
+test('model and effort are dropdowns: closed they name what is on, one press opens one and shuts the other, one press picks and closes, in the app and in a terminal', async () => {
   const w = new World(); const panel = await open(w); const a = await w.boot('a'); void a.say('Do it'); await w.advance(16_000)
+  const has = (t: any, k: string): any => (t?.props?.key === k ? t : (t?.children ?? []).map((y: any) => has(y, k)).find(Boolean)), says = (x: any): string => (typeof x === 'string' ? x : (x?.props?.alt ?? '') + (x?.children ?? []).map(says).join(''))
+  for (const t of [await panel.tree(200), await panel.term(150)]) for (const k of ['all-model', 'all-effort', 'model-a', 'effort-a']) { expect([k, !!has(t, 'dd-' + k), !!has(t, 'menu-' + k)]).toEqual([k, true, false]) }
+  expect(await buttons(panel, 'effort-a')).toEqual([]); expect(says(has(await panel.tree(200), 'dd-effort-a'))).toBe('Medium ▾')
+  await panel.press('dd-model-a'); await panel.press('dd-effort-a')
+  for (const t of [await panel.tree(200), await panel.term(150)]) expect([!!has(t, 'menu-model-a'), !!has(t, 'menu-effort-a')]).toEqual([false, true])
   expect(await buttons(panel, 'effort-a')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
   await panel.press('effort-a=max'); await w.advance(16_000)
-  expect(await at(panel, 'effort-a')).toBe('Max')
+  expect(!!has(await panel.tree(200), 'menu-effort-a')).toBe(false); expect(says(has(await panel.term(150), 'dd-effort-a'))).toBe('Max ▾')
+  await panel.press('dd-all-effort'); await panel.press('all-effort=low'); await w.advance(16_000)
+  expect(await at(panel, 'effort-a')).toBe('Low')
 })
 
 test('a paused session whose model is changed in the app shows it by itself', async () => {

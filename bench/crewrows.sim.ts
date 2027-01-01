@@ -64,7 +64,7 @@ for (const [what, n, withKids] of [['one parent with 10 sub-agents, card open', 
     const hue = kidColor('agent', d.m.look), rows = every(t, x => String(x.props?.key ?? '').startsWith('under-'))
     const inRows = new Set(rows.flatMap(r => every(r, () => true)))
     expect(every(t, x => x.type === 'Svg' && x.props.source.includes(hue) && !inRows.has(x))).toEqual([])
-    const head = find(t, 'all'); if (n > 1) expect(says(head)).toContain(`Pause all ${n} sessions`)
+    const head = find(t, 'all'); if (n > 1) expect(says(head)).toContain(`Pause all ${n}`)
     expect(keysOf(t, 'box-').filter(k => k.includes('a'))).toEqual([])
     expect(keysOf(t, 'line-row-').filter(k => /p\da\d/.test(k))).toEqual([])
     // The same keys in the same order, drawn again a while later.

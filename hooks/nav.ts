@@ -22,8 +22,10 @@ export type Nav = {
   /** The room each part of the panel has needed, see tall.ts. */
   rooms: Rooms
   quick: Quick
+  /** The one dropdown that is open, by its key. */
+  menu: string
 }
-export const newNav = (from?: Nav): Nav => ({ folds: new Map(from?.folds), cards: new Set(), views: new Map(), find: '', findNo: 0, places: newPlaces(), pressedAt: 0, quick: { pick: '', name: '', order: [], n: 0 }, rooms: newRooms() })
+export const newNav = (from?: Nav): Nav => ({ folds: new Map(from?.folds), cards: new Set(), views: new Map(), find: '', findNo: 0, places: newPlaces(), pressedAt: 0, quick: { pick: '', name: '', order: [], n: 0 }, rooms: newRooms(), menu: '' })
 
 export const isUnfolded = (n: Nav, key: string, byItself: boolean) => n.folds.get(key) ?? byItself
 
@@ -52,6 +54,8 @@ export type NavActs = {
   choose: (spot: string) => void
   /** A demand has gone from that field. */
   sent: (spot: string, at: number) => void
+  /** Opens this dropdown and closes any other; pressed again, or with a choice taken, it closes. */
+  menu: (key: string) => void
 }
 export type Hands = { redraw: () => void; /** Writes the lasting folds, some time soon. */ save: () => void; /** Scrolls this session's own panel; absent where the panel is another session's. */ scroll?: (key: string) => void }
 export const navActs = (n: Nav, h: Hands): NavActs => ({
@@ -63,5 +67,6 @@ export const navActs = (n: Nav, h: Hands): NavActs => ({
   show: key => { h.redraw(); h.scroll?.(key) },
   choose: spot => { n.quick.pick = spot; n.quick.said = undefined; h.redraw() },
   sent: (spot, at) => { n.quick.pick = spot; n.quick.said = { spot, at }; n.quick.n++; h.redraw() },
+  menu: key => { n.menu = n.menu === key ? '' : key; h.redraw() },
 })
 export const toggleCard = (n: Nav, id: string) => { if (!n.cards.delete(id)) n.cards.add(id); return n.cards.has(id) }
