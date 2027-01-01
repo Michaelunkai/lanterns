@@ -177,3 +177,30 @@ test('one in a terminal that has gone away is not shown', () => {
   const show = roster(world([beat('t', { term: true, away: NOW - 1000, cwd: 'C:/work' })])).show
   expect(show.map(b => b.id)).toEqual(['app:local_d'])
 })
+
+// ---------- every step, its box and the field under them ----------
+
+test('each of many steps stands there, closed and opened, a finished one with its X, and a field to add one under them', () => {
+  for (const n of [1, 5]) for (const isOpened of [false, true]) {
+    const m = model(n), b = m.beats[0]
+    b.steps = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, text: `Part ${i + 1} of it`, status: i < 60 ? 'done' : i === 60 ? 'now' : 'todo', ...(i < 60 ? { a: i * 1000, b: i * 1000 + 900 } : i === 60 ? { a: 60_000 } : {}) }))
+    if (isOpened) m.nav.cards.add(b.id)
+    const sent: string[] = [], tree = draw(terminalUi(easel().ui), m, 90, 'dock', new Proxy({}, { get: (_, k) => (...a: any[]) => { if (k === 'add') sent.push(a[0].id + ':' + a[1]) } }) as any)
+    const rows = all(tree).filter(x => x.t === 'Box' && /^(s|now)-demo-1/.test(String(x.p.key))).map(x => textOf(x))
+    expect(rows.length).toBe(150)
+    expect(rows.filter(r => r.startsWith('[x]')).length).toBe(60)
+    expect(rows[60]).toStartWith('[►]')
+    expect(rows[149]).toContain('Part 150 of it')
+    expect(all(tree).filter(x => x.t === 'Input' && String(x.p.key).startsWith('add-demo-1')).length).toBe(1)
+  }
+})
+test('a strip with room shows the steps around the one under way and a field to add one', () => {
+  const { ui, on } = easel(), got: string[] = []
+  const tree = band(ui, model(3), 90, 20, { full: () => undefined, add: (b: Beat, text: string) => got.push(b.id + ':' + text), hold: () => undefined, run: () => undefined } as any, 42)
+  const field = all(tree).find(x => x.t === 'Input')
+  on.get(`${field.p.key}|onSubmit`)!('  '); on.get(`${field.p.key}|onSubmit`)!('Test it too')
+  expect(got.length).toBe(1)
+  expect(got[0]).toContain('Test it too')
+  expect(words(tree)).toContain('[x]')
+  expect(all(tree).filter(x => x.t === 'Box' && String(x.p.key).startsWith('band-')).length).toBeLessThanOrEqual(20)
+})

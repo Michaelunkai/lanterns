@@ -2791,7 +2791,7 @@ async function ownFile($: any) {
 }
 /** Every session's file, for the cards of the others. */
 async function readFiled($: any, all: Beat[], now: number) {
-  if (now - filedAt < 2000) return
+  if (now - filedAt < (isTerm ? 800 : 2000)) return
   filedAt = now
   const dir = await dirOfSteps($)
   if (!(await $.fs.exists(dir).catch(() => false))) return
@@ -3676,6 +3676,8 @@ async function begin($: any, g: number) {
   tickAt = await $.clock.now()
   // Sign of life, so a session that was closed mid-step does not look alive.
   every(20_000, () => void save($))
+  // A step ticked in its file, by whatever wrote it, shows within a second.
+  if (isTerm) every(1000, () => void ownFile($).catch((err: unknown) => log($, 'own step file: ' + String(err))))
   if (isTerm) every(5000, () => void readTitle($).catch((err: unknown) => log($, 'title: ' + String(err))))
   // With many sessions about it looks at the store less often, and at once when a press left word that there is something.
   every(500, () => (async () => { if (!isSlow || obeys++ % 4 === 0 || (me !== undefined && (await isPoked($, me.id)))) await obey($) })().catch((err: unknown) => log($, 'pause: ' + String(err))))
@@ -3711,7 +3713,7 @@ async function begin($: any, g: number) {
     const isSeen = seenAt === 1
     seenAt = 0
     if (isSeen) lookAt = t
-    const isDueNow = t - readAt >= (t < quickUntil || !isSlow ? 900 : t - lookAt < 9000 ? (isCrewAtWork(beats) ? 900 : 4000) : 20_000)
+    const isDueNow = t - readAt >= (t < quickUntil || !isSlow || isTerm ? 900 : t - lookAt < 9000 ? (isCrewAtWork(beats) ? 900 : 4000) : 20_000)
     if (demoSince === 0 && (isDueNow || ((await keysIn($)) as string[]).some(k => k.startsWith('s:') && !known.has(k)))) await readBeats($)
     if (demoSince === 0 && t - limitsAt >= (isSlow ? 5000 : 0)) void ((limitsAt = t), askLimits($, t)).catch((err: unknown) => log($, 'limits: ' + String(err)))
     if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))

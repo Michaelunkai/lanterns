@@ -1,12 +1,13 @@
 // The strip above the prompt of a terminal that is too narrow for the panel beside it: a few rows that say how every
 // session stands, at any width, and a press that opens the whole panel. Takes plain data, returns a tree.
 import { reading } from './beat'
+import { isOpenDemand } from './demand'
 import { leftOf } from './due'
 import { SPIRITS, TONE } from './figures'
 import { rootsOf } from './groups'
 import { percentOf, inWords } from './percent'
 import { whereOf } from './stepsview'
-import { aheadOf, bar } from './term'
+import { aheadOf, bar, BOXED } from './term'
 import { agree, assign, INK, moodOf, pressOf, type Acts, type Model } from './view'
 import { brief, clock } from './words'
 
@@ -45,6 +46,16 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
 
   // With room for it, a second row says what it does this moment and what is left.
   const isTold = (height ?? 40) >= 26 && list.length * 2 + 1 <= most
+  // What is left of the room goes to the steps of the first one at work: what was done last, what is under way, what comes.
+  const spare = Math.max(0, Math.min((height ?? 40) >= 40 ? 7 : (height ?? 40) >= 26 ? 3 : 0, most - 2 - list.length * (isTold ? 2 : 1)))
+  const main = list.find(x => x.mood === 'work' || x.mood === 'plain' || x.mood === 'ask') ?? list[0]!
+  const near = () => {
+    const live = main.b.steps.filter(s => s.status !== 'skip'), i = live.findIndex(s => s.status === 'now'), at = i >= 0 ? i : Math.max(0, live.findIndex(s => s.status === 'todo'))
+    const from = Math.max(0, Math.min(at - Math.floor((spare - 1) / 2), live.length - spare))
+    return live.slice(from, from + spare).map((s, k) => row([fixed(T(BOXED[s.status]!, { color: s.status === 'done' ? c.ok : s.status === 'now' ? c.text : c.faint, weight: 'bold' })), grow(T(`${from + k + 1}. ${s.text}`, { color: s.status === 'done' ? c.ok : s.status === 'now' ? c.text : c.soft, weight: s.status === 'now' ? 'bold' : 'regular' }))], { key: `band-step-${s.id}`, paddingLeft: 2 }))
+  }
+  const last_ = m.demands.get(main.b.id) ?? []
+  const field = (height ?? 40) >= 22 && most >= list.length + 3 && ui.Box({ key: 'band-add', flexDirection: 'row', children: [ui.Input({ key: `band-add-${main.b.id}-${last_.length ? last_[last_.length - 1]!.id : 0}`, label: '+', placeholder: `Add a step to ${main.b.title.slice(0, 40)}`, submitLabel: 'Add', onSubmit: (text: string) => { if (text.trim()) acts.add(main.b, text) } })] })
   const told = (x: (typeof all)[number]) => {
     if (!isTold || x.mood === 'rest' || x.mood === 'done') return undefined
     const does = x.mood === 'ask' ? x.b.ask ?? 'Waits for your answer' : x.mood === 'hold' ? 'Nothing runs until you resume' : x.b.doing ? `Now: ${x.b.doing.what}` : 'Now: thinking or writing'
@@ -74,6 +85,8 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
   ].filter(Boolean).join(' · ')
   return ui.Box({ flexDirection: 'column', children: [
     row([grow(T(words, { color: asks ? c.ask : c.text, weight: 'bold' })), key('band-full', 'Open the whole Lanterns panel', isTiny ? '[open]' : '[open panel]', acts.full, c.hold)], { key: 'band-top' }),
-    ...list.flatMap(x => [lane(x), told(x)]).filter(Boolean),
+    ...list.flatMap(x => [lane(x), told(x), ...(x === main && spare > 0 ? near() : [])]).filter(Boolean),
+    // What you have just added, until it stands in the session's own list.
+    ...(field ? [...last_.filter(d => isOpenDemand(d) && d.state !== 'listed').slice(-1).map(d => row([fixed(T('[+]', { color: c.ask, weight: 'bold' })), grow(T(d.text.replace(/\s+/g, ' '), { color: c.text })), fixed(T(d.state === 'taken' ? 'it has it' : 'on its way', { color: c.soft }))], { key: 'band-new', paddingLeft: 2 })), field] : []),
   ] })
 }

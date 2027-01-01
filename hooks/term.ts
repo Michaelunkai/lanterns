@@ -134,3 +134,34 @@ export function aheadOf(steps: { text: string; status: string }[], added = 0): s
 }
 /** What stands before the word on a button. */
 export const SIGN: Record<string, string> = { pause: '║', run: '►', hand: '→', box: '▪', off: '×' }
+
+// ---------- every step, as a list with boxes ----------
+
+/** The box before a step: an X as soon as it is done. */
+export const BOXED: Record<string, string> = { done: '[x]', now: '[►]', todo: '[ ]', skip: '[-]' }
+/** More rows than this in one drawing and the app would refuse it: then finished steps give way first. */
+export const MOST_ROWS = 1500
+export type StepLine = { key: string; status: string; n: number; text: string; time: string }
+
+/** Every step of a session on a row of its own, in the order of its list. `isWhole`: long ones are written out. */
+export function stepList(id: string, list: StepLine[], color: string, isWhole: boolean, most: number, { Box, T, c }: Pick<Kit, 'Box' | 'T' | 'c'>): any[] {
+  const wide = String(list.length).length
+  const over = Math.max(0, list.length - most)
+  let gone = 0
+  // Only where there are more than can be drawn: the earliest finished ones first, then the last open ones.
+  const shown = list.filter(x => !(x.status === 'done' && gone < over && ++gone > 0))
+  const late = Math.max(0, shown.length - most)
+  const rows = (late ? shown.slice(0, most) : shown).map(x => {
+    const isNow = x.status === 'now', isDone = x.status === 'done'
+    return Box({
+      key: isNow ? `now-${id}` : `s-${id}-${x.key}`, flexDirection: 'row', columnGap: 1, ...(isNow ? { backgroundColor: c.lift } : {}),
+      children: [
+        fixed(Box, T(BOXED[x.status] ?? '[ ]', { color: isDone ? c.ok : isNow ? color : c.faint, weight: isDone || isNow ? 'bold' : 'regular' })),
+        fixed(Box, T(String(x.n || '-').padStart(wide), { color: isNow ? color : c.faint })),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(x.text, { color: isNow ? c.text : isDone ? c.ok : x.status === 'skip' ? c.faint : c.soft, weight: isNow ? 'bold' : 'regular', ...(isWhole || isNow ? {} : { wrap: 'truncate-end' }) })] }),
+        x.time !== '' && fixed(Box, T(x.time, { color: isNow ? c.text : c.faint })),
+      ].filter(Boolean),
+    })
+  })
+  return [gone > 0 && T(`${gone} earlier steps done`, { color: c.ok }), ...rows, late > 0 && T(`and ${late} more`, { color: c.faint })].filter(Boolean)
+}

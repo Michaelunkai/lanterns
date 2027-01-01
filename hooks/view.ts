@@ -14,7 +14,7 @@ import { sumLine } from './ledger'
 import { percentOf } from './percent'
 import { quickBox } from './quick'
 import { race } from './race'
-import { aheadOf, barOf, SIGN, sprite, stepBar, termRace } from './term'
+import { aheadOf, barOf, MOST_ROWS, SIGN, stepList, sprite, stepBar, termRace } from './term'
 import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
 import { lineOf, MANY, shareOf } from './rows'
@@ -607,13 +607,17 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [L(text, { room: stepRoom, size: 'footnote', color: isBold ? c.text : c.soft, weight: isBold ? 'semibold' : 'regular', wrap: 'truncate-end' })] }),
       more !== '' && Box({ flexShrink: 0, children: [L(more, { end: true, size: 'footnote', color: c.soft, tabular: true })] }),
     ])] })
-    const stepRow = ({ s: x, n, text }: Row<Beat['steps'][number]>) => {
+    const timeOf = (x: Beat['steps'][number]) => {
       const e = time?.steps[x.id] === undefined ? undefined : minutes(x.id, 0)
       const at =
         x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? `${x.isBatch && x.b - x.a >= 45_000 ? 'about ' : ''}${span(x.b - x.a)}` : '')
         : x.status === 'skip' ? 'dropped'
         : e === undefined ? (x.status === 'now' ? ticking(w - (x.a ?? w)) : '')
         : x.status === 'now' ? (time!.isStepOver ? `${ticking(w - (x.a ?? w))} so far` : `${left(e)} left`) : left(e)
+      return at
+    }
+    const stepRow = ({ s: x, n, text }: Row<Beat['steps'][number]>) => {
+      const at = timeOf(x)
       const isNow = x.status === 'now'
       const face = row([
         Box({ flexShrink: 0, ...(isDrawn ? { width: Math.ceil(breadth(`○ ${'0'.repeat(String(where.of).length)}`, letter) / 8) } : {}), children: [L(x.status !== 'skip' ? `${sign[x.status]} ${n}` : sign[x.status], { color: x.status === 'done' ? c.ok : isNow ? tint(s.kind, m.look) : c.faint, size: 'footnote', tabular: true })] }),
@@ -629,6 +633,20 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [L(x.text, { room: stepRoom, size: 'footnote', color: c.text, ...(isOpen ? {} : { maxLines: 2 }) })] }),
       Box({ flexShrink: 0, children: [L(left(minutes(x.key, x.ms)), { end: true, color: c.faint, size: 'footnote', tabular: true })] }),
     ], { key: x.key, alignItems: 'flex-start' } as any)
+    /** In a terminal every step stands there at all times, each with its box, and under them what you have added. */
+    const everyStep = () => {
+      let n = 0
+      const all = b.steps.map(x => ({ key: String(x.id), status: x.status as string, n: x.status === 'skip' ? 0 : ++n, text: x.text, time: timeOf(x) })).filter(x => view !== 'open' || (x.status !== 'done' && x.status !== 'skip'))
+      const more = added.map(x => ({ key: x.key, status: 'todo', n: ++n, text: `+ ${x.text}`, time: left(minutes(x.key, x.ms)) }))
+      if (all.length + more.length === 0) return view === 'open' && b.steps.length > 0 ? [N('Every step is done.', { color: c.ok })] : []
+      const todo = b.steps.filter(x => x.status === 'todo').length + added.length
+      return [
+        row([N('Steps', { color: c.text, weight: 'bold' }), N(`${s.done} done`, { color: c.ok }), b.steps.some(x => x.status === 'now') && N('1 under way', { color: tint(s.kind, m.look) }), N(todo ? `${todo} left` : 'none left', { color: c.soft })], { columnGap: 2 }),
+        ...stepList(b.id, [...all, ...more], tint(s.kind, m.look), isOpen, Math.max(40, Math.floor(MOST_ROWS / Math.max(1, everyone.length))), { Box, T: N, c }),
+      ]
+    }
+    /** A field that is always there, right under the steps. */
+    const addField = (last: string) => Box({ key: `field-${b.id}`, flexDirection: 'row', backgroundColor: c.lift, paddingX: 1, children: [Input({ key: `add-${b.id}-${last}`, label: '+', placeholder: `Add a step to ${b.title.slice(0, 40)}: click, type, press Enter`, submitLabel: 'Add', onSubmit: (text: string) => acts.add(b, text) })] })
     /** Closed: the step under way and the next three. Opened: all of them, in their groups, around the one under way. */
     const list = () => {
       const chapters = chaptersOf(b.steps)
@@ -680,7 +698,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       return row([
         to && pill(`jump-${b.id}`, 'Step under way', () => { acts.view(b.id, 'near'); acts.fold(`c:in:${b.id}-${to.key.trim()}`, true); acts.show(`now-${b.id}`) }),
         s.total > s.done && s.done > 0 && pill(`only-${b.id}`, view === 'open' ? 'Done ones too' : 'Only open steps', () => acts.view(b.id, view === 'open' ? 'near' : 'open')),
-        b.steps.length > 5 && pill(`steps-all-${b.id}`, view === 'all' ? 'Fewer steps' : 'Every step', () => acts.view(b.id, view === 'all' ? 'near' : 'all')),
+        !isTerm && b.steps.length > 5 && pill(`steps-all-${b.id}`, view === 'all' ? 'Fewer steps' : 'Every step', () => acts.view(b.id, view === 'all' ? 'near' : 'all')),
       ], { flexWrap: 'wrap', rowGap: 'xs' })
     }
     // What the session does and writes right now, newest first, in its own words and as plain text.
@@ -713,6 +731,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     }
     /** The steps on the left, what it writes and does on the right. On a narrow panel one above the other. */
     const work = () => {
+      if (isTerm) return [live(false), col([isOpen && tools(), ...everyStep(), addField(mine.length ? mine[mine.length - 1]!.id : '0')], { key: `steps-${b.id}` })]
       const hasList = added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.length > 0)
       const l = hasList ? roomy(`steps-${b.id}-${isOpen}-${view}-${nav.pressedAt}`, col([isOpen && tools(), ...list()], { key: `steps-${b.id}`, rowGap: 'xs' }), 2 * (letter + 8)) : undefined
       const r = live(isSplit && hasList)
@@ -821,7 +840,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           row([pill(`resave-${b.id}`, 'Try again', () => acts.add(b, x.text)), pill(`copy-${b.id}`, 'Copy', () => acts.copy(x.text)), pill(`forget-${b.id}`, 'Remove', () => acts.keep(x.text))]),
         ], { rowGap: 'xs' })),
         // A new key after each one empties the field without touching what you are typing meanwhile.
-        col([Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '+', placeholder: 'Add a demand', submitLabel: 'Add', ...(isOpen ? { rows: 2 } : {}), onSubmit: (text: string) => acts.add(b, text) })], { alignItems: 'stretch' }),
+        !isTerm && col([Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '+', placeholder: 'Add a demand', submitLabel: 'Add', ...(isOpen ? { rows: 2 } : {}), onSubmit: (text: string) => acts.add(b, text) })], { alignItems: 'stretch' }),
       ], { rowGap: 'xs' })
     }
     // Going on and restarting, where only you can say so.
@@ -858,7 +877,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${stepLine || where.word}` : stepLine || where.word, marks, latest: latest!, latestTone, ...(isTerm ? { ahead: aheadOf(b.steps, added.length) } : {}),
         press: () => acts.toggle(b.id),
       }, [archive, handoff, toggle], { ui, T: N, L, c, look: m.look, columns, letter, canSvg, share })
-      const below = [...wanting.map(ask), ...told, extra].filter(Boolean)
+      const below = [...wanting.map(ask), ...told, extra, ...(isTerm ? [Box({ key: `every-${b.id}`, flexDirection: 'column', paddingLeft: 2, children: [...everyStep(), addField(mine.length ? mine[mine.length - 1]!.id : '0')] })] : [])].filter(Boolean)
       return below.length > 0 ? Box({ key: `low-${b.id}`, flexDirection: 'column', rowGap: 'xs', children: [lined, ...below] }) : lined
     }
     return Box({
