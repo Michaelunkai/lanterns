@@ -4,7 +4,7 @@ export type Ev = { id: string; kind: string; what: string; ms: number; session: 
 export type Row = { kind: string; what: string; n: number; min: number; sessions: number }
 export const GAP_CAP = 30 * 60_000
 
-const SHELL = /^(Bash|PowerShell|mcp__fastsh__)/
+const SHELL = /^(Bash|PowerShell)/
 const HOOK = /hook (error|blocked)|blocked by (a )?hook|PreToolUse:\w+ hook|GUARD\b|^ALLOFF -/i
 const family = (tool: string) => (tool.startsWith('mcp__') ? 'mcp ' + (tool.split('__')[1] ?? '').replace(/^[0-9a-f]{8}-.*/, 'connector') : tool)
 /** The hook's own file or mark, never its words. */

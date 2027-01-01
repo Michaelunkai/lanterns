@@ -8,11 +8,8 @@ test('a sleep inside a loop or on its own line is a wait', () => {
     expect(heed(newHeed(), 'Bash', { command }, 2)).toContain('only waited')
   expect(heed(newHeed(), 'Bash', { command: 'for f in a b; do cat $f; sleep 1; done' }, 2)).toBeUndefined()
 })
-test('a command of over a minute is told, also one sent through fastsh', () => {
+test('a command of over a minute is told', () => {
   expect(heed(newHeed(), 'Bash', { command: 'bun test' }, 2, 90_000)).toContain('held this session')
-  expect(heed(newHeed(), 'mcp__fastsh__run', { command: 'sleep 120' }, 2)).toContain('only waited')
-  expect(heed(newHeed(), 'mcp__fastsh__run_batch', { cmds: ['ls', 'sleep 120'] }, 2)).toContain('only waited')
-  expect(heldUp('mcp__fastsh__run', { command: 'bun test' }, 90_000)).toBe(90_000)
 })
 
 const at = (s: number) => new Date(Date.UTC(2027, 0, 1, 0, 0, s)).toISOString()
