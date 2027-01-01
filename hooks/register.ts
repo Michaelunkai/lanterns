@@ -2193,7 +2193,8 @@ async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; 
   // First of all into the session's ledger, the file every hand-off is checked against: whatever happens to the demand
   // after this line, a hand-off of that session names it.
   // (Started here and not waited for: the card shows the demand at the press.)
-  if (!isResave) void rootOfConfig($).then(root => noteWords($, root, b.id, { at, kind: 'panel', text: words })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
+  // (Timed by the clock, not by the drawing the press was made on: a hand-off's check must see that it is newer.)
+  if (!isResave) void Promise.all([rootOfConfig($), $.clock.now()]).then(([root, now]) => noteWords($, root, b.id, { at: now, kind: 'panel', text: words })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
   // On its card with the press. It goes out only once it is on the disk.
   pressedDemands.set(id, d)
   remember(d)
@@ -3776,7 +3777,8 @@ export const register: Register = (on: any) => {
       if (me && isHanding) me.handoff = { at: now, state: 'running' }
       else if (me && !isHeld && me.handoff?.state === 'done') me.handoff = undefined
       if (isHeld && isLet) return next(e)
-    } else if (me && !isHeld) {
+    } else if (me && !isHeld && !(commandTurn !== undefined && me.handoff?.state === 'running')) {
+      // (What you type into the reply that is handing off leaves it a hand-off.)
       wasHanded = me.handoff?.state === 'done' ? me.handoff : undefined
       didWork = false
       me.handoff = undefined

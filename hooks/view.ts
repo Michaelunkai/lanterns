@@ -507,7 +507,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : hand?.state === 'running' ? '/handoff is running'
       : hand?.state === 'missing' ? 'There is no /handoff command here, so nothing was sent.'
       : hand?.state === 'failed' ? '/handoff did not run. Open it and type /handoff.'
-      : hand?.state === 'done' && !isHeld ? sumLine(hand.sum) ?? (s.total > s.done ? `Handed off with ${s.total - s.done} steps left` : 'Handed off')
+      : hand?.state === 'done' && !isHeld ? sumLine(hand.sum, hand.sum && hand.sum.is !== 'none' ? (m.demands.get(b.id) ?? []).filter(d => d.at > (hand.sum as { at?: number }).at!).map(d => d.text) : []) ?? (s.total > s.done ? `Handed off with ${s.total - s.done} steps left` : 'Handed off')
       : s.press === 'pausing' && !isHeld ? (askedFor > 15_000 ? 'It does not answer. Open it and press Stop.' : 'Asking it to stop')
       : isAsk ? (b.ask ?? 'Waiting for your answer')
       : b.next && b.state === 'rest' && isWaiting(b) && b.next.at - m.now >= 10_000 ? `${aside}. It looks at it again at ${clock(b.next.at)}`
