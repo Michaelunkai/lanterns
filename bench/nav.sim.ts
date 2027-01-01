@@ -315,3 +315,9 @@ test('a session opened from another one’s shell, with a screen of its own, has
   const r = await w.boot('headless', { env: { LANTERNS_PROCESS: 'parent00:abc', CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } }); void r.say('Sum up'); await w.advance(6000)
   expect(w.val('s:headless')).toBeUndefined()
 })
+test('steps done and steps left stand beside the time of every session, on a card and on a line, at every width', () => {
+  for (const cols of [60, 120, 255]) for (const n of [2, 8]) {
+    const beats = [...lines(n - 1), made(20, 5)], t = desk(beats).tree(cols)
+    for (const b of beats) { const live = b.steps.filter((s: any) => s.status !== 'skip'), done = live.filter((s: any) => s.status === 'done').length; expect([cols, n, JSON.stringify(find(t, 'card-' + b.id))]).toEqual([cols, n, expect.stringContaining(`${done}/${live.length} · ${live.length - done || 'none'} left`)]) }
+  }
+})

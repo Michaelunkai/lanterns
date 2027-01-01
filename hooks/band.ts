@@ -8,7 +8,7 @@ import { SPIRITS, TONE } from './figures'
 import { kidsOf, rootsOf } from './groups'
 import { percentOf, inWords } from './percent'
 import { STALE } from './roster'
-import { whereOf } from './stepsview'
+import { tally, whereOf } from './stepsview'
 import { aheadOf, bar, BOXED, GOLD } from './term'
 import { agree, assign, INK, moodOf, pressOf, type Acts, type Model } from './view'
 import { brief, clock } from './words'
@@ -77,7 +77,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
     const color = mood === 'ask' ? TONE.ask : mood === 'hold' ? TONE.hold : mood === 'done' ? TONE.done : m.look === 'dark' ? SPIRITS[x.kind]!.b : SPIRITS[x.kind]!.c
     const end = x.press === 'pausing' ? 'pausing' : x.press === 'resuming' ? 'resuming' : mood === 'ask' ? 'needs you' : mood === 'hold' ? 'paused' : mood === 'done' ? 'done' : x.ms !== undefined ? (x.ms <= 0 ? 'finishing' : isTiny ? brief(x.ms) : `${brief(x.ms)} left`) : mood === 'work' ? 'timing' : 'at rest'
     const w = isBroad ? 16 : 10, { on, off } = bar(x.pct ?? 0, w)
-    const step = mood === 'ask' ? b.ask ?? '' : x.where.of ? `${x.where.n}/${x.where.of}${x.where.name ? ' ' + x.where.name : ''}` : b.doing?.what ?? ''
+    const step = mood === 'ask' ? b.ask ?? '' : x.where.of ? x.where.name || x.where.word : b.doing?.what ?? ''
     const name = Math.max(8, Math.floor(columns * (isBroad ? 0.24 : 0.34)))
     return row([
       fixed(T(mood === 'ask' ? '◆' : mood === 'hold' ? '║' : '●', { color })),
@@ -86,6 +86,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
       x.pct !== undefined && fixed(T(inWords(x.pct).padStart(4), { color: c.text })),
       live !== undefined && fixed(T(isTiny ? `●${live}` : `● ${live} ${live === 1 ? 'agent' : 'agents'}`, { color: LIVE_RED[m.look], weight: 'bold' })),
       isBroad && grow(T(step || ' ', { color: mood === 'ask' ? c.ask : c.soft })),
+      x.where.of > 0 && fixed(T(tally(x.where.done, x.where.of, !isBroad), { color: GOLD[m.look], weight: 'bold' })),
       fixed(T(end, { color: mood === 'ask' ? c.ask : mood === 'hold' ? c.hold : c.text, weight: 'bold' })),
       !isTiny && (x.press === 'pause' && !b.isNew ? key(`band-hold-${b.id}`, `Pause ${b.title}`, '║ pause', () => acts.hold([b])) : x.press === 'run' ? key(`band-hold-${b.id}`, `Resume ${b.title}`, '► resume', () => acts.run([b]), c.ok) : undefined),
     ], { key: `band-${b.id}` })

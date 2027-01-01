@@ -6,7 +6,7 @@ import { SPIRITS, TONE, type Look, type Mood } from './figures'
 import { breadth, letters } from './letters'
 import { inWords } from './percent'
 import { runner } from './race'
-import { strip, type Mark } from './stepsview'
+import { strip, tally, type Mark } from './stepsview'
 import { barOf, sprite } from './term'
 
 /** From this many sessions on, lines take the place of the chart and the cards. */
@@ -32,7 +32,7 @@ export type Brief = {
 type Kit = { ui: any; T: any; L: any; c: Record<string, string>; look: Look; columns: number; letter: number; canSvg: boolean; /** The room the names of all lines share, as a part of the middle. */ share?: number }
 
 const middleOf = (columns: number, letter: number) => {
-  const whole = columns * 8 - 24 - 34, side = Math.round(letter * 18.5), end = Math.round(letter * 8.8), size = Math.round(letter * 2.4)
+  const whole = columns * 8 - 24 - 34, side = Math.round(letter * 18.5), end = Math.round(letter * 17.6), size = Math.round(letter * 2.4)
   return { side, end, size, middle: whole - side - end - size - 48 }
 }
 /** The longest name gets its room, as long as the marks beside it keep theirs. */
@@ -63,6 +63,8 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
     return Svg({ source: strip(r.marks.length ? r.marks : ['todo'], color, look, width, height), alt, ...(isFixed ? { width, height } : {}) })
   }
   const latestTone = r.latestTone ?? c.soft
+  // Beside the time, always: steps achieved of all, and how many are left.
+  const tallied = tally(done, r.marks.length, isNarrow), gold = look === 'dark' ? '#FFC94D' : '#8A5A00'
   // A name that has no room even in smaller letters stands whole above its line while the pointer is on it.
   let isCut = false
 
@@ -81,17 +83,18 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
         row([cell(step, L(r.step || ' ', { room: step, color: c.text, size: 'footnote', wrap: 'truncate-end' })), L(r.latest || ' ', { room: middle - step - 16, color: latestTone, size: 'footnote', wrap: 'truncate-end' })], { columnGap: 'md' }),
       ], { ...grow, rowGap: 'xs' }),
       Box({ width: Math.ceil(end / 8), flexShrink: 0, flexDirection: 'column', alignItems: 'flex-end', children: [
-        L(r.big, { room: end, end: true, size: 'heading', weight: 'bold', color: r.tone, wrap: 'truncate-end' }),
+        row([L(tallied || ' ', { end: true, size: 'footnote', weight: 'bold', color: gold, tabular: true, wrap: 'truncate-end' }), L(r.big, { end: true, size: 'heading', weight: 'bold', color: r.tone, wrap: 'truncate-end' })], { columnGap: 'md' }),
         L(smallIn(r.small, end) || ' ', { room: end, end: true, size: 'caption', color: c.soft, wrap: 'truncate-end' }),
       ] }),
     ], { columnGap: 'md' })
   } else {
     const room = columns * 8 - 60 - size - (isHalf ? 366 : 0), px = isHalf ? 21 : 17
-    isCut = breadth(r.title, px) * 0.9 > room - breadth(r.big, px)
+    isCut = breadth(r.title, px) * 0.9 > room - breadth(r.big, px) - (tallied ? breadth(tallied, px) + 8 : 0)
     const cells = Math.max(10, Math.min(60, Math.floor(columns) - (isHalf ? 72 : 24)))
     const texts = [
       row([
         Box({ ...grow, children: [T(r.title, { size: 'body', weight: 'semibold', color: c.text, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) })] }),
+        Box({ flexShrink: 0, children: [T(tallied || ' ', { size: 'footnote', weight: 'bold', color: gold, tabular: true })] }),
         Box({ flexShrink: 0, children: [T(r.big, { size: 'body', weight: 'bold', color: r.tone, tabular: true })] }),
       ]),
       canSvg ? row([Box({ ...grow, flexDirection: 'column', children: [marksIn(Math.max(120, room - 70), 13, false)] }), Box({ flexShrink: 0, children: [T(inWords(r.pct), { size: 'footnote', weight: 'bold', color: c.text, tabular: true })] })])

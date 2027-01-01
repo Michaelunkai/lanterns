@@ -2,8 +2,8 @@
 // is the time left to it, so ten minutes read nine a minute later. New facts may bring it
 // forward. Only added work may push it back, and then the card says how much and why.
 import type { Demand } from './demand'
-import { leastOf } from './stated'
-import { paceOf as ownPace, wordsOf, type Basis, type Estimate, type Step } from './estimate'
+import { leastOf as leastAlone, statedIn } from './stated'
+import { isMeasured, paceOf as ownPace, wordsOf, type Basis, type Estimate, type Step } from './estimate'
 const MIN = 60_000
 
 export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' | 'demand' | 'job' | /** Given by versions before this one, which raised a time that ran out. */ 'long' }
@@ -51,6 +51,12 @@ export const CLOSING = 10_000
 /** What outlasts its time holds at this share of the time it had, a minute at least. */
 export const HOLD = 0.25
 const keepOf = (own: number) => Math.min(own, Math.max(MIN, HOLD * own))
+/** The same, where the last six steps of this list or more were measured and all took about as long: then no step is held above most of what those took. */
+function leastsOf(steps: Step[], t: number): (s: Step) => number {
+  const took = steps.filter(isMeasured).slice(-8).map(s => s.b! - s.a!)
+  const own = took.length >= 6 && Math.max(...took) <= 3 * Math.min(...took) ? ownPace(steps) : undefined
+  return s => (own && statedIn(s.text) === 0 ? Math.min(leastAlone(s, t), Math.max(0, 0.7 * own.of(s) - (s.status === 'now' && s.a !== undefined ? Math.max(0, t - s.a) : 0))) : leastAlone(s, t))
+}
 const sum = (o: Record<number, number>) => Object.values(o).reduce((s, v) => s + v, 0)
 const addsOf = (d: { adds?: Add[] }) => (d.adds ?? []).reduce((s, a) => s + a.ms, 0)
 const whole = (ms: number) => (ms < 0.75 * MIN ? ms : Math.max(1, Math.round(ms / MIN)) * MIN)
@@ -98,12 +104,12 @@ function carried(d: Due | undefined, t: number, take: string[] = []): { adds: Ad
 
 /** Time for each open step, from what each should take, made to fill `total`. */
 function shares(steps: Step[], e: Estimate, total: number, t: number): { now?: { id: number; ms: number }; todo: Record<number, number> } {
-  const open = steps.filter(s => s.status === 'now' || s.status === 'todo')
+  const open = steps.filter(s => s.status === 'now' || s.status === 'todo'), leastOf = leastsOf(steps, t)
   const sum = open.reduce((a, s) => a + e.steps[s.id]!.mid, 0)
   const todo: Record<number, number> = {}
   let now: { id: number; ms: number } | undefined
   for (const s of open) {
-    const ms = Math.max(leastOf(s, t), whole((e.steps[s.id]!.mid / sum) * total))
+    const ms = Math.max(leastOf(s), whole((e.steps[s.id]!.mid / sum) * total))
     if (s.status === 'now' && !now) now = { id: s.id, ms }
     else todo[s.id] = ms
   }
@@ -216,7 +222,7 @@ export function nextList(d: Due | undefined, before: Step[], steps: Step[], e: E
   const all = (mine?.ms ?? 0) + sum(todo) + close
   if (soon < all) {
     // What a step states as its length is not cut.
-    const least = new Map(open.map(s => [s.id, Math.min(time.get(s.id)!, leastOf(s, t))]))
+    const leastOf = leastsOf(steps, t), least = new Map(open.map(s => [s.id, Math.min(time.get(s.id)!, leastOf(s))]))
     const fixed = [...least.values()].reduce((a, v) => a + v, 0)
     const k = Math.max(0, Math.min(1, (soon - fixed) / Math.max(1, all - fixed)))
     const cut = (id: number, ms: number) => least.get(id)! + (ms - least.get(id)!) * k

@@ -22,6 +22,9 @@ export function whereOf(steps: S[], added = 0): Where {
   return { ...base, n: next < 0 ? list.length + 1 : next + 1, name: next < 0 ? 'what you added' : list[next]!.text, word: `Next is step ${next < 0 ? list.length + 1 : next + 1} of ${of}`, isNow: false }
 }
 
+/** Beside the time, always: how many steps are achieved, of how many, and how many are left. */
+export const tally = (done: number, of: number, isShort = false): string => (of === 0 ? '' : isShort ? `${done}/${of}` : `${done}/${of} · ${done >= of ? 'none' : of - done} left`)
+
 export type Totals = { of: number; done: number; now: number; open: number }
 /** All steps of all sessions. The ones under way are not among the open ones, so the three add up. */
 export function totalsOf(lists: { steps: Pick<Step, 'status'>[]; added?: number }[]): Totals {
