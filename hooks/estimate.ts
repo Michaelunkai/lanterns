@@ -311,7 +311,7 @@ export function estimate(steps: Step[], now: number, l: Learned): Estimate {
       // Once three of its steps are done, the session's own pace says more about the next one than anything else: over
       // real lists it misses by a fifth, the session's guesses by seven tenths.
       const whole = own.of(s), model = Math.log(Math.max(1000, r.mid))
-      const m = Math.exp(OWN(own.n) * Math.log(Math.max(1000, s.status === 'now' ? Math.max(whole - ran, 0.25 * whole) : whole)) + (1 - OWN(own.n)) * model)
+      const m = Math.exp(OWN(own.n) * Math.log(Math.max(1000, s.status === 'now' ? Math.max(whole - ran, 0.25 * whole, ran > whole ? 0.25 * ran : 0) : whole)) + (1 - OWN(own.n)) * model)
       mid = Math.max(m, 3000)
     } else {
       const floor = s.h ? Math.max(0.6 * s.h - ran, s.status === 'now' ? 0.15 * s.h : 0) : s.status === 'now' ? Math.max(15_000, 45_000 - ran) : 45_000

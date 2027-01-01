@@ -251,8 +251,8 @@ export function floored(d: Due, steps: Step[], t: number, truth: (guess: number)
   let add = 0
   let under = 0
   for (const s of steps) {
-    if (!s.h) continue
-    const want = own ? Math.min(truth(s.h) * pace, 0.9 * own.of(s)) : truth(s.h) * pace
+    if (!s.h && !(own && s.status === 'now')) continue
+    const want = !s.h ? 0.9 * own!.of(s) : own ? Math.min(truth(s.h) * pace, 0.9 * own.of(s)) : truth(s.h) * pace
     if (s.status === 'todo' && todo[s.id] !== undefined && todo[s.id]! < want) {
       add += want - todo[s.id]!
       todo[s.id] = want

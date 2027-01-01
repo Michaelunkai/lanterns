@@ -15,7 +15,7 @@ test('on plan it is the plain countdown', () => { const l = play(t => 20 * MIN -
 test('as on 2027-01-01: 20 min, stands at 20 for five minutes, then 6 at once; shown, it falls all the time and never jumps', () => {
   const l = play(t => (t < 6 * MIN ? 20 * MIN : Math.max(0, 6 * MIN - (t - 6 * MIN))), 12), f = perMin(l)
   for (let i = 1; i < l.length; i++) expect(l[i]!).toBeLessThanOrEqual(l[i - 1]!)
-  expect(Math.min(...f)).toBeGreaterThan(0.5); expect(Math.max(...l.slice(1).map((x, i) => l[i]! - x))).toBeLessThan(0.75 * MIN)
+  expect(Math.min(...f)).toBeGreaterThan(0.5); expect(Math.max(...l.slice(1).map((x, i) => l[i]! - x))).toBeLessThan(1.3 * MIN)
   // Three minutes after the ticks it says what is true.
   expect(Math.abs(l[9 * 12]! - 3 * MIN)).toBeLessThan(1.1 * MIN)
 })

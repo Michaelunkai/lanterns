@@ -89,6 +89,6 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
     row([grow(T(words, { color: asks ? c.ask : c.text, weight: 'bold' })), key('band-full', 'Open the whole Lanterns panel', isTiny ? '[open]' : '[open panel]', acts.full, c.hold)], { key: 'band-top' }),
     ...list.flatMap(x => [lane(x), told(x), ...(x === main && spare > 0 ? near() : [])]).filter(Boolean),
     // What you have just added, until it stands in the session's own list.
-    ...(field ? [...last_.filter(d => isOpenDemand(d) && d.state !== 'listed').slice(-1).map(d => row([fixed(T('[+]', { color: c.ask, weight: 'bold' })), grow(T(d.text.replace(/\s+/g, ' '), { color: c.text })), fixed(T(d.state === 'taken' ? 'it has it' : 'on its way', { color: c.soft }))], { key: 'band-new', paddingLeft: 2 })), field] : []),
+    ...(field ? [...last_.filter(d => isOpenDemand(d) && d.state !== 'listed' && !main.b.due?.took?.includes(d.id) && m.now - d.at < 60_000).slice(-1).map(d => row([fixed(T('[+]', { color: c.ask, weight: 'bold' })), grow(T(d.text.replace(/\s+/g, ' '), { color: c.text })), fixed(T(d.state === 'taken' ? 'it has it' : 'on its way', { color: c.soft }))], { key: 'band-new', paddingLeft: 2 })), field] : []),
   ] })
 }
