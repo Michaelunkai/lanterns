@@ -244,7 +244,7 @@ async function isTyping($: any, k: State, now: number) {
   return now - k.draft.since < MIN
 }
 /** At most so long the store may take before a message goes anyway. */
-const within = ($: any, ms: number, p: Promise<unknown>) => Promise.race([p, $.clock.sleep(ms)])
+function within($: any, ms: number, p: Promise<unknown>) { return Promise.race([p, $.clock.sleep(ms)]) }
 /** One message for one ending, also where two copies of the mod run. A store that cannot answer does not stop it. */
 async function claim($: any, k: State, id: string, end: End, now: number): Promise<boolean> {
   const who = (k.who ??= Math.random().toString(36).slice(2))

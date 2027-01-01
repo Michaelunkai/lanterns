@@ -4029,7 +4029,7 @@ export const register: Register = (on: any) => {
         if (over.length > 0) {
           dropAsks((_by, id) => over.includes(id))
           await settleNeeds($, n => n.use !== undefined && over.includes(n.use)).catch(() => undefined)
-          if (waits.size === 0 && me.state === 'ask' && !isHeld) { me.ask = undefined; me.state = 'work'; clockOn(me.moved) }
+          if (waits.size === 0 && me.state === 'ask' && !isHeld) { me.ask = undefined; me.state = 'work'; clockOn(me.moved); void save($).catch(() => undefined) }
         }
         // A step means that no question is open any more, whoever saw its answer.
         if ((me.isCut || isTakenOver) && me.state !== 'work' && !me.handoff) {
