@@ -985,7 +985,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         ...(liveN => (liveN === undefined ? {} : { live: liveWords(liveN) }))(crewCount(m.crew, b, m.now, STALE)),
       }, [archive, handoff, toggle], { ui, T: N, L, c, look: m.look, columns, letter, canSvg, share })
       // A question stands in a frame of its own colour, so it is seen to belong to the line above it.
-      const below = [...wanting.map(n => Box({ key: `frame-${n.id}`, flexDirection: 'column', backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', children: [ask(n)] })), addBox(), ...told, extra, ...(isTerm ? [Box({ key: `every-${b.id}`, flexDirection: 'column', paddingLeft: 2, children: everyStep() })] : [])].filter(Boolean)
+      const below = [...wanting.map(n => Box({ key: `frame-${n.id}`, flexDirection: 'column', backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', children: [ask(n)] })), again, addBox(), ...told, extra, ...(isTerm ? [Box({ key: `every-${b.id}`, flexDirection: 'column', paddingLeft: 2, children: everyStep() })] : [])].filter(Boolean)
       return below.length > 0 ? Box({ key: `low-${b.id}`, flexDirection: 'column', rowGap: 'xs', children: [lined, ...below] }) : lined
     }
     return Box({
@@ -996,7 +996,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         // Opened, each mark says its step under the pointer.
         isOpen && marks.length > 0 && canSvg && Box({ key: `strip-${b.id}`, flexDirection: 'column', children: [Svg({ source: strip(marks, color, m.look, inner - 8, isDrawn ? 22 : 14, [...b.steps.filter(x => x.status !== 'skip').map(x => x.text), ...added.map(x => x.text)]), alt: `${s.done} of ${s.total + added.length} steps done`, height: isDrawn ? 22 : 14, isInteractive: true })] }),
         ...wanting.map(ask),
-        ...(isTerm ? [goldLine(), buttons(), addBox()] : []),
+        // Why it stands still is said right above: what sets it going again stands here, never under a list of hundreds of steps.
+        ...(isTerm ? [goldLine(), again, buttons(), addBox()] : [again]),
         ...told,
         isTerm && extra,
         ...work(),
@@ -1008,7 +1009,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         !isTerm && extra,
         !isTerm && crew(b),
         ...(isDrawn && isSplit && inner >= 1800 ? [Box({ key: `foot-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-end', children: [engine(), demands()].map((x, i) => Box({ width: i ? '45%' : '55%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })] : isTerm ? [demands()] : [engine(), demands()]),
-        again,
         isOpen && roomy(`tail-${b.id}`, col([trustBox({ T, col, c }, b, due, m.limits, m.now), spentCard({ T, c }, b), trailBox({ T, col, c }, b.id, b.trail, s.isGone)], { rowGap: 'sm' }), 2 * (letter + 10)),
         isSelf ? isOpen && row([T('You are in this session.', { room: inner - 10 * letter, size: 'caption', color: c.faint }), (isMany || under) && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]) : isOpen && (isMany || under) && row([pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
       ].filter(Boolean),
