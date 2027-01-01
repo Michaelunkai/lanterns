@@ -577,7 +577,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const archive = m.archiving.has(b.id) ? action(`arch-${b.id}`, `Archiving ${b.title}`, 'box', 'Archiving…', undefined) : action(`arch-${b.id}`, `Archive ${b.title}`, 'box', 'Archive', () => acts.archive(b))
     const w = working(b, m.now)
     const sign = { done: '✓', now: '●', todo: '○', skip: '–' }
-    const view = nav.views.get(b.id) ?? 'all'
+    const view = nav.views.get(b.id) ?? 'near'
     const folds = (key: string, byItself: boolean) => isUnfolded(nav, key, byItself)
     /** A line that folds or unfolds what stands under or above it. */
     const fold = (key: string, isUp: boolean, text: string, more: string, press: () => void, isBold = false) => Button({ key, label: `${text} ${more}. ${isUp ? 'Fold' : 'Show'}`, plain: true, onPress: press, children: [row([

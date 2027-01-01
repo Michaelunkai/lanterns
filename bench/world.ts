@@ -124,7 +124,7 @@ export class World {
         return { result: 'ok' }
       } },
     }
-    $.session.surfaces = async () => ['desktop']
+    $.session.surfaces = async () => (w.noWindow ? [] : ['desktop'])
     // The message box of this session.
     $.prompt.read = async () => ({ text: p.box ?? '', cursor: 0 })
     $.prompt.fill = async ({ text, mode }: any) => { if (w.noBox) return { isFilled: false, refusal: w.noBox, text: '', cursor: 0 }; p.box = mode === 'append' ? (p.box ?? '') + text : text; return { isFilled: true, text: p.box, cursor: 0 } }

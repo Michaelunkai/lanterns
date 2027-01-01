@@ -1,3 +1,4 @@
+import { movesNow, newMoves } from '../hooks/moverun'
 // Nothing faked, tokens and money, what a session changed, the day's history, and the rules for time.
 import { expect, setDefaultTimeout, test } from 'bun:test'
 import type { Beat } from '../hooks/beat'
@@ -206,7 +207,7 @@ test('a card the app keeps at work does not look fresh when its session has stop
 test('a session that stopped writing: its card says how old it is, closed or open, one or many', () => {
   const texts = (n: any): string => (typeof n === 'string' ? n : (n.c ?? []).map(texts).join('\n'))
   const draws = (beats: Beat[]) => {
-    const m: any = { now, beats, orders: new Map(), asks: new Map(), armed: '', learned: emptyLearned(), limits: [], needs: new Map(), sent: new Set(), picks: new Map(), archiving: new Set(), idle: 0, demands: new Map(), unsaved: [], version: '1', newer: '', isUpdating: false, news: '', broken: [], lost: [], choices: () => [], levels: () => [], isFine: false, look: 'dark', open: '', self: '', isDemo: false, canOpen: false, keeping: { isOn: false }, revivals: new Map() }
+    const m: any = { now, beats, orders: new Map(), asks: new Map(), armed: '', learned: emptyLearned(), limits: [], needs: new Map(), sent: new Set(), picks: new Map(), archiving: new Set(), idle: 0, demands: new Map(), unsaved: [], version: '1', newer: '', isUpdating: false, news: '', broken: [], lost: [], choices: () => [], levels: () => [], isFine: false, look: 'dark', open: '', self: '', isDemo: false, canOpen: false, keeping: { isOn: false }, revivals: new Map(), moves: movesNow(newMoves(), beats, now) }
     return texts(draw(easel().ui, m, 60, 'dock', new Proxy({}, { get: () => () => {} }) as any))
   }
   const quiet = beat('a', { at: now - 200_000 })
