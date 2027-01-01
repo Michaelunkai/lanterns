@@ -40,3 +40,14 @@ test('a list made from your words gives way to the real one: its figures go too,
   await a.tool('TodoWrite', { todos: todos.map((x, i) => ({ ...x, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' })) }); await w.advance(1500)
   expect(w.val('s:a').shown.total).toBeLessThan(15.5 * MIN)
 })
+test('as on 2027-01-01: 608 open steps read 1 h 39 min while they needed 6 h 35 min: put right within half a minute, once, with its reason', () => {
+  forgetShown(); const H = 60 * MIN, out: number[] = []; let why = ''
+  for (let t = 0; t <= 60 * MIN; t += 5000) {
+    const need = t < 60_000 ? 1.7 * H : 6.6 * H, end = t + need, d: Due = { kind: 'list', basis: 'session', isRough: false, finished: 7, history: 500, end, todo: { 1: need - 60_000 }, close: 0, keep: 0, lo: end, hi: end }
+    const e = even('a', d, t, 608); out.push(leftOf(e, t).total); if (e.plus && t === 2 * MIN) why = e.plus.why
+  }
+  expect(out[18]! / H).toBeGreaterThan(6.4); expect(why).toBe('long')
+  // It rises that one time, and then never stands under four fifths of what the steps need.
+  expect(out.slice(1).filter((x, i) => x > out[i]! + 1000).length).toBe(1); expect(Math.min(...out.slice(18))).toBeGreaterThan(0.79 * 6.6 * H)
+})
+test('a short swing of the estimate lifts nothing', () => { const l = play(t => (t > 5 * MIN && t < 5 * MIN + 15_000 ? 60 * MIN : 20 * MIN - t), 12); for (let i = 1; i < l.length; i++) expect(l[i]!).toBeLessThanOrEqual(l[i - 1]! + 1) })

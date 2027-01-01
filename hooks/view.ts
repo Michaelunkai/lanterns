@@ -537,7 +537,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : `done at ${clockBy(m.now + time.total, m.now)}`)
     // Only added work moves the finish back, and then this says so.
     const plus = due?.plus && t - due.plus.at < 300_000 && t >= due.plus.at ? due.plus : undefined
-    const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : plus.why === 'long' ? 'it runs longer than planned' : plus.why === 'job' ? 'background job' : `${plus.n ? `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}` : 'new work'}`}`
+    const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : plus.why === 'long' ? 'timed anew: its steps take longer' : plus.why === 'job' ? 'background job' : `${plus.n ? `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}` : 'new work'}`}`
     const askedFor = m.now - (m.orders.get(b.id)?.at ?? m.now)
     // Its reply is over and something of its own still runs: that is waiting, not stopping.
     const aside = waitsFor(b, due && time && time.total > 0 && due.kind === 'jobs' ? `about ${left(time.total)} left` : '')
@@ -722,7 +722,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     // On every session, always in sight: what you type here goes to it beside its work, which is not stopped.
     const pics = m.pics?.get(b.id)
     const lastId = () => m.lastTyped?.get(b.id) ?? (mine.length ? mine[mine.length - 1]!.id : 0)
-    const firstBox = () => purpleBox({ Box, T: N, isTerm, isShort: isNarrow }, m.look, `first-box-${b.id}`, Input({ key: `first-${b.id}-${lastId()}`, label: '', placeholder: 'First in line: do this next', submitLabel: 'First', onSubmit: (text: string) => { if (text.trim() || pics?.has.length) acts.add(b, text, true) } }))
+    const firstBox = () => purpleBox({ Box, T: N, isTerm, isShort: isNarrow }, m.look, `first-box-${b.id}`, Input({ key: `first-${b.id}-${lastId()}`, label: '', placeholder: 'First in line: do next', submitLabel: 'First', onSubmit: (text: string) => { if (text.trim() || pics?.has.length) acts.add(b, text, true) } }))
     const addBox = (rows = 1) => col([firstBox(), orangeBox({ Box, T: N, isTerm, isShort: isNarrow }, m.look, `field-${b.id}`, Input({ key: `add-${b.id}-${m.lastTyped?.get(b.id) ?? (mine.length ? mine[mine.length - 1]!.id : 0)}`, label: '', placeholder: isTerm ? `Type a demand or step for ${b.title.slice(0, 40)}` : 'Type a demand or step', submitLabel: 'Add', ...(rows > 1 ? { rows } : {}), onSubmit: (text: string) => { if (text.trim() || pics?.has.length) acts.add(b, text) } }), acts.picture && { add: () => acts.picture!(b), has: pics?.has ?? [], said: pics?.said, drop: i => acts.picture!(b, i), Button, id: b.id })], { key: `boxes-${b.id}`, rowGap: isTerm ? 0 : 'xs' })
     /** Closed: the step under way and the next three. Opened: all of them, in their groups, around the one under way. */
     const list = () => {
