@@ -20,6 +20,7 @@ import { counted as countReply, isGoText, waitsForYou, WHOLE } from './going'
 import { acted, apiFailed, costs, flip, forgetTerms, go as goNow, idleOver, isIdle, keepGoing, newState, readSwitch, reopened, requestBegins, requestEnds, requestMoves, reviveOthers, stepDone, stopPressed, turnBegins, turnEnds, type Revival, type Seat } from './keeper'
 import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
+import { newStream, streamed } from './stream'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { newest, soon } from './linefile'
@@ -759,6 +760,7 @@ let replyNeed: Need | undefined
 async function heard($: any, answer: unknown, usage: unknown) {
   const now = await $.clock.now()
   const text = String(answer ?? '').trim()
+  if (me?.says?.some(x => x.isLive)) { me.says = me.says.filter(x => !x.isLive); dirty = true }
   if (me && text) {
     me.says = [...(me.says ?? []), { at: now, text: text.slice(0, 3000) }].slice(-5)
     dirty = true
@@ -3377,9 +3379,15 @@ export const register: Register = (on: any) => {
         try {
           const run = next(x)
           let got = await run.next()
+          const seen_ = newStream()
           while (!got.done) {
             isBegun = true
             requestMoves(keeper, beatAt)
+            const words = streamed(seen_, got.value)
+            if (words && me) {
+              me.says = [...(me.says ?? []).filter(x => !x.isLive), { at: me.moved ?? beatAt, text: words, isLive: true }].slice(-5)
+              dirty = true
+            }
             yield got.value
             got = await run.next()
           }
@@ -3487,11 +3495,12 @@ export const register: Register = (on: any) => {
       }
       // A step far past its time: asked once to cut it finer, so progress shows and a real block is named.
       const long = me.steps.find(s => s.status === 'now' && !s.isGuess)
-      if (isMain && isFine && long && me.nudged !== long.id && commandTurn === undefined && !me.handoff && r && !r.deny) {
+      if (isMain && isFine && long && (me.nudged !== long.id || began - (me.nudgedAt ?? 0) > 5 * 60_000) && commandTurn === undefined && !me.handoff && r && !r.deny) {
         const ran = working(me, await $.clock.now()) - (long.a ?? me.turn)
         // So also when many calls have gone by and the list has not moved: the user sees no progress.
-        if (ran > Math.max(10 * 60_000, 3 * (long.h ?? 0)) || (me.acts?.step === long.id && me.acts.n >= STILL && ran > 5 * 60_000)) {
+        if (ran > Math.max(5 * 60_000, 2 * (long.h ?? 0)) || (me.acts?.step === long.id && me.acts.n >= STILL && ran > 5 * 60_000)) {
           me.nudged = long.id
+          me.nudgedAt = began
           r = { ...r, context: [...(r.context ?? []), longStep(long.text, Math.round(ran / 60_000))] }
         }
       }

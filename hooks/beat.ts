@@ -59,6 +59,8 @@ export type Beat = {
   /** How many steps the list had at first. */
   first: number
   doing?: { what: string; since: number }
+  /** When the step under way was last named as standing still. */
+  nudgedAt?: number
   helpers: number
   /** Wake-ups it has set for itself that are still to come. */
   wakes?: number
@@ -87,7 +89,7 @@ export type Beat = {
   /** The next steps it adds are old ones cut finer, not new work. */
   isCutting?: boolean
   /** The last messages it wrote in its own chat, oldest first. */
-  says?: { at: number; text: string }[]
+  says?: { at: number; text: string; isLive?: boolean }[]
   ctx?: number
   limits?: { kind: string; pct: number }[]
   /** Tokens and cost so far. */

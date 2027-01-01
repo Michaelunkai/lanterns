@@ -697,6 +697,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       // What it does this very moment, from its own tool calls: never a sentence it wrote a while ago.
       const acts_ = b.acts?.list ?? [], top = acts_[acts_.length - 1]
       const live = !isBusy || isAsk ? undefined
+        : said?.isLive ? `▸ ${said.text.replace(/\s+/g, ' ').slice(-220)}`
         : top && top.ms === undefined ? `▸ Now: ${top.what}${b.doing ? ` · ${ticking(Math.max(0, m.now - b.doing.since))}` : ''}`
         : top ? `▸ Thinking after: ${top.what} (took ${ticking(top.ms!)})`
         : doing ? `▸ Now: ${doing}` : '▸ Thinking or writing'
