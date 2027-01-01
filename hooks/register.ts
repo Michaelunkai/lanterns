@@ -968,8 +968,9 @@ async function stopAll($: any) {
       const no = r?.deny ?? (r?.isError ? r.text ?? textOf(r) : undefined)
       if (no === undefined || isOver(String(no))) {
         jobs.delete(id)
-        // One that was over by itself has nothing to start again.
+        // One that was over by itself has nothing to start again: Resume says so, and it is not run twice.
         if (no === undefined) hold.jobs.push(job)
+        else (hold.over ??= []).push(job)
       } else left.push(job.what)
     }))
     const still = ((await $.agent.list().catch(() => [])) as any[]).filter(a => a.status === 'running')

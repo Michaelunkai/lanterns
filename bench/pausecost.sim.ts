@@ -24,3 +24,14 @@ test('every kind of background work ends at once; automatic messages are dropped
   const said = a.prompts[n]
   expect(said).toContain('Carry on exactly where you left off'); expect(said).toContain('Cargo.toml'); expect(said).toContain('npm run watch'); expect(said).toContain('3 automatic messages')
 })
+test('a job that had finished by the pause is named as finished, not as one to start again', async () => {
+  const w = new World() as any
+  const panel = await w.boot('panel'), a = await w.boot('a')
+  void a.say('work'); await w.advance(3000)
+  await a.shell('s1', 'make done-already'); await a.shell('s2', 'make still-running')
+  a.bg.delete('s1')
+  await panel.press('hold-a'); await w.advance(2000); await panel.press('hold-a'); await w.advance(5000)
+  const said = a.prompts.at(-1)
+  expect(said).toContain('already finished; do not run them again'); expect(said.indexOf('make done-already')).toBeGreaterThan(said.indexOf('already finished'))
+  expect(said.slice(said.indexOf('The pause ended these'), said.indexOf('These had already'))).not.toContain('done-already')
+})
