@@ -6,18 +6,23 @@ export const SPEED = `Work as fast as possible and never sit idle: while a step,
 export type Heed = { seen: Map<string, number>; edits: number; told: Set<string>; waits: number; long: number }
 export const newHeed = (): Heed => ({ seen: new Map(), edits: 0, told: new Set(), waits: 0, long: 0 })
 /** A command of this length in the foreground holds the whole session up. */
-export const LONG = 120_000
+export const LONG = 60_000
 /** How long a call held the session while it did nothing else: a wait, or a long command in the foreground. */
-export const heldUp = (tool: string, input: { command?: unknown; run_in_background?: unknown }, ms: number) =>
-  (tool === 'Bash' || tool === 'PowerShell') && !input.run_in_background && (ms >= 60_000 || (typeof input.command === 'string' && WAITS.test(input.command))) ? ms : 0
+export const heldUp = (tool: string, input: Shell, ms: number) =>
+  SHELL.test(tool) && !input.run_in_background && (ms >= LONG || WAITS.test(commandOf(input))) ? ms : 0
 
-const WAITS = /(^|[;&|]\s*)(sleep\s+\d{2,}|Start-Sleep\s+(-s(econds)?\s+)?\d{2,})|\buntil\b[\s\S]*\bsleep\b|\bwhile\b[\s\S]*\bsleep\b/i
+type Shell = { command?: unknown; cmds?: unknown; run_in_background?: unknown }
+// Shell calls may come through a server of the user's own, one command or several at once.
+const SHELL = /^(Bash|PowerShell|mcp__fastsh__run(_batch)?)$/
+const commandOf = (i: Shell) => (typeof i.command === 'string' ? i.command : Array.isArray(i.cmds) ? i.cmds.join('\n') : '')
+// Also a sleep on its own line or inside a loop ("for ...; do sleep 30").
+export const WAITS = /(^|[;&|\n]\s*|\b(?:do|then)\s+)(sleep\s+\d{2,}|Start-Sleep\s+(-s(econds)?\s+)?\d{2,})|\buntil\b[\s\S]*\bsleep\b|\bwhile\b[\s\S]*\bsleep\b/i
 const EDITS = /^(Write|Edit|NotebookEdit)$/
 
 /** One word to add beside this call's result, or nothing. `open`: steps not yet done besides the one under way. */
-export function heed(h: Heed, tool: string, input: { command?: unknown; file_path?: unknown; offset?: unknown; limit?: unknown; pattern?: unknown; path?: unknown; run_in_background?: unknown }, open: number, ms = 0): string | undefined {
+export function heed(h: Heed, tool: string, input: Shell & { file_path?: unknown; offset?: unknown; limit?: unknown; pattern?: unknown; path?: unknown }, open: number, ms = 0): string | undefined {
   if (EDITS.test(tool)) h.edits++
-  const command = typeof input.command === 'string' ? input.command : ''
+  const command = commandOf(input)
   const once = (key: string, text: string) => (h.told.has(key) ? undefined : (h.told.add(key), 'From the Lanterns panel: ' + text))
   if (command && !input.run_in_background && open > 0 && WAITS.test(command))
     // Said again at every fifth one: a session that polls forgets the first word.
