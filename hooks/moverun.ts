@@ -27,6 +27,12 @@ export type Desk = {
   file: (b: Beat) => Promise<string | undefined>
   cards: () => Beat[]
   isDemo: () => boolean
+  /** The panel's own session runs in a terminal. */
+  isTerm?: () => boolean
+  /** Asks a terminal session for what the app does for its own. Why not, or nothing. */
+  wish?: (b: Beat, w: { title?: string; pin?: boolean }) => Promise<string | undefined>
+  /** Opens a terminal with a new session on this task. Why not, or nothing. */
+  start?: (task: string) => Promise<string | undefined>
   /** The press came from a panel that another session draws for an older one. */
   isLent: () => boolean
   keep: () => void
@@ -59,7 +65,7 @@ export function asMoved(m: State, b: Beat, list: Demand[] | undefined, now: numb
 }
 export function movesNow(m: State, all: Beat[], now: number): Moves {
   for (const [k, s] of m.said) if (!isFresh(s, now)) m.said.delete(k)
-  return { n: m.n, view: m.view, ranks: m.ranks, more: m.more, box: m.box, ticked: m.ticked, aim: m.aim, said: m.said, isPinned: b => b.lid !== undefined && m.pins.get(b.lid)?.isOn === true, saved: [...new Set(all.filter(b => b.handoff?.state === 'done').map(b => b.title))].slice(0, 6) }
+  return { n: m.n, view: m.view, ranks: m.ranks, more: m.more, box: m.box, ticked: m.ticked, aim: m.aim, said: m.said, isPinned: b => (b.term ? m.pins.get(b.id)?.isOn ?? b.pin === true : b.lid !== undefined && m.pins.get(b.lid)?.isOn === true), saved: [...new Set(all.filter(b => b.handoff?.state === 'done').map(b => b.title))].slice(0, 6) }
 }
 const plain = (no: string) => no.replace(/\s+/g, ' ').trim().replace(/[.:]+$/, '').slice(0, 160)
 const some = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`
@@ -101,6 +107,12 @@ export async function move($: any, m: State, d: Desk, p: Move): Promise<void> {
 
   if (p.do === 'start' || p.do === 'saved') {
     if (p.text.trim() === '') return
+    if (d.isTerm?.() && d.start) {
+      const task = p.do === 'start' ? p.text.trim() : `/hand handoff ${p.text.trim()}`
+      say('start', 'Opening a terminal tab for it', { kept: task })
+      const no = await d.start(task)
+      return no === undefined ? say('start', 'A new terminal tab is open with the session at work on it. Its card shows here in a few seconds.') : wrong('start', `No terminal could be opened: ${plain(no)}. Your words are kept here.`, { kept: task })
+    }
     const text = p.do === 'start' ? startText(p.text) : savedText(p.text)
     if (d.isLent()) return wrong('start', 'Another session draws this panel until the reply here ends, so your task could not go into the message box. Copy it, or try again then.', { kept: text })
     say('start', 'Putting it into the message box', { kept: text })
@@ -185,7 +197,7 @@ export async function move($: any, m: State, d: Desk, p: Move): Promise<void> {
   }
 
   // The app's own list holds these: the same name, pin and section show in its sidebar.
-  const lid = at === d.self() ? 'self' : b.lid
+  const lid = b.term ? 'terminal' : at === d.self() ? 'self' : b.lid
   if (!lid) return wrong(at, 'The app has no link to this session yet. Try again in a few seconds.')
   if (p.do === 'rename') {
     const title = p.text.replace(/\s+/g, ' ').trim().slice(0, 200), was = b.title
@@ -193,27 +205,28 @@ export async function move($: any, m: State, d: Desk, p: Move): Promise<void> {
     const call = async (t: string) => {
       m.names.set(at, { title: t, at: await $.clock.now() })
       d.redraw()
-      const { no } = await d.app(TITLE, { session_id: lid, title: t })
+      const no = b.term ? await d.wish?.(b, { title: t }) : (await d.app(TITLE, { session_id: lid, title: t })).no
       if (no !== undefined) { m.names.delete(at); throw new Error(plain(no)) }
     }
     say(at, `Renaming it to "${title}"`)
     return call(title).then(() => say(at, `Renamed from "${was}".`, { back: async () => { await call(was); return `It is "${was}" again.` } }), (err: unknown) => wrong(at, `Not renamed: ${(err as Error).message}.`))
   }
   if (p.do === 'pin') {
-    const key = b.lid ?? ''
+    const key = b.term ? b.id : b.lid ?? ''
     const call = async (isOn: boolean) => {
       const old = m.pins.get(key)
       m.pins.set(key, { isOn, at: await $.clock.now() })
       d.redraw()
-      const { no } = await d.app(SIDE + 'set_pinned', { session_id: lid, pinned: isOn })
+      const no = b.term ? await d.wish?.(b, { pin: isOn }) : (await d.app(SIDE + 'set_pinned', { session_id: lid, pinned: isOn })).no
       if (no !== undefined) { if (old) m.pins.set(key, old); else m.pins.delete(key); throw new Error(plain(no)) }
     }
     say(at, p.isOn ? 'Pinned' : 'Unpinned')
-    return call(p.isOn).then(() => say(at, p.isOn ? 'Pinned, here and in the app.' : 'No longer pinned.', { back: async () => { await call(!p.isOn); return p.isOn ? 'No longer pinned.' : 'Pinned again.' } }), (err: unknown) => wrong(at, `${p.isOn ? 'Not pinned' : 'Still pinned'}: ${(err as Error).message}.`))
+    return call(p.isOn).then(() => say(at, p.isOn ? (b.term ? 'Pinned.' : 'Pinned, here and in the app.') : 'No longer pinned.', { back: async () => { await call(!p.isOn); return p.isOn ? 'No longer pinned.' : 'Pinned again.' } }), (err: unknown) => wrong(at, `${p.isOn ? 'Not pinned' : 'Still pinned'}: ${(err as Error).message}.`))
   }
   if (p.do === 'section') {
     const name = p.text.replace(/\s+/g, ' ').trim().slice(0, 200)
     if (name === '') return
+    if (b.term) return wrong(at, "Sections belong to the desktop app's sidebar, and this session runs in a terminal.")
     say(at, `Putting it into "${name}"`)
     const own = (await d.app('mcp__ccd_session_mgmt__get_session', { session_id: lid })).r
     const was: string = typeof own?.group?.id === 'string' ? own.group.id : 'sessions'

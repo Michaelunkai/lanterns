@@ -13,6 +13,8 @@ export const moreExact = (a: string | undefined, b: string | undefined) => (a &&
 export function dial(ui: any, pill: (key: string, label: string, onPress: () => void, isMain?: boolean) => any, key: string, label: string, d: Dial, onSelect: (v: string) => void, heading: (text: string) => any) {
   const { Box } = ui
   const on = d.options.find(o => o.value === d.value)?.label ?? ''
+  // In a terminal the heading and its choices stand in one row.
+  if (ui.isTerminal) return Box({ key, flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children: [Box({ flexShrink: 0, children: [heading(label)] }), ...d.options.map(o => Box({ flexShrink: 0, children: [o.value === '' ? heading(o.label) : pill(`${key}=${o.value}`, o.label, () => { if (o.value !== d.value) onSelect(o.value) }, o.value === d.value)] }))] })
   return Box({ key, flexDirection: 'column', rowGap: 'xs', minWidth: 0, children: [
     heading(`${label}: ${on}`),
     Box({ flexDirection: 'row', flexWrap: 'wrap', columnGap: 'xs', rowGap: 'xs', children: d.options.filter(o => o.value !== '').map(o => pill(`${key}=${o.value}`, o.label, () => { if (o.value !== d.value) onSelect(o.value) }, o.value === d.value)) }),

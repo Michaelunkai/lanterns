@@ -105,12 +105,15 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
   const lids = new Set(w.beats.map(b => b.lid).filter(Boolean))
   const rowFor = (b: Beat): Row | undefined => {
     if (b.lid) return rows.get(b.lid)
+    // One in a terminal is none of the app's, whatever else stands in its folder.
+    if (b.term) return undefined
     if (b.id === w.self || w.now - b.at > STALE || !b.cwd) return undefined
     const near = [...rows.values()].filter(r => !lids.has(r.lid) && !taken.has(r.lid) && flat(r.cwd) === flat(b.cwd!))
     return near.length === 1 ? near[0] : near.find(r => isAtWork(r) === isBusy(b, w.now))
   }
   for (const b0 of w.beats) {
     const isSelf = b0.id === w.self
+    if (b0.term && b0.away !== undefined) continue
     if (!isSelf && (isUnder(b0, w.beats, w.now) || isDead(b0, w.now, w.self))) continue
     const row = isSelf ? undefined : rowFor(b0)
     if (b0.lid) taken.add(b0.lid)

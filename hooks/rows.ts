@@ -7,6 +7,7 @@ import { breadth, letters } from './letters'
 import { inWords } from './percent'
 import { runner } from './race'
 import { strip, type Mark } from './stepsview'
+import { barOf, sprite } from './term'
 
 /** From this many sessions on, lines take the place of the chart and the cards. */
 export const MANY = 4
@@ -24,6 +25,8 @@ export type Brief = {
   marks: Mark[]
   /** What it asks, waits for or says: its own latest words where nothing else matters more. */
   latest: string; latestTone?: string
+  /** What is still to come, for a terminal. */
+  ahead?: string
   press: () => void
 }
 type Kit = { ui: any; T: any; L: any; c: Record<string, string>; look: Look; columns: number; letter: number; canSvg: boolean; /** The room the names of all lines share, as a part of the middle. */ share?: number }
@@ -48,7 +51,7 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
   const grow = { flexGrow: 1, flexShrink: 1, minWidth: 0 }
   const { side, end, size: broad, middle } = middleOf(columns, letter)
   const size = isBroad ? broad : isNarrow ? 36 : 44
-  const lantern = canSvg ? Box({ flexShrink: 0, children: [Svg({ source: runner(r.kind, r.mood, look, size), alt: `${r.title}: ${inWords(r.pct)} done`, width: size, height: size })] }) : T('◉', { color })
+  const lantern = canSvg ? Box({ flexShrink: 0, children: [Svg({ source: runner(r.kind, r.mood, look, size), alt: `${r.title}: ${inWords(r.pct)} done`, width: size, height: size })] }) : ui.isTerminal && columns >= 56 ? sprite(r.kind, r.mood, { Box, T }) : T('◉', { color })
   const done = r.marks.filter(x => x === 'done').length
   const marksIn = (width: number, height: number, isFixed: boolean) => {
     const alt = r.marks.length ? `${done} of ${r.marks.length} steps done` : 'no step list yet'
@@ -80,19 +83,22 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
   } else {
     const room = columns * 8 - 60 - size - (isHalf ? 366 : 0), px = isHalf ? 21 : 17
     isCut = breadth(r.title, px) * 0.9 > room - breadth(r.big, px)
+    const cells = Math.max(10, Math.min(60, Math.floor(columns) - (isHalf ? 72 : 24)))
     const texts = [
       row([
         Box({ ...grow, children: [T(r.title, { size: 'body', weight: 'semibold', color: c.text, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) })] }),
         Box({ flexShrink: 0, children: [T(r.big, { size: 'body', weight: 'bold', color: r.tone, tabular: true })] }),
       ]),
       canSvg ? row([Box({ ...grow, flexDirection: 'column', children: [marksIn(Math.max(120, room - 70), 13, false)] }), Box({ flexShrink: 0, children: [T(inWords(r.pct), { size: 'footnote', weight: 'bold', color: c.text, tabular: true })] })])
-        : T(`${'━'.repeat(Math.round(r.pct * 20))}${'─'.repeat(20 - Math.round(r.pct * 20))} ${inWords(r.pct)}`, { size: 'footnote', color }),
+        : ui.isTerminal ? row([barOf(r.pct, color, cells, { Box, T, c }), T(inWords(r.pct), { weight: 'bold', color: c.text })])
+        : T(`${'━'.repeat(Math.round(r.pct * cells))}${'─'.repeat(cells - Math.round(r.pct * cells))} ${inWords(r.pct)}`, { size: 'footnote', color }),
     ]
     const under = [
       T(r.step || '\u00a0', { size: 'footnote', color: c.text, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
       T(r.latest || '\u00a0', { size: 'footnote', color: latestTone, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
     ]
-    head = isHalf ? row([lantern, col([...texts, ...under], { ...grow, rowGap: 'xs' })]) : col([row([lantern, col(texts, { ...grow, rowGap: 'xs' })]), ...under], { rowGap: 'xs' })
+    if (ui.isTerminal && r.ahead) under.push(T(r.ahead, { color: c.soft, wrap: 'truncate-end' }))
+    head = isHalf || (ui.isTerminal && columns >= 56) ? row([lantern, col([...texts, ...under], { ...grow, rowGap: 'xs' })]) : col([row([lantern, col(texts, { ...grow, rowGap: 'xs' })]), ...under], { rowGap: 'xs' })
   }
   const press = Button({ key: `card-${r.id}`, label: `${r.title}: ${inWords(r.pct)} done, ${r.big}. ${r.step}. Show all of it`, plain: true, onPress: r.press, children: [head] })
   const keys = Box({ flexDirection: 'row', columnGap: 'sm', children: buttons })

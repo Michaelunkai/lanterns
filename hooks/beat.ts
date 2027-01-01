@@ -19,6 +19,11 @@ export type Beat = {
   id: string
   /** The desktop app's id for the session, once known. */
   lid?: string
+  /** It runs in a terminal: the app does not know it. */
+  term?: boolean
+  /** Pinned from the panel, and off the panel until your next message there: for terminal sessions alone. */
+  pin?: boolean
+  away?: number
   /** How many steps its list tool last held, and how many its own file: the longer one is its list. */
   toolN?: number
   fileN?: number

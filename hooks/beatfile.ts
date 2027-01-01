@@ -36,12 +36,14 @@ const copying = new Map<string, Promise<void>>()
 const writing = new Map<string, { now: Promise<boolean>; next?: { text: string; done: Promise<boolean> } }>()
 const MARK = Math.random().toString(36).slice(2, 8)
 
-export const filesUnder = (folder: string) => { root = folder }
+/** Sessions in a terminal keep theirs in a folder of their own, as they keep their own keys in the store. */
+let beatsIn = '/lanterns/beats'
+export const filesUnder = (folder: string, isTerminal = false) => { root = folder; beatsIn = isTerminal ? '/lanterns/beats-cli' : '/lanterns/beats' }
 export const isFiled = (key: string) => root !== '' && OWN.test(key)
 
 const nameOf = (key: string) => key.replace(':', '-').replace(/[^\w-]/g, c => '%' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '.json'
 const keyOf = (name: string) => name.slice(0, -5).replace('-', ':').replace(/%([0-9a-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
-const dirOf = () => root + '/lanterns/beats'
+const dirOf = () => root + beatsIn
 
 // ---- writing ----
 

@@ -14,6 +14,7 @@ import { sumLine } from './ledger'
 import { percentOf } from './percent'
 import { quickBox } from './quick'
 import { race } from './race'
+import { aheadOf, barOf, SIGN, sprite, stepBar, termRace } from './term'
 import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
 import { lineOf, MANY, shareOf } from './rows'
@@ -146,7 +147,7 @@ export type Acts = NavActs & {
   all: (cmd: string) => unknown
 }
 
-const INK = {
+export const INK = {
   dark: { page: '#10121C', card: '#1A1D2B', lift: '#232739', line: '#2C3147', text: '#F3F4FB', soft: '#B4BAD2', faint: '#8A91AE', ask: '#FFC24D', askCard: '#2C2417', askLine: '#6B5222', ok: '#5BDDA2', slow: '#FF9E78', hold: '#AAB5FF', holdCard: '#1B1F3A', holdLine: '#3A4380' },
   light: { page: '#F4F5FA', card: '#FFFFFF', lift: '#ECEEF6', line: '#DCDFEB', text: '#1B1E2C', soft: '#4C5269', faint: '#676D85', ask: '#8A5300', askCard: '#FFF5DF', askLine: '#F0CD85', ok: '#0E7A4B', slow: '#B4441B', hold: '#3F4DB8', holdCard: '#EEF0FF', holdLine: '#C3CAF7' },
 }
@@ -224,24 +225,15 @@ function sansPolls(b: Beat): Beat {
 }
 export function draw(ui: any, m: Model, columns: number, placement: string, acts: Acts): any {
   m = { ...m, beats: m.beats.map(sansPolls) }
-  const { Text, Select } = ui
-  /** Drawn in a terminal: rows are few, and there are no pictures. */
-  const isTerm = ui.isTerminal === true, Svg = isTerm ? undefined : ui.Svg
-  // In a terminal a frame costs two rows of the few there are: a button there is one row with a colour behind it.
-  // Enter sends from a field of one row; in one of several it would only begin a new line, and no button to send is drawn.
-  const Input = !isTerm ? ui.Input : (p: any) => { const { rows: _r, ...q } = p; return ui.Input(q) }
-  const bare = (x: any): any => {
-    if (x?.type !== 'Box' || !x.props?.borderStyle) return x
-    const { borderStyle: _s, borderColor: _c, paddingY: _y, ...p } = x.props
-    return { ...x, props: { ...p, paddingX: 1 } }
-  }
-  const Button = !isTerm ? ui.Button : (p: any) => ui.Button({ ...p, ...(Array.isArray(p.children) ? { children: p.children.map(bare) } : {}) })
+  const { Text, Button, Svg, Input, Select } = ui
   // The app refuses a whole panel for one prop it does not know, and the panel then stays empty. So a Box
   // only ever gets the props the app takes; anything else is left out here.
   const Box = (p: Record<string, unknown>) => { const q: Record<string, unknown> = {}; for (const k of Object.keys(p)) if (BOX.has(k)) q[k] = p[k]; return ui.Box(q) }
   const canPick = typeof Select === 'function'
   const c = INK[m.look]
   const canSvg = typeof Svg === 'function'
+  // A terminal: no pictures, and every row counts.
+  const isTerm = ui.isTerminal === true
   const px = Math.max(260, Math.min(2000, Math.round(columns * 8)))
   const isNarrow = columns < 44
   // A wide panel stands the steps beside the live output, in larger letters, instead of long empty rows.
@@ -262,6 +254,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const empty = (h: number) => canSvg && h > 0 && Svg({ source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 ${h}" width="8" height="${h}"></svg>`, alt: '', width: 8, height: h })
   /** A part that keeps the room it once had, so nothing below it ever moves by itself. */
   const roomy = (key: string, x: any, ahead = 0) => {
+    // A terminal keeps its place by rows, and has none to leave empty.
+    if (isTerm) return x
     const h = x ? tall(x) : 0, { left, cut } = spare(nav.rooms, `${key}|${columns}`, h, m.now, ahead)
     if (cut === 0) return false
     return (x || left > 0) && Box({ key: 'room-' + key, flexDirection: 'column', ...(cut ? { height: cut / ROW, overflow: 'hidden' } : {}), children: [x, empty(left)].filter(Boolean) })
@@ -296,7 +290,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // It goes by the app's id: a session first known from the app alone keeps its place once its own record is there.
   const spotId = (s: Seen) => s.b.lid ?? s.b.id
   const spots = settle(nav.places, seen.map(s => ({ id: spotId(s), startedAt: s.b.startedAt, group: childrenOf(s.b.id).some(x => x.mood === 'ask') ? 'ask' as const : groupOf(s.mood, isStuck(s.b)) })), m.now, nav.pressedAt)
-  seen.sort((x, y) => spots.get(spotId(x))!.place - spots.get(spotId(y))!.place)
+  // In the few rows of a terminal the ones at rest stand behind those with something going on.
+  const isStill = (s: Seen) => isTerm && (s.mood === 'rest' || s.mood === 'done') ? 1 : 0
+  seen.sort((x, y) => isStill(x) - isStill(y) || spots.get(spotId(x))!.place - spots.get(spotId(y))!.place)
 
   const busy = seen.filter(s => s.mood === 'work' || s.mood === 'ask')
   // Only a clock that runs has a finish time: one that waits for you or is paused stands still.
@@ -349,11 +345,11 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const top = row(
     [
       // With room for it, all of this stands in one line, and the sessions begin higher up.
-      (isDrawn ? row : col)([
+      (isDrawn || isTerm ? row : col)([
         T(headline, { color: c.text, size: 'heading', weight: 'bold', tabular: true }),
         T(sub, { size: 'footnote', tabular: true }),
-        row([asks > 0 && chip(`${asks} ${asks === 1 ? 'needs' : 'need'} you`, '#FFB224', 'ask'), works > 0 && chip(`${works} working`, SPIRITS[0]!.b, 'work'), waiting > 0 && chip(`${waiting} waiting on a job`, '#6FE3E1', 'wait'), helds > 0 && chip(`${helds} paused`, '#8C9BFF', 'hold')], { columnGap: 'md', ...(isDrawn ? {} : { flexWrap: 'wrap', marginTop: 'xs' }) }),
-      ], { flexGrow: 1, flexShrink: 1, ...(isDrawn ? { columnGap: 'lg' } : {}) }),
+        row([asks > 0 && chip(`${asks} ${asks === 1 ? 'needs' : 'need'} you`, '#FFB224', 'ask'), works > 0 && chip(`${works} working`, SPIRITS[0]!.b, 'work'), waiting > 0 && chip(`${waiting} waiting on a job`, '#6FE3E1', 'wait'), helds > 0 && chip(`${helds} paused`, '#8C9BFF', 'hold')], { columnGap: 'md', ...(isDrawn || isTerm ? {} : { flexWrap: 'wrap', marginTop: 'xs' }) }),
+      ], { flexGrow: 1, flexShrink: 1, ...(isDrawn ? { columnGap: 'lg' } : isTerm ? { columnGap: 2, flexWrap: 'wrap' } : {}) }),
       Box({ flexShrink: 0, children: [pill('look', m.look === 'dark' ? 'Light' : 'Dark', acts.look)] }),
     ],
     { alignItems: 'flex-start' },
@@ -364,7 +360,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const ink = kind === 'run' ? '#06331F' : '#10164A'
     return Button({
       key, label, plain: true, onPress,
-      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: kind === 'run' ? '#4FDDA0' : '#A3B0FF', borderStyle: 'round', borderColor: kind === 'run' ? '#7CF0BE' : '#C3CCFF', paddingX: 'lg', paddingY: 'sm', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: isDrawn ? letter : 18, height: isDrawn ? letter : 18 }), L(label, { mid: true, color: ink, size: 'body', weight: 'bold' })].filter(Boolean) })],
+      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: kind === 'run' ? '#4FDDA0' : '#A3B0FF', borderStyle: 'round', borderColor: kind === 'run' ? '#7CF0BE' : '#C3CCFF', paddingX: 'lg', paddingY: 'sm', children: [isTerm && N(SIGN[kind]!, { color: ink, weight: 'bold' }), canSvg && Svg({ source: glyph(kind, ink), alt: '', width: isDrawn ? letter : 18, height: isDrawn ? letter : 18 }), L(label, { mid: true, color: ink, size: 'body', weight: 'bold' })].filter(Boolean) })],
     })
   }
   // Both stand there whenever each has something to act on: one running session is enough for Pause all, one paused for Resume all.
@@ -375,16 +371,16 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
 
   const wideBox = (key: string, label: string, text: string, press: (() => void) | undefined) =>
     Button({ key, label, plain: true, onPress: press ?? (() => {}), children: [
-      Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [canSvg && Svg({ source: glyph('box', press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint), alt: '', width: mark, height: mark }), press_(text, press ? c.text : c.faint, 'semibold')].filter(Boolean) }),
+      Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [isTerm && N(SIGN.box!, { color: press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint }), canSvg && Svg({ source: glyph('box', press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint), alt: '', width: mark, height: mark }), press_(text, press ? c.text : c.faint, 'semibold')].filter(Boolean) }),
     ] })
 
   // Your own commands for every session. The first press only arms them.
   const wide = (cmd: string, kind: 'hand' | 'off', color: string) => {
     const isArmed = m.armed === cmd
     const ink = isArmed ? '#2B1A00' : color
-    return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
+    return Box({ ...(isTerm ? { flexShrink: 0 } : { flexGrow: 1, flexShrink: 1, minWidth: 0 }), flexDirection: 'column', children: [Button({
       key: 'all-' + cmd, label: isArmed ? `Your /${cmd} command is running` : `${cmd}: runs your /${cmd} command`, plain: true, onPress: () => acts.all(cmd),
-      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: mark, height: mark }), press_(isArmed ? (isNarrow ? 'Running' : `${cmd}: running`) : cmd, isArmed ? ink : c.text, 'semibold')].filter(Boolean) })],
+      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [isTerm && N(SIGN[kind]!, { color: ink }), canSvg && Svg({ source: glyph(kind, ink), alt: '', width: mark, height: mark }), press_(isArmed ? (isNarrow ? 'Running' : `${cmd}: running`) : cmd, isArmed ? ink : c.text, 'semibold')].filter(Boolean) })],
     })] })
   }
   const commands = Box({ flexDirection: 'row', columnGap: 'sm', children: [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')] })
@@ -451,14 +447,15 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const total = sum.of > 0 && row([
     T(`${nice(sum.of)} ${sum.of === 1 ? 'step' : 'steps'}${isWide ? ' in all' : ''}: ${nice(sum.done)} done, ${nice(sum.now)} under way, ${nice(sum.open)} open`, { size: 'footnote', color: c.text, weight: 'semibold', tabular: true, ...(isDrawn ? { room: Math.floor(columns * 8 * 0.6) } : {}) }),
     canSvg && !isNarrow && Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Svg({ source: gauge(sum.done / sum.of, c.ok, m.look, Math.round(px / 3)), alt: `${Math.floor((sum.done / sum.of) * 100)}% of all steps done` })] }),
+    isTerm && !isNarrow && barOf(sum.done / sum.of, c.ok, Math.min(30, columns - 50), { Box, T: N, c }),
   ], { columnGap: 'md' })
   const placed = arrange(seen, m.moves.view, m.moves.ranks, m.moves.isPinned)
   const kit = { ui: { ...ui, Box }, T, row, col, pill, c }
 
   // ---- who finishes when ----
-  const sky = isMany ? undefined : race(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T: N, c, look: m.look, columns, now: m.now })
+  const sky = isMany ? undefined : (isTerm ? (l: any[], k: any) => termRace(l, columns, m.now, k) : race)(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T: N, c, look: m.look, columns, now: m.now })
 
-  const crew = (b?: Beat) => crewBar(m.crew, b, seen.map(s => s.b), acts.crew, { Box, Button, Svg: canSvg ? Svg : undefined, L, row, c, look: m.look, now: m.now, stale: STALE, isNarrow, letter: isDrawn ? letter : 18 })
+  const crew = (b?: Beat) => crewBar(m.crew, b, seen.map(s => s.b), acts.crew, { Box, Button, Svg: canSvg ? Svg : undefined, L, row: isTerm ? (l: any[], { borderStyle: _s, borderColor: _c, backgroundColor: _b, paddingX: _x, paddingY: _y, ...p }: any = {}) => row(l, p) : row, c, look: m.look, now: m.now, stale: STALE, isNarrow, letter: isDrawn ? letter : 18 })
 
   // ---- one session ----
   /** `cols`: the room it has, less where it stands under another. */
@@ -561,7 +558,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       children: [
         col([
           row([
-            canSvg ? Svg({ source: figure(s.kind, mood, s.pct, m.look, size), alt: `${SPIRITS[s.kind]!.name}, ${Math.round(s.pct * 100)}% done`, width: size, height: size }) : T('◉', { color }),
+            canSvg ? Svg({ source: figure(s.kind, mood, s.pct, m.look, size), alt: `${SPIRITS[s.kind]!.name}, ${Math.round(s.pct * 100)}% done`, width: size, height: size }) : isTerm && !isNarrow ? sprite(s.kind, mood, { Box, T: N }) : T('◉', { color }),
             col([
               L(b.title, { room: beside, color: c.text, size: 'body', weight: 'semibold', ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
               // A narrow panel has no room for a third column, so the time stands under the title.
@@ -573,7 +570,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           ], { columnGap: 'md' }),
           // Few steps carry their minutes. Many are marks alone, as many as fit one line. Opened, the marks stand under this button, where each can say its step.
           marks.length > 0 && canSvg && !isOpen && Svg({ source: marks.length <= Math.floor((cols * 8 - 40) / 60) ? segments(marks, part, color, m.look, cols * 8 - 60, times) : strip(marks, color, m.look, cols * 8 - 60, isDrawn ? 18 : 12), alt: `${s.done} of ${s.total + added.length} steps done` }),
-          marks.length > 0 && !canSvg && T(`${'━'.repeat(s.done)}${'─'.repeat(s.total + added.length - s.done)} ${s.done}/${s.total + added.length}`, { color }),
+          marks.length > 0 && isTerm && row([stepBar(marks, color, Math.min(80, cols - 18), { Box, T: N, c }), N(`${s.done}/${s.total + added.length}`, { color: c.text })]),
+          marks.length > 0 && !canSvg && !isTerm && T(`${'━'.repeat(s.done)}${'─'.repeat(s.total + added.length - s.done)} ${s.done}/${s.total + added.length}`, { color }),
         ], { rowGap: 'sm' }),
       ],
     })
@@ -585,7 +583,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const tone = press === undefined ? c.faint : isRun ? ink : kind === 'hand' ? (m.look === 'dark' ? '#6FE3E1' : '#0C7C80') : kind === 'box' ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : m.look === 'dark' ? '#AAB5FF' : '#3F4DB8'
       return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
         key, label, plain: true, onPress: press ?? (() => {}),
-        children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isRun ? (m.look === 'dark' ? '#4FDDA0' : '#0E7A4B') : c.lift, borderStyle: 'round', borderColor: isRun ? (m.look === 'dark' ? '#7CF0BE' : '#0E7A4B') : c.line, paddingX: 'md', paddingY: 'xs', children: [canSvg && Svg({ source: glyph(kind, tone), alt: '', width: mark, height: mark }), press_(text, ink, 'semibold', isMany && !isOpen)].filter(Boolean) })],
+        children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isRun ? (m.look === 'dark' ? '#4FDDA0' : '#0E7A4B') : c.lift, borderStyle: 'round', borderColor: isRun ? (m.look === 'dark' ? '#7CF0BE' : '#0E7A4B') : c.line, paddingX: 'md', paddingY: 'xs', children: [isTerm && N(SIGN[kind]!, { color: tone }), canSvg && Svg({ source: glyph(kind, tone), alt: '', width: mark, height: mark }), press_(text, ink, 'semibold', isMany && !isOpen)].filter(Boolean) })],
       })] })
     }
     const isHanding = isAsked ? m.now - unheard!.at <= 15_000 : hand?.state === 'waiting' || hand?.state === 'running'
@@ -857,7 +855,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const lined = lineOf({
         id: b.id, title: b.title, kind: s.kind, mood, pct: s.pct, big, small: isAsk && wanting.length > 0 ? 'press to answer' : more || small || '',
         tone: staleFor(b, m.now) !== undefined ? c.faint : isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : c.text,
-        step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${stepLine || where.word}` : stepLine || where.word, marks, latest: latest!, latestTone,
+        step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${stepLine || where.word}` : stepLine || where.word, marks, latest: latest!, latestTone, ...(isTerm ? { ahead: aheadOf(b.steps, added.length) } : {}),
         press: () => acts.toggle(b.id),
       }, [archive, handoff, toggle], { ui, T: N, L, c, look: m.look, columns, letter, canSvg, share })
       const below = [...wanting.map(ask), ...told, extra].filter(Boolean)
@@ -974,6 +972,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     return col([
       row([T(names[l.kind]!, { size: 'caption', weight: 'semibold', color: c.text }), T(isAnew ? '' : `${used}% used, ${Math.max(0, 100 - used)}% left`, { size: 'caption', color: used >= 85 ? c.slow : c.text, tabular: true })], { justifyContent: 'space-between' }),
       canSvg && Svg({ source: gauge(isAnew ? 0 : l.pct / 100, used >= 85 ? '#F5794E' : SPIRITS[4]!.b, m.look, Math.round(isNarrow ? px - 40 : px / 2 - 40)), alt: `${used}% used` }),
+      isTerm && barOf(isAnew ? 0 : l.pct / 100, used >= 85 ? '#F5794E' : SPIRITS[4]!.b, isNarrow ? columns - 8 : Math.floor(columns / 2) - 6, { Box, T: N, c }),
       note !== '' && T(note, { size: 'caption', color: c.faint, tabular: true }),
     ], { flexGrow: 1, flexShrink: 1, minWidth: 0, rowGap: 'xs' })
   })
@@ -1017,7 +1016,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const cellOf = (x: any, width: string) => x && Box({ flexGrow: 1, flexShrink: 1, width, minWidth: 0, flexDirection: 'column', children: [x] })
   const pairs = (l: any[], n: number) => Array.from({ length: Math.ceil(l.length / n) }, (_, i) => Box({ flexDirection: 'row', columnGap: 'sm', children: l.slice(i * n, i * n + n).map(x => cellOf(x, `${Math.floor(100 / n)}%`)) }))
   // Everything for all sessions, in as few rows as there is room for: the sessions come first.
-  const forAll = isDrawn
+  const forAll = isTerm
+    ? [row([holdAll, runAll, wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F'), clearing, cleaning].filter(Boolean).map(x => Box({ flexShrink: 0, children: [x] })), { columnGap: 1, flexWrap: 'wrap' })]
+    : isDrawn
     ? [Box({ flexDirection: 'row', columnGap: 'sm', children: [allButton && Box({ flexGrow: 3, flexShrink: 1, width: '40%', minWidth: 0, flexDirection: 'column', children: [allButton] }), Box({ flexGrow: 2, flexShrink: 1, width: '25%', minWidth: 0, flexDirection: 'column', children: [commands] }), Box({ flexGrow: 2, flexShrink: 1, width: '30%', minWidth: 0, flexDirection: 'column', children: pairs([clearing, cleaning], 2) })].filter(Boolean) })]
     : isWide ? [allButton, Box({ flexDirection: 'row', columnGap: 'sm', children: [cellOf(commands, '40%'), cellOf(pairs([clearing, cleaning], 2)[0], '60%')] })]
     : isNarrow ? [allButton, commands, clearing, cleaning] : [allButton, commands, ...pairs([clearing, cleaning], 2)]
@@ -1062,7 +1063,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     children: [
       sec('demo', [m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' })]),
       sec('news', [m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] })]),
-      sec('top', [top, total, spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
+      sec('top', [top, total, !isTerm && spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
       sec('quick', [roomy('quick', quick)]),
       sec('said', [roomy('said', said)]),
       sec('lost', [roomy('lost', lost)]),
@@ -1073,6 +1074,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       sec('list', isMany ? GROUPS.map(groupBox) : placed.cards.map(one), { rowGap: isMany && isDrawn ? 'xs' : 'sm' }),
       sec('day', [dayBox({ T, col, pill, c }, m.day, m.open, acts.toggle)]),
       isMany && seen.length >= 8 && Box({ key: 'sec-up', flexDirection: 'row', justifyContent: 'center', children: [pill('to-top', 'Back to the top', () => acts.show('sec-top'))] }),
+      isTerm && sec('spent', [spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now)]),
       sec('limits', [meters]),
       // What is set once stands under the sessions, folded into one line each.
       drawer('queue', 'Queue', lineWords, () => [queue], m.line?.isOn ? c.ok : c.soft),

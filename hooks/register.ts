@@ -6,7 +6,7 @@
 // makes plans the steps of a demand you add, beside the session. Both have a switch.
 import type { Register } from 'claude-code'
 import { copied, filedBeats, filesUnder, isPoked, poke } from './beatfile'
-import { drop, jam, keysIn, put, putOwn, take } from './store'
+import { drop, isInTerminal, jam, keysIn, put, putOwn, take } from './store'
 import { fresher, overlaid } from './fresh'
 import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due, floored } from './due'
@@ -28,6 +28,9 @@ import { sigOf } from './sig'
 import { even, shownOf, truthOf } from './even'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
+import { band, ROOMY } from './band'
+import { terminalUi } from './term'
+import { newTab, tabsForAll, toFront, wish2Key, type Wish2 } from './terminal'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
 import { runOf, topsOf, type Run } from './groups'
 import { bareCmd, kidName } from './kids'
@@ -93,6 +96,14 @@ let demoSince = 0
 /** Not the panel's or another mod's own question to the app (its id begins toolu_plugin_): only these are the session's work. */
 const isSessionCall = (e: any) => !!e.tool_use_id && !String(e.tool_use_id).startsWith('toolu_plugin_')
 let isShown = false
+/** This session lives in a terminal: the app does not know it and answers none of its questions. */
+let isTerm = false
+/** The strip above the prompt is drawn here, and when it last was. */
+let bandAt = 0
+let isBand = true
+const isOnBand = (now: number) => isTerm && isBand && now - bandAt < 30_000
+/** A question to the app. It answers for its own sessions alone, so in a terminal there is nothing to ask it. */
+const appCall = ($: any, call: { tool: string } & Record<string, unknown>): Promise<any> => (isTerm ? Promise.resolve({ deny: 'the desktop app does not run this session' }) : $.tool.call(call))
 /** Messages nobody typed: dropped while a session is paused. */
 const AUTOMATIC = new Set(['task-notification', 'scheduled-trigger', 'auto-continuation'])
 const heeded = newHeed()
@@ -489,7 +500,7 @@ async function askFace($: any, now: number, cols: number, place: string) {
   if (!isStale || !me || !isNewer(onDisk, VERSION)) return void (face = undefined)
   if (now - wishAt > 3000) {
     wishAt = now
-    void put($, wishKey(me.id), { at: now, ver: VERSION, cols, place, open, opens: [...nav.cards], lid: me.lid } satisfies Wish).catch((err: unknown) => log($, 'wish: ' + String(err)))
+    void put($, wishKey(me.id), { at: now, ver: VERSION, cols, place, open, opens: [...nav.cards], lid: me.lid, ...(isTerm ? { isTerm } : {}) } satisfies Wish).catch((err: unknown) => log($, 'wish: ' + String(err)))
   }
   // The drawing comes as a file of its own. In the shared store, rewritten whole at every change, drawings for
   // several sessions were most of its size and of its traffic.
@@ -544,7 +555,7 @@ async function paint($: any, now: number) {
       const its = navs.get(sid) ?? newNav(nav)
       its.cards = new Set(w.opens ?? (w.open ? [w.open] : []))
       navs.set(sid, its)
-      const tree = draw(ui, { ...modelNow(now), open: w.open, self: sid, nav: its }, w.cols, w.place, actsFor($, its, true))
+      const tree = draw(w.isTerm ? terminalUi(ui) : ui, { ...modelNow(now), open: w.open, self: sid, nav: its }, w.cols, w.place, actsFor($, its, true))
       const json = JSON.stringify(tree)
       eased.set(sid, { on, open: w.open, json, at: now })
       // Seconds tick in it, so it changes all the time: every other second is enough, and at once after a press.
@@ -846,12 +857,14 @@ async function addLimits($: any, heard: Limit[]) {
 }
 /** Asks the app for the figure it shows itself. One open panel does it for all, whichever comes first. */
 async function askLimits($: any, now: number) {
+  // In a terminal the answers carry it; the turn to ask the app is left to a desktop session.
+  if (isTerm) return
   const c = await take($, 'limask', { isVersioned: true })
   const a = c?.value as Asking | undefined
   asking = a
   if (a && now < a.next && !isTurned(limits, a, now) && !isOvertaken(a, await take($, 'limheard'), now)) return
   if ((await put($, 'limask', { pace: 0, ...a, at: now, next: now + TURN }, { ifVersion: c?.version ?? 0 }))?.isSet === false) return
-  const r = await $.tool.call({ tool: APP + 'get_usage' }).catch((err: unknown) => ({ deny: String(err) }))
+  const r = await appCall($, { tool: APP + 'get_usage' }).catch((err: unknown) => ({ deny: String(err) }))
   const t = await $.clock.now()
   const heard = r?.deny || r?.isError ? [] : fromApp(jsonIn(r, '{'), t)
   await addLimits($, heard)
@@ -943,7 +956,7 @@ const deskOf = ($: any): Desk => ({
   holdFar: async b => holdFar($, b, await $.clock.now(), 'line'), runFar: b => runFar($, b),
 })
 async function dirOfQueue($: any): Promise<string> {
-  return (await rootOfConfig($)) + '/lanterns/queue'
+  return (await rootOfConfig($)) + '/lanterns/queue' + ((await isInTerminal($)) ? '-cli' : '')
 }
 /** The queue as your presses make it, drawn until its file says the same. */
 let lineGuess: Line | undefined
@@ -1145,9 +1158,9 @@ async function commandFile($: any, name: string): Promise<string | undefined> {
 }
 /** What goes beside /handoff here: the title the app shows right now, and demands still on their way. */
 async function selfNote($: any): Promise<string> {
-  const own = jsonIn(await $.tool.call({ tool: APP + 'get_session', session_id: 'self' }).catch(() => undefined), '{')
+  const own = jsonIn(await appCall($, { tool: APP + 'get_session', session_id: 'self' }).catch(() => undefined), '{')
   const ledger = await ledgerNote($, await rootOfConfig($).catch(() => ''), me?.id ?? '', me?.steps).catch(() => '')
-  return [handoffNote(realTitle(own?.title), unsaid(demands.get(me?.id ?? '') ?? [])), ledger].filter(Boolean).join('\n')
+  return [handoffNote(realTitle(own?.title ?? (isTerm ? me?.title : undefined)), unsaid(demands.get(me?.id ?? '') ?? [])), ledger].filter(Boolean).join('\n')
 }
 
 /** This session has begun a handoff, whoever asked for it: a button, your typing, or /alloff from another session. */
@@ -1158,9 +1171,11 @@ async function stopJobs($: any) {
     if (!r?.deny) await jobOver($, id).catch(() => undefined)
   }
 }
+let toldAllAt = 0
 async function handing($: any, isForAll: boolean) {
   const at = await $.clock.now()
   if (isForAll) await put($, 'alloff', at)
+  if (isForAll && isTerm && at - toldAllAt > 60_000) { toldAllAt = at; await readBeats($).catch(() => undefined); for (const b of beats) if (b.id !== me?.id && isLive(b, at) && !b.handoff) void pressHandoff($, b).catch((err: unknown) => log($, 'alloff: ' + String(err))) }
   if (!me) return
   void stopJobs($).catch((err: unknown) => log($, 'jobs at hand-off: ' + String(err)))
   if (turnId === undefined) {
@@ -1206,6 +1221,7 @@ async function runHere($: any, cmd: string) {
   if (armed?.name === cmd && now - armed.at < 3000) return
   armed = { name: cmd, at: now }
   if (demoSince > 0) return say(`This is sample data, so /${cmd} did not run.`)
+  if (isTerm) return allInTerminals($, cmd)
   say(`/${cmd} is starting.`)
   const name = await locate($, cmd)
   if (!name) return say(`There is no /${cmd} command on this computer, so nothing was sent.`, true)
@@ -1367,6 +1383,7 @@ async function obey($: any) {
     await save($)
   }
   if (me.want && !me.want.isTold && !isHeld) await takeOn($)
+  if (isTerm) await grant($)
   await feed($)
   const key = 'p:' + me.id
   const held = await take($, key, { isVersioned: true })
@@ -1393,12 +1410,109 @@ async function obey($: any) {
   await bringBack($, await $.clock.now())
 }
 
+// ---------- a session in a terminal ----------
+
+let namedAt = 0
+let titledSize = -1
+/** The name the terminal itself shows for this session: the one you gave with /rename, else the one Claude Code found. */
+async function readTitle($: any) {
+  if (!me || (await $.clock.now()) - namedAt < 60_000) return
+  const path = slash(String((await $.session.info().catch(() => undefined))?.transcriptPath ?? ''))
+  const size = path === '' ? 0 : Number((await $.fs.stat(path).catch(() => undefined))?.size ?? 0)
+  if (size === 0 || size === titledSize) return
+  titledSize = size
+  const part = 300_000, text = String(await $.fs.read(path, { offset: Math.max(0, size - part), length: part }))
+  const last = (key: string) => { const all = [...text.matchAll(new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`, 'g'))].pop(); try { return all ? String(JSON.parse(all[1]!)).trim() : '' } catch { return '' } }
+  const title = last('customTitle') || last('aiTitle')
+  if (title && title !== me.title) { me.title = title.slice(0, 200); await save($) }
+}
+/** handall and alloff in a terminal: for terminal sessions alone. */
+async function allInTerminals($: any, cmd: string) {
+  if (cmd === 'handall') {
+    if (isHanding_) return
+    isHanding_ = true
+    await tell($, 'handall: opening your saved hand-offs, each in a terminal tab.')
+    $.ui.invalidate('ui.render')
+    try { const r = await tabsForAll($, await rootOfConfig($), me?.cwd ?? '.'); await tell($, r.text, r.isBad) } finally { isHanding_ = false; armed = undefined; $.ui.invalidate('ui.render') }
+    return
+  }
+  const now = await $.clock.now()
+  const list = [...beats.filter(b => b.id !== me?.id && isLive(b, now) && !b.handoff), ...(me ? [me] : [])]
+  await tell($, `alloff: ${list.length} terminal ${list.length === 1 ? 'session hands' : 'sessions hand'} off now. No desktop session is touched.`)
+  await Promise.all(list.map(b => pressHandoff($, b)))
+}
+/** Carries out what a panel asked of this terminal session: its name, its pin, or to leave the panel. */
+async function grant($: any) {
+  if (!me) return
+  const c = await take($, wish2Key(me.id), { isVersioned: true }), w = c?.value as Wish2 | undefined
+  if (!w || (await drop($, wish2Key(me.id), { ifVersion: c.version }))?.isDeleted === false) return
+  if (w.pin !== undefined) me.pin = w.pin || undefined
+  if (w.title) {
+    me.title = w.title
+    namedAt = await $.clock.now()
+    // Its own name, as /rename gives it. While it replies that waits, and the panel has the name already.
+    void $.command.run({ command: 'rename', args: w.title }).catch((err: unknown) => log($, 'rename: ' + String(err)))
+  }
+  if (w.away === false) me.away = undefined
+  if (w.away && (await $.clock.now()) - w.at < 20_000) {
+    // First of all the mark: what ends below sends its notice at once, and that must start nothing.
+    me.away = await $.clock.now()
+    me.go = undefined
+    me.next = undefined
+    await stopReply($)
+    await stopJobs($)
+    for (const a of ((await $.agent.list().catch(() => [])) as any[]).filter(a => a.status === 'running')) await $.tool.call({ tool: 'TaskStop', task_id: a.id }).catch(() => undefined)
+    me.state = 'rest'
+    me.ask = undefined
+  }
+  await save($)
+}
+/** Leaves a wish for a terminal session and waits until it has taken it. Why not, or nothing. */
+async function wishOf($: any, b: Beat, w: Omit<Wish2, 'at'>): Promise<string | undefined> {
+  const at = await $.clock.now(), key = wish2Key(b.id)
+  const old = (await take($, key)) as Wish2 | undefined
+  await put($, key, { ...(old && at - old.at < 20_000 ? old : {}), ...w, at } satisfies Wish2)
+  if (b.id === me?.id) { await grant($); return undefined }
+  for (let i = 0; i < 40; i++) { await $.clock.sleep(250); if (((await take($, key)) as Wish2 | undefined)?.at !== at) return undefined }
+  await drop($, key)
+  return 'it does not answer'
+}
+/** Archive on a terminal session: what runs in it is stopped and its card goes. It comes back with your next message there. */
+/** The terminal sessions in which nothing runs, as the all button takes them: none that is paused, asks or has been put away. */
+const idleTerms = (now: number): Beat[] => [...beats.filter(b => b.id !== me?.id), ...(me ? [me] : [])].filter(b => now - b.at <= STALE && b.away === undefined && !isLive(b, now) && !b.hold && !b.isCut && b.state !== 'ask' && b.under === undefined && !needs.has(b.id) && orders.get(b.id)?.want !== 'pause' && !(demands.get(b.id) ?? []).some(d => isDue(d, now)))
+async function sweepTerms($: any) {
+  const now = await $.clock.now(), list = idleTerms(now)
+  if (list.length === 0) return tell($, 'Every terminal session is at work, paused or waits for you, so none was put away.')
+  sweeping = { done: 0, of: list.length }
+  $.ui.invalidate('ui.render')
+  const gone: Undo['list'] = []
+  try {
+    await Promise.all(list.map(async b => { if ((await wishOf($, b, { away: true })) === undefined) gone.push({ lid: b.id, title: b.title }); if (sweeping) sweeping.done++; $.ui.invalidate('ui.render') }))
+    if (gone.length) await noteUndo($, gone, await $.clock.now())
+    await tell($, `${gone.length} idle terminal ${gone.length === 1 ? 'session is' : 'sessions are'} off the panel. Each terminal stays open, and your next message there brings its card back.${gone.length < list.length ? ` ${list.length - gone.length} did not answer.` : ''}`, gone.length < list.length)
+  } finally { sweeping = undefined; readAt = 0; $.ui.invalidate('ui.render') }
+}
+async function putAway($: any, b: Beat) {
+  if (archiving.has(b.id)) return
+  archiving.set(b.id, await $.clock.now())
+  $.ui.invalidate('ui.render')
+  try {
+    const no = await wishOf($, b, { away: true })
+    if (no === undefined) await noteUndo($, [{ lid: b.id, title: b.title }], await $.clock.now())
+    await tell($, no === undefined ? `"${b.title}" is stopped and off the panel. Its terminal stays open, and your next message there brings the card back.` : `"${b.title}" was not put away: ${no}. Close it in its terminal.`, no !== undefined)
+  } finally {
+    archiving.delete(b.id)
+    readAt = 0
+    $.ui.invalidate('ui.render')
+  }
+}
+
 // ---------- archive ----------
 
 const LIVE = /live work|still (running|working)|is running|busy|remote control|queued|background/i
 /** Archives one session through the app. Returns why not, or undefined once it is done. */
 async function archiveFar($: any, lid: string): Promise<string | undefined> {
-  const r = await $.tool.call({ tool: APP + 'archive_session', session_id: lid, reason: 'Archived from the Lanterns panel' }).catch((err: unknown) => ({ deny: String(err) }))
+  const r = await appCall($, { tool: APP + 'archive_session', session_id: lid, reason: 'Archived from the Lanterns panel' }).catch((err: unknown) => ({ deny: String(err) }))
   const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
   return no === undefined || /already archived/i.test(String(no)) ? undefined : String(no).replace(/\s+/g, ' ').slice(0, 160)
 }
@@ -1413,6 +1527,7 @@ const isLive = (b: Beat, now: number) => now - b.at <= STALE && (b.state === 'wo
 async function pressArchive($: any, b: Beat) {
   if (demoSince > 0) return tell($, 'This is sample data, so nothing was archived.')
   if (archiving.has(b.id)) return
+  if (b.term) return putAway($, b)
   const at = await $.clock.now()
   if (!b.lid) return tell($, `"${b.title}" has no link to the app yet, so it was not archived. Try again in a few seconds.`, true)
   const lid = b.lid
@@ -1444,7 +1559,7 @@ async function pressArchive($: any, b: Beat) {
     let no = await archiveFar($, lid)
     // Your press on its own card means this one, pinned or not: the pin is taken off and it goes.
     if (no !== undefined && /pinned/i.test(no)) {
-      await $.tool.call({ tool: 'mcp__ccd_sidebar__set_pinned', session_id: lid, pinned: false }).catch((err: unknown) => log($, 'unpin: ' + String(err)))
+      await appCall($, { tool: 'mcp__ccd_sidebar__set_pinned', session_id: lid, pinned: false }).catch((err: unknown) => log($, 'unpin: ' + String(err)))
       no = await archiveFar($, lid)
     }
     for (let i = 0; i < 40 && no !== undefined && LIVE.test(no); i++) {
@@ -1468,7 +1583,7 @@ function standOf(lid: string, cwd: string, w: { beats: Beat[]; orders: Map<strin
   if (w.holds.has(lid)) return 'paused'
   let out: Stand = 'idle'
   // One that does not know its own id yet is matched by its folder, on the safe side.
-  for (const b of w.beats.filter(b => b.lid === lid || (!b.lid && b.cwd !== undefined && slash(b.cwd).toLowerCase() === slash(cwd).toLowerCase()))) {
+  for (const b of w.beats.filter(b => b.lid === lid || (!b.lid && !b.term && b.cwd !== undefined && slash(b.cwd).toLowerCase() === slash(cwd).toLowerCase()))) {
     if (isLive(b, now) || w.demands.some(d => d.sid === b.id && isDue(d, now))) return 'running'
     if (b.hold || w.orders.get(b.id)?.want === 'pause' || b.isCut || (now - b.at > STALE && b.isMid && !b.handoff)) out = 'paused'
     else if (b.state === 'ask' || w.needs.has(b.id)) out = 'asks'
@@ -1500,12 +1615,13 @@ async function records($: any) {
   }
 }
 async function askApp($: any, tool: string, args: Record<string, unknown>): Promise<string> {
-  return $.tool.call({ tool: APP + tool, ...args }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err))
+  return appCall($, { tool: APP + tool, ...args }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err))
 }
 /** Archives every session in which nothing runs. A running one, a paused one and one that waits for you stay, and so does one that cannot be read. */
 async function sweep($: any, isTrial = false) {
   if (sweeping) return
   if (demoSince > 0) return tell($, 'This is sample data, so nothing was archived.')
+  if (isTerm) return sweepTerms($)
   const at = await $.clock.now()
   sweeping = { done: 0, of: idleCount(at) }
   $.ui.invalidate('ui.render')
@@ -1551,7 +1667,7 @@ async function sweep($: any, isTrial = false) {
         took.push((await $.clock.now()) - t0)
         // Not running means it goes, pinned or not: the pin is taken off and it is tried once more.
         if (no !== undefined && /pinned/i.test(no)) {
-          await $.tool.call({ tool: 'mcp__ccd_sidebar__set_pinned', session_id: r.lid, pinned: false }).catch((err: unknown) => log($, 'unpin: ' + String(err)))
+          await appCall($, { tool: 'mcp__ccd_sidebar__set_pinned', session_id: r.lid, pinned: false }).catch((err: unknown) => log($, 'unpin: ' + String(err)))
           no = await archiveFar($, r.lid)
         }
         if (no === undefined) {
@@ -1596,6 +1712,7 @@ async function sweep($: any, isTrial = false) {
 let sweptIn: { ms: number; n: number; each: number } | undefined
 /** How many sessions the button would archive, as far as is known now. */
 function idleCount(now: number): number {
+  if (isTerm) return idleTerms(now).length
   const w = { beats, orders, holds, demands: [...demands.values()].flat(), needs: new Set(needs.keys()) }
   const isOwn = me?.lid !== undefined && turnId === undefined && !isHeld && me.state !== 'ask' && jobs.size === 0 && helpers.size === 0 && !(me.wakes ?? 0) && !me.isCut
   return (rows ?? []).filter(r => r.lid !== me?.lid && !isAtWork(r) && standOf(r.lid, r.cwd, w, now) === 'idle').length + (isOwn ? 1 : 0)
@@ -1603,6 +1720,15 @@ function idleCount(now: number): number {
 /** Brings back what the last press archived. One that was stopped for it comes back paused. */
 async function pressUndo($: any) {
   if (isUndoing) return
+  if (isTerm) {
+    const u = (await take($, 'undo')) as Undo | undefined
+    if (!u) return
+    await drop($, 'undo')
+    undo = undefined
+    for (const x of u.list) { const b = x.lid === me?.id ? me : beats.find(b => b.id === x.lid); if (b) await wishOf($, b, { away: false }) }
+    readAt = 0
+    return tell($, u.list.length === 1 ? `"${u.list[0]!.title}" is on the panel again.` : `${u.list.length} sessions are on the panel again.`)
+  }
   isUndoing = true
   if (undo) await tell($, `Bringing back ${undo.list.length === 1 ? `"${undo.list[0]!.title}"` : `${undo.list.length} sessions`}.`)
   const u = undo ?? ((await take($, 'undo').catch(() => undefined)) as Undo | undefined)
@@ -1614,7 +1740,7 @@ async function pressUndo($: any) {
     const queue = [...u.list]
     await Promise.all(Array.from({ length: 6 }, async () => {
       for (let x = queue.shift(); x; x = queue.shift()) {
-        const r = await $.tool.call({ tool: APP + 'unarchive_session', session_id: x.lid }).catch((err: unknown) => ({ deny: String(err) }))
+        const r = await appCall($, { tool: APP + 'unarchive_session', session_id: x.lid }).catch((err: unknown) => ({ deny: String(err) }))
         const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
         if (no !== undefined) { why = String(no).slice(0, 120); bad.push(x); continue }
         verdicts.delete(x.lid)
@@ -1638,7 +1764,7 @@ async function setByApp($: any, lid: string, what: 'model' | 'effort', value: st
   let no: string | undefined
   // The app names the level one way or another; only a complaint about the name itself is tried again.
   for (const key of what === 'model' ? ['model'] : ['effort', 'effort_level', 'level']) {
-    const r = await $.tool.call({ tool: `${APP}set_session_${what}`, session_id: lid, [key]: value }).catch((err: unknown) => ({ deny: String(err) }))
+    const r = await appCall($, { tool: `${APP}set_session_${what}`, session_id: lid, [key]: value }).catch((err: unknown) => ({ deny: String(err) }))
     no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
     if (no === undefined) return undefined
     if (!/required|expected|unrecognized|unknown (key|param|field)|invalid (input|arg|param)/i.test(String(no))) break
@@ -1944,7 +2070,7 @@ async function unarchive($: any, b: Beat): Promise<{ was: boolean; no?: string }
   const slow = $.clock.after(1500, () => {
     void $.clock.now().then((now: number) => { unresumed.set(b.id, { why: 'Waiting for the app to unarchive it. If it shows a question, answer it.', at: now }); $.ui.invalidate('ui.render') })
   })
-  const r = await $.tool.call({ tool: APP + 'unarchive_session', session_id: b.lid, ...(s.label ? { session: s.label } : {}) }).catch((err: unknown) => ({ deny: String(err) }))
+  const r = await appCall($, { tool: APP + 'unarchive_session', session_id: b.lid, ...(s.label ? { session: s.label } : {}) }).catch((err: unknown) => ({ deny: String(err) }))
   slow.cancel()
   unresumed.delete(b.id)
   const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
@@ -2018,9 +2144,12 @@ async function stopReply($: any) {
 }
 const movesDesk = ($: any, isLent = false): MovesDesk => ({
   self: () => me?.id, isDemo: () => demoSince > 0, isLent: () => isLent, cards: () => beats,
+  isTerm: () => isTerm,
+  wish: (b, w) => wishOf($, b, w),
+  start: async task => newTab($, await rootOfConfig($), me?.cwd ?? '.', task, (await $.clock.now()).toString(36), platform),
   keep: () => void keep($), redraw: () => $.ui.invalidate('ui.render'),
   app: async (tool, args) => {
-    const r = await $.tool.call({ tool, ...args }).catch((err: unknown) => ({ deny: String(err) }))
+    const r = await appCall($, { tool, ...args }).catch((err: unknown) => ({ deny: String(err) }))
     const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
     return no === undefined ? { r: jsonIn(r, '{') } : { no: String(no) }
   },
@@ -2078,7 +2207,7 @@ async function tryOut($: any, now: number) {
     await readBeats($)
     // A finished one has left the panel, and is found in the records, or in the app's own list.
     const cards = cardsNow(now)
-    const known = [...cards, ...allBeats.filter(b => !cards.some(c => c.id === b.id))].map(b => (b.lid ? b : { ...b, lid: rows?.find(r => r.title === b.title)?.lid }))
+    const known = [...cards, ...allBeats.filter(b => !cards.some(c => c.id === b.id))].map(b => (b.lid || b.term ? b : { ...b, lid: rows?.find(r => r.title === b.title)?.lid }))
     const fromApp = (rows ?? []).filter(r => !known.some(b => b.lid === r.lid)).map((r): Beat => ({ v: 1, id: appId(r.lid), lid: r.lid, title: r.title, folder: '', state: 'rest', at: now, moved: now, startedAt: now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0 }))
     const list = [...known, ...fromApp].filter(b => TRIAL.test(b.title) && (!j.title || b.title === j.title))
     let said = list.length > 0 || j.do === 'probe' ? 'pressed' : 'no such trial session on the panel'
@@ -2125,7 +2254,7 @@ const tell = async ($: any, text: string, isBad = false) => { note = { text, isB
 /** Stops a session through the app. Returns why not, or undefined once the app has done it. */
 async function stopFar($: any, lid: string, title: string): Promise<string | undefined> {
   const label = rows?.find(r => r.lid === lid)?.label ?? title
-  const r = await $.tool.call({ tool: APP + 'stop_session', session_id: lid, session: label }).catch((err: unknown) => ({ deny: String(err) }))
+  const r = await appCall($, { tool: APP + 'stop_session', session_id: lid, session: label }).catch((err: unknown) => ({ deny: String(err) }))
   const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
   return no === undefined || isOver(String(no)) ? undefined : String(no).slice(0, 140)
 }
@@ -2308,7 +2437,7 @@ async function sendFar($: any, b: Beat, d: Demand, now: number) {
   if (!mine) return
   flying.add(d.id)
   try {
-    const r = await $.tool.call({ tool: APP + 'send_message', session_id: b.lid, message: demandText(mine) })
+    const r = await appCall($, { tool: APP + 'send_message', session_id: b.lid, message: demandText(mine) })
     const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
     const at = await $.clock.now()
     await editDemand($, d.id, asRead(mine, x => (no === undefined ? { ...x, state: 'sent', since: at } : again(x, at, String(no)))))
@@ -2822,11 +2951,13 @@ async function readAll($: any): Promise<void> {
 /** Asks the app which sessions are open. An archived or deleted one is not in that list, and its record here goes. */
 async function readApp($: any) {
   if (isAsking) return
+  // Nothing here is the app's: what runs is known from the sessions' own records.
+  if (isTerm) { askedAt = await $.clock.now(); return refresh($, askedAt) }
   isAsking = true
   askedAt = await $.clock.now()
   try {
     if (me) await readSelf($).catch((err: unknown) => log($, 'own session: ' + String(err)))
-    const text = await $.tool.call({ tool: APP + 'list_sessions', include_archived: false, limit: 500 }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err))
+    const text = await appCall($, { tool: APP + 'list_sessions', include_archived: false, limit: 500 }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err))
     const got = rowsOf(text)
     const now = await $.clock.now()
     lastAnswer = got ? `${got.length} open` : text.slice(0, 80)
@@ -2848,7 +2979,7 @@ async function readApp($: any) {
       if ((reviving.get(lid) ?? 0) > now) continue
       const old = verdicts.get(lid)
       if (old && old.word !== 'unknown' && now - old.at < 60_000) continue
-      const word = verdictOf(await $.tool.call({ tool: APP + 'get_session', session_id: lid }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err)))
+      const word = verdictOf(await appCall($, { tool: APP + 'get_session', session_id: lid }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err)))
       verdicts.set(lid, { word, at: now })
       if (word === 'gone') await forget($, lid)
     }
@@ -2871,7 +3002,7 @@ async function forget($: any, lid: string) {
 }
 async function readSelf($: any) {
   if (!me) return
-  const own = jsonIn(await $.tool.call({ tool: APP + 'get_session', session_id: 'self' }), '{')
+  const own = jsonIn(await appCall($, { tool: APP + 'get_session', session_id: 'self' }), '{')
   const lid = String(own?.sessionId ?? own?.id ?? '')
   if (own?.sessionId) isRemote = own.remoteControlActive === true || own.remoteControlState === 'on'
   const isFresh = (/^local_/.test(lid) && lid !== me.lid) || (own?.title && own.title !== me.title)
@@ -2988,7 +3119,7 @@ async function inPortions($: any, text: string, feed: (line: string) => void) {
 async function readAbout($: any, now: number) {
   if (!isShown) return
   for (const b of roster(world(now)).show.filter(b => b.ver === undefined && b.lid && now - (about.get(b.lid)?.at ?? -1e12) >= 10_000).slice(0, 12)) {
-    const j = jsonIn(await $.tool.call({ tool: APP + 'get_session', session_id: b.lid }).catch(() => undefined), '{')
+    const j = jsonIn(await appCall($, { tool: APP + 'get_session', session_id: b.lid }).catch(() => undefined), '{')
     about.set(b.lid!, { at: now, model: parseable(j?.model) ? j.model : undefined, effort: typeof j?.effort === 'string' && j.effort ? j.effort : undefined })
     if (said.length === 0) said = choicesIn(j)
   }
@@ -3126,7 +3257,8 @@ async function readHistory($: any) {
 
 // ---------- what a press does ----------
 
-async function jump($: any, b: { lid?: string; title: string }) {
+async function jump($: any, b: { lid?: string; title: string; term?: boolean }) {
+  if (b.term && demoSince === 0) { const r = await toFront($, b as Beat, platform); await tell($, r.text, r.isBad); return $.ui.invalidate('ui.render') }
   const link = `claude://claude.ai/epitaxy/${b.lid ?? ''}`
   if (demoSince > 0 || !/^claude:\/\/claude\.ai\/epitaxy\/local_[\w-]+$/.test(link)) return $.ui.toast(demoSince > 0 ? 'This is sample data, so there is no session to open.' : `Open "${b.title}" from the list on the left.`)
   await tell($, `Opening "${b.title}".`)
@@ -3145,7 +3277,7 @@ async function jump($: any, b: { lid?: string; title: string }) {
 async function message($: any, b: Beat, text: string): Promise<string | undefined> {
   if (!b.lid) return 'the app has no link to that session yet'
   try {
-    const r = await $.tool.call({ tool: APP + 'send_message', session_id: b.lid, message: text })
+    const r = await appCall($, { tool: APP + 'send_message', session_id: b.lid, message: text })
     const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
     return no === undefined ? undefined : String(no).slice(0, 140)
   } catch (err) {
@@ -3156,7 +3288,7 @@ async function message($: any, b: Beat, text: string): Promise<string | undefine
 let showTries = 0
 let isShowWaiting = false
 /** A first prompt as a title: without the markup a typed command comes wrapped in. */
-const plainTitle = (text: string) => { const m = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/.exec(text); const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? ''; return (m ? `/${m[1]} ${args}` : text.replace(/<[^>]{1,40}>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 60) }
+const plainTitle = (text: string) => { const m = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/.exec(text); const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? ''; return (m ? `/${m[1]} ${args}` : text.replace(/<[^>]{1,40}>/g, ' ').replace(/\[(?:Image|Pasted text) #\d+[^\]]*\]/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 60) }
 // ---------- clean finished ----------
 
 // One press hides every finished step on every card and numbers the rest from one. It changes what is shown,
@@ -3221,6 +3353,13 @@ async function readCleaned($: any, all: Beat[]) {
     unheard.delete(id)
     if (beatAt - cleanedAt > 5000) cleaned.set(id, said)
   }
+}
+/** From the strip: the whole panel over the whole terminal, with the keyboard in it. Escape leads back to the strip. */
+async function openFull($: any) {
+  isShown = true
+  await keep($)
+  await $.ui.open({ id: PANE, title: 'Lanterns', focus: true, closeOnEscape: true, placement: 'full', rows: 60 })
+  $.ui.invalidate('ui.render')
 }
 async function show($: any) {
   isShown = true
@@ -3397,13 +3536,13 @@ async function begin($: any, g: number) {
   const every = (ms: number, f: () => unknown) => $.clock.every(ms, () => (g === startGen ? f() : undefined))
   every(2000, () => lookJobs($).catch((err: unknown) => log($, 'jobs: ' + String(err))))
   try {
-    await $.command.register({ name: 'lanterns', description: 'Show every session and its time left', argumentHint: '[demo | check | auto on | auto off | detail on | detail off | update on | update off | forget]', immediate: true })
+    await $.command.register({ name: 'lanterns', description: 'Show every session and its time left', argumentHint: '[demo | check | auto on | auto off | strip on | strip off | detail on | detail off | update on | update off | forget]', immediate: true })
   } catch (err) {
     log($, String(err))
   }
   const now = await $.clock.now()
   loadedAt = now
-  filesUnder(await rootOfConfig($).catch(() => ''))
+  filesUnder(await rootOfConfig($).catch(() => ''), await isInTerminal($))
   const id = String(await $.session.id())
   const cwd = String(await $.session.cwd())
   const folder = cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''
@@ -3452,6 +3591,15 @@ async function begin($: any, g: number) {
     ? { ...old, ver: TAKES, since: undefined, helpers: 0, doing: undefined, state: old.state === 'done' || old.hold ? old.state : 'rest', isCut: old.isCut || (old.isMid && !old.hold && !old.handoff) || undefined, handoff: old.handoff && { ...old.handoff, state: old.handoff.state === 'running' ? 'done' : old.handoff.state }, ask: undefined, at: now }
     : { v: 1, ver: TAKES, id, title: folder || 'New session', folder, state: 'rest', at: now, moved: now, startedAt: now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0 }
   me.cwd = cwd
+  isTerm = await isInTerminal($)
+  me.term = isTerm || undefined
+  if (isTerm) {
+    me.lid = undefined
+    // Nothing asked of it yet, so it has no name of its own: it says that, and where it stands.
+    if (me.title === folder && old?.v !== 1) me.title = `New session in ${folder}`
+    const on = await $.session.model().catch(() => undefined)
+    if (me.model === undefined && parseable(on)) me.model = on
+  }
   // A run started from inside another session (its command ran `claude -p`, or a plugin's helper did) carries that
   // session's mark in its environment. It is part of that session: it gets no card and is never paused or sent on.
   const host = String((await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => '')) ?? '')
@@ -3459,7 +3607,7 @@ async function begin($: any, g: number) {
   const from = isForeign ? mark.split(':')[0]! : born !== '' && born !== id && /^[\w-]{8,}$/.test(born) && isFirstHere ? born : ''
   if (!isTakenOver && old?.v !== 1 && from !== '' && from !== id) me.under = from
   // The app tells every session its own id there. Without it a session showed as a second card, or as none.
-  if (me.under === undefined && me.lid === undefined && born === id && /^local_[\w-]+$/.test(host)) me.lid = host
+  if (!isTerm && me.under === undefined && me.lid === undefined && born === id && /^local_[\w-]+$/.test(host)) me.lid = host
   if (me.under !== undefined) log($, `a run inside session ${me.under}: no card of its own`)
   await readSwitch($, keeper, await trialOf($, id))
   limits = ((await take($, 'lim')) as Limit[] | undefined) ?? limits
@@ -3500,6 +3648,7 @@ async function begin($: any, g: number) {
     platform = ''
   }
   isAuto = (await take($, 'auto')) !== false
+  isBand = (await take($, 'band')) !== false
   isFine = (await take($, 'fine')) !== false
   fromSaved(nav, await take($, 'nav').catch(() => undefined))
   isUpdating = (await take($, 'updates')) !== false
@@ -3527,6 +3676,7 @@ async function begin($: any, g: number) {
   tickAt = await $.clock.now()
   // Sign of life, so a session that was closed mid-step does not look alive.
   every(20_000, () => void save($))
+  if (isTerm) every(5000, () => void readTitle($).catch((err: unknown) => log($, 'title: ' + String(err))))
   // With many sessions about it looks at the store less often, and at once when a press left word that there is something.
   every(500, () => (async () => { if (!isSlow || obeys++ % 4 === 0 || (me !== undefined && (await isPoked($, me.id)))) await obey($) })().catch((err: unknown) => log($, 'pause: ' + String(err))))
   $.clock.after(300, () => void readApp($).catch((err: unknown) => log($, String(err))))
@@ -3557,7 +3707,7 @@ async function begin($: any, g: number) {
     if (unsaved.length > 0) void resave($).catch((err: unknown) => log($, 'demand: ' + String(err)))
     if (t - paintAt >= (isSlow ? 2000 : 900)) { paintAt = t; await paint($, t).catch((err: unknown) => log($, 'panel for another: ' + String(err))) }
     if (me && !me.lid && t - askedAt > (t - loadedAt < 60_000 ? 5000 : 10_000)) void readApp($).catch((err: unknown) => log($, String(err)))
-    if (!isShown) return
+    if (!isShown && !isOnBand(t)) return
     const isSeen = seenAt === 1
     seenAt = 0
     if (isSeen) lookAt = t
@@ -3740,7 +3890,7 @@ export const register: Register = (on: any) => {
       return next(e)
     }
     if (turnBegins(seatOf($), e.text, e.turnId)) return next(e)
-    if (me) me.isNew = undefined
+    if (me) { me.isNew = undefined; me.away = undefined }
     await enter($, deskOf($), String(e.text ?? '')).catch((err: unknown) => log($, 'queue: ' + String(err)))
     if (me?.go?.isOn) await prove($, 'goon')
     turnId = e.turnId
@@ -4077,6 +4227,8 @@ export const register: Register = (on: any) => {
       await save($)
       return { drop: 'Paused in Lanterns' }
     }
+    // Put away, it stays at rest in the same way, until you write there yourself.
+    if (me?.away !== undefined && (AUTOMATIC.has(String(e.origin?.kind)) || e.origin?.kind === 'plugin')) return { drop: 'Put away in Lanterns' }
     const isYours = e.origin?.kind !== 'plugin' && !e.isMeta && !e.command
     const isFirst = isYours && isFine && me !== undefined && (me.told === undefined || me.toldFile === undefined) && !isHeld
     const text = isFirst ? await askText($) : ''
@@ -4307,6 +4459,13 @@ export const register: Register = (on: any) => {
       $.ui.toast(isAuto ? 'The panel opens by itself in every session.' : 'The panel opens only when you type /lanterns.')
       return {}
     }
+    if (a === 'strip on' || a === 'strip off') {
+      isBand = a === 'strip on'
+      await put($, 'band', isBand)
+      $.ui.toast(isBand ? 'A narrow terminal shows a strip with every session above the prompt.' : 'No strip above the prompt. /lanterns opens the panel.')
+      $.ui.invalidate('ui.render')
+      return {}
+    }
     if (a === 'detail on' || a === 'detail off') {
       isFine = a === 'detail on'
       await put($, 'fine', isFine)
@@ -4331,7 +4490,8 @@ export const register: Register = (on: any) => {
     }
     demoSince = a === 'demo' ? await $.clock.now() : 0
     readAt = 0
-    await show($)
+    if (isTerm && (e.presentation?.columns ?? ROOMY) < ROOMY) await openFull($)
+    else await show($)
     $.ui.invalidate('ui.render')
     return {}
   })
@@ -4342,6 +4502,26 @@ export const register: Register = (on: any) => {
       await keep($)
     }
     return next(e)
+  })
+
+  // A terminal too narrow for the panel beside it, as one of several panes in a window: a strip above the prompt
+  // says how every session stands, and opens the panel.
+  on('ui.render', { component: 'AbovePrompt' }, async ($: any, e: any, next: any) => {
+    if (e.surface !== 'terminal' || !isTerm || !isBand || !isAuto || !isStarted || e.props.hasSurvey || e.props.isCollapsed) return next(e)
+    try {
+      const pane = ((await $.ui.panes().catch(() => [])) as { id: string; isPlaced?: boolean }[]).find(p => p.id === PANE)
+      if (pane?.isPlaced === true || (e.viewport?.columns ?? 80) >= ROOMY) return next(e)
+      const now = await $.clock.now()
+      bandAt = now
+      seenAt = 1
+      if (demoSince === 0 && readAt === 0) await readBeats($).catch((err: unknown) => log($, 'read: ' + String(err)))
+      drawnAt = Math.max(drawnAt, now)
+      const tree = band($.ui.resolve(e), modelNow(now), e.props.bodyColumns ?? 60, e.props.maxRows ?? 8, { ...actsFor($), full: () => void openFull($).catch((err: unknown) => log($, String(err))) }, e.viewport?.rows)
+      return tree ?? next(e)
+    } catch (err) {
+      log($, 'strip: ' + String(err))
+      return next(e)
+    }
   })
 
   on('ui.render', { component: 'Pane' }, async ($: any, e: any, next: any) => {
@@ -4357,7 +4537,7 @@ export const register: Register = (on: any) => {
     const now = await $.clock.now()
     const cols = e.props.bodyColumns ?? 50
     void askFace($, now, cols, String(e.props.placement)).catch((err: unknown) => log($, 'relay: ' + String(err)))
-    site = { ui: e.surface === 'terminal' ? { ...$.ui.resolve(e), isTerminal: true } : $.ui.resolve(e), cols, placement: e.props.placement }
+    site = { ui: e.surface === 'terminal' ? terminalUi($.ui.resolve(e)) : $.ui.resolve(e), cols, placement: e.props.placement }
     offset = Number(e.props.scroll?.offset ?? 0)
     drawn = compose($, now)
     drawnSig = sigOf(drawn)
