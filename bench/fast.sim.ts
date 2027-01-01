@@ -72,6 +72,7 @@ const CASES: Case[] = [
   { act: 'updates', name: 'Updates', key: 'updates', is: s => /do not install themselves/.test(s.text) },
   { act: 'check', name: 'Copy check', key: 'check', is: s => /Making the check/.test(s.text) },
   { act: 'jump', name: 'Open session', key: 'go-a', set: x => x.panel.press('card-a'), is: s => /Opening "/.test(s.text) },
+  { act: 'picture', name: 'Add the picture on the clipboard', key: 'pic-a', is: s => /picture/i.test(s.text) },
   { act: 'crew', name: 'One more sub-agent', key: 'crew-more-a', is: s => /\n1\n/.test(words(all(s.tree).find(x => x?.props?.key === 'crew-a'))) },
   { act: 'crew', name: 'One more sub-agent for all', key: 'crew-more-all', is: s => /\n1\n/.test(s.of('crew-all')) },
   { act: 'move', name: 'More', key: 'mv-more-a', is: s => s.has('mv-stop-a') || s.has('mv-skip-a') },
