@@ -726,7 +726,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const lh = Math.round(letter * 1.35)
       let used = 0
       const text = (t: string, width: number, most: number, p: Record<string, unknown>) => { if (isDrawn) used += lined(t, letter, width, most, 400).length * lh + 4; return L(t, { room: width, size: 'caption', maxLines: most, ...p }) }
-      if (isTerm && says.length === 0 && !has) return undefined
       const now = isTerm ? false : text(doing ? `Now: ${doing}` : isBusy && !isAsk ? 'Now: thinking' : 'Nothing runs in it right now', room, 1, { color: tint(s.kind, m.look), weight: 'semibold', wrap: 'truncate-end' })
       // Closed, the newest message has two or three lines and the others one, so the card keeps its height as they come.
       const first = isOpen ? 6 : isSplit ? 3 : 2, other = isOpen ? 2 : 1, acts_ = isOpen ? 4 : 0
@@ -742,7 +741,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       // Its height is that of all it may ever hold: words come in all the time, and nothing under it may move with them.
       const lines = 1 + first + 4 * other + (acts_ > 0 ? 1 + acts_ : 0), parts = 1 + 5 + (acts_ > 0 ? 1 + acts_ : 0)
       const blank = (isDrawn ? lines * lh + parts * 4 - used : 0) + 2
-      return col([now, ...rows, ...did, empty(blank)], { key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
+      // A terminal draws no empty picture: there the rows stand in a box as tall as all they may ever take, from the first word.
+      if (isTerm) return col([Box({ flexDirection: 'column', height: lines - 1, overflow: 'hidden', children: [...rows, ...did] })], { key: `live-${b.id}`, backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md' })
+      return col([now, ...rows, ...did, empty(blank)],{ key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
     }
     /** The steps on the left, what it writes and does on the right. On a narrow panel one above the other. */
     const work = () => {
