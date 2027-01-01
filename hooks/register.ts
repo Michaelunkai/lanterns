@@ -1216,7 +1216,7 @@ async function handHere($: any) {
   await tell($, 'handall: starting your saved hand-offs. If the app asks you to allow a start, answer it here.')
   $.ui.invalidate('ui.render')
   try {
-    const before = { toolN: me.toolN, fileN: me.fileN, ms: me.ms }
+    const before = { toolN: me?.toolN, fileN: me?.fileN, ms: me?.ms }
     const done = await handAll($, await rootOfConfig($))
     const { text, isBad } = handedWords(done)
     await tell($, text, isBad)

@@ -1,6 +1,6 @@
 // The handall button where the app refuses the typed command: the panel starts the saved hand-offs itself.
 import { expect, test } from 'bun:test'
-import { capEffort, capModel, handAll, handedWords } from '../hooks/handall'
+import { capEffort, capModel, handAll, handedWords, isLauncher, retire } from '../hooks/handall'
 import { World } from './world'
 
 const task = (id: string, o: Record<string, unknown> = {}) => ({ id, title: id, model: 'claude-opus-5-6', effort: 'low', startedBefore: null, start: { title: id, prompt: `Continue ${id}`, background: 'b'.repeat(90) }, ...o })
@@ -57,6 +57,25 @@ test('a refused start is tried once for each hand-off, records nothing and says 
   expect(named().filter(n => n === 'start_session').length).toBe(2)
   expect(runs).toEqual([['list']])
   expect(handedWords(h)).toEqual({ text: 'handall: the app would not let the panel start a session (Not started: you are away.). Type /handall in a session, or press this while a session works.', isBad: true })
+})
+test('an open hand-off whose session stands still is told to go on with its brief; one at work or waiting for you is left alone', async () => {
+  const t = task('a', { startedBefore: { sessionId: 'local_old' } })
+  for (const [row, n] of [[{ isRunning: false, state: 'idle' }, 1], [{ isRunning: true, state: 'working' }, 0], [{ isRunning: false, state: 'needs_input' }, 0]] as const) {
+    const x = app([t]); const call = x.$.tool.call
+    x.$.tool.call = async (a: any) => { const r = await call(a); return a.tool.endsWith('list_sessions') ? { result: JSON.stringify([{ sessionId: 'local_old', ...row }]) } : r }
+    expect((await handAll(x.$, '/c')).running).toEqual(['a'])
+    const sent = x.calls.filter(c => c.tool.endsWith('send_message')); expect(sent.length).toBe(n)
+    if (n) { expect(sent[0].session_id).toBe('local_old'); expect(sent[0].message).toContain('Your brief: Continue a') }
+  }
+})
+test('a session opened only to press the button archives itself once all run; any other session, or a start that failed, never does', async () => {
+  const done = { started: ['a'], running: [], unsaved: 0, self: 'local_me' }, fresh = { toolN: 0, fileN: 0, ms: 5000 }
+  const x = app([]); expect(await retire(x.$, done, fresh)).toBe(true); expect(x.named()).toEqual(['set_pinned', 'archive_session'])
+  expect(x.calls[1].session_id).toBe('self')
+  for (const [h, b] of [[done, { ...fresh, toolN: 1 }], [done, { ...fresh, fileN: 3 }], [done, { ...fresh, ms: 120_000 }], [{ ...done, refused: 'no' }, fresh], [{ ...done, failed: 'no' }, fresh], [{ ...done, unsaved: 1 }, fresh], [{ ...done, started: [] }, fresh]] as const) {
+    const y = app([]); expect(await retire(y.$, h as any, b)).toBe(false); expect(y.calls).toEqual([])
+  }
+  expect(isLauncher({})).toBe(true)
 })
 test('no saved hand-off, and a list that cannot be read, are said as they are', async () => {
   expect(handedWords(await handAll(app([]).$, '/c')).text).toBe('handall: there is no saved hand-off.')
