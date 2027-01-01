@@ -64,7 +64,7 @@ import { hasHandedOff, hearPrompt, lastWordAt, ledgerNote, noteWords, sumLine, s
 import { isNotice, plain as forReader, plainStep, spoken, typedIn } from './plain'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.42'
+const VERSION = '0.12.43'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -1692,6 +1692,24 @@ async function archiveFar($: any, lid: string): Promise<string | undefined> {
   const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
   return no === undefined || /already archived/i.test(String(no)) ? undefined : String(no).replace(/\s+/g, ' ').slice(0, 160)
 }
+/**
+ * A session linked to Remote Control is never archived by a call, also when nothing runs in it: the app then says that it
+ * still has live work. Your press means this session, so its link is switched off, which archiving does anyway. True when
+ * there was a link and it is off now.
+ */
+async function unlink($: any, lid: string): Promise<boolean> {
+  const at = jsonIn(await appCall($, { tool: APP + 'get_session', session_id: lid }).catch(() => undefined), '{')
+  if (!/^(on|connecting)$/.test(String(at?.remoteControlState ?? ''))) return false
+  const r = await appCall($, { tool: APP + 'set_remote_control', session_id: lid, enabled: false }).catch((err: unknown) => ({ deny: String(err) }))
+  return !(r?.deny ?? (r?.isError || r?.result?.isError))
+}
+/** What was noted to bring back is taken off again: that session was not archived after all. */
+async function dropUndo($: any, lid: string) {
+  if (!undo?.list.some(x => x.lid === lid)) return
+  const list = undo.list.filter(x => x.lid !== lid)
+  undo = list.length > 0 ? { ...undo, list } : undefined
+  await (undo ? put($, 'undo', undo) : drop($, 'undo'))
+}
 async function noteUndo($: any, list: Undo['list'], at: number) {
   const old = undo
   undo = { at, list: old && at - old.at < 3000 ? [...old.list, ...list] : list }
@@ -1739,10 +1757,13 @@ async function pressArchive($: any, b: Beat) {
       no = await archiveFar($, lid)
     }
     for (let i = 0; i < 40 && no !== undefined && LIVE.test(no); i++) {
-      await $.clock.sleep(200)
+      // Its work is stopped by now: what still holds it is its link.
+      if (i === 0 || i === 5) await unlink($, lid).catch(() => false)
+      await $.clock.sleep(i === 0 ? 50 : 200)
       no = await archiveFar($, lid)
     }
     void prove($, 'archive', no).catch(() => undefined)
+    if (no !== undefined) await dropUndo($, lid).catch((err: unknown) => log($, 'undo: ' + String(err)))
     if (no !== undefined) return tell($, `"${b.title}" was not archived: ${no}.${isOn ? ' Its work is stopped, and Resume starts it again.' : ''}`, true)
     rows = rows?.filter(r => r.lid !== lid)
     verdicts.set(lid, { word: 'gone', at: await $.clock.now() })
@@ -1847,6 +1868,8 @@ async function sweep($: any, isTrial = false) {
           await appCall($, { tool: 'mcp__ccd_sidebar__set_pinned', session_id: r.lid, pinned: false }).catch((err: unknown) => log($, 'unpin: ' + String(err)))
           no = await archiveFar($, r.lid)
         }
+        // The app itself said a moment ago that nothing runs in it: only its link can hold it.
+        if (no !== undefined && LIVE.test(no) && (await unlink($, r.lid).catch(() => false))) no = await archiveFar($, r.lid)
         if (no === undefined) {
           reviving.delete(r.lid)
           gone.push({ lid: r.lid, title: r.title })
@@ -1877,7 +1900,13 @@ async function sweep($: any, isTrial = false) {
     rows = rows?.filter(r => !gone.some(g => g.lid === r.lid))
     await tell($, `${total === 0 ? 'Nothing to archive' : `Archived ${total}`}${said.length ? `, kept ${said.join(', ')}` : ''}.${isShort ? ' Then the app stopped giving its list, so press it again for the rest.' : ''}`, isShort || parts[3]! > 0)
     // This one goes last, since the panel in it goes with it.
-    if (isOwnIdle && !isShort) { await cleaning; await archiveFar($, me!.lid!) }
+    if (isOwnIdle && !isShort) {
+      await cleaning
+      const lid = me!.lid!
+      let no = await archiveFar($, lid)
+      if (no !== undefined && LIVE.test(no) && (await unlink($, lid).catch(() => false))) no = await archiveFar($, lid)
+      if (no !== undefined) { await dropUndo($, lid).catch(() => undefined); await tell($, `Archived ${gone.length}. This session stayed: ${no}.`, true) }
+    }
   } finally {
     for (const id of hidden) archiving.delete(id)
     sweptIn = { ms: (await $.clock.now().catch(() => at)) - at, n: gone.length, each: took.length ? Math.round(took.reduce((a, b) => a + b, 0) / took.length) : 0 }

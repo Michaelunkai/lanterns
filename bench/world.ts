@@ -30,6 +30,8 @@ export class World {
   /** The app's own figures for your limits: a list of windows, or its refusal. */
   /** The output files of background commands. */
   outputs = new Map<string, string>()
+  /** Sessions with a Remote Control link, and those whose link a call switched off. */
+  linked = new Set<string>(); unlinked: string[] = []; noUnlink = false
   usage: (() => any[]) | string | undefined = undefined; usageMs = 0; usageBy: string[] = []
   async advance(ms: number) {
     const end = this.now + ms
@@ -120,13 +122,14 @@ export class World {
         if (a.tool === 'TaskStop') { const g = p.agents.get(a.task_id); if (g) { p.agents.delete(a.task_id); g.kill(); return { result: 'ok' } } return p.bg.delete(a.task_id) ? { result: 'ok' } : { isError: true, text: 'No task found with ID' } }
         // As the real app answers: only open sessions, never the one that asks, and words instead of an empty list.
         const say = (text: string, isError = false) => ({ result: [{ type: 'text', text }], ...(isError ? { isError: true, text } : {}) })
-        const row = (x: any) => ({ sessionId: x.lid, title: x.title ?? 'Session ' + x.id, label: `"Session ${x.id}"`, cwd: 'C:\\x\\' + x.id, isArchived: !!x.isArchived, isRunning: !!x.turn, state: x.turn ? 'working' : x.isAsking ? 'needs_input' : 'idle', live: x.alive, ...(w.remote ? { remoteControlActive: true, remoteControlState: 'on' } : {}), ...(x.set ?? {}), lastActivityAt: new Date(x.last ?? w.now).toISOString(), link: '' })
+        const row = (x: any) => ({ sessionId: x.lid, title: x.title ?? 'Session ' + x.id, label: `"Session ${x.id}"`, cwd: 'C:\\x\\' + x.id, isArchived: !!x.isArchived, isRunning: !!x.turn, state: x.turn ? 'working' : x.isAsking ? 'needs_input' : 'idle', live: x.alive, ...(w.remote || w.linked.has(x.id) ? { remoteControlActive: true, remoteControlState: 'on' } : {}), ...(x.set ?? {}), lastActivityAt: new Date(x.last ?? w.now).toISOString(), link: '' })
         if (w.isMute && a.tool.includes('ccd_session_mgmt')) return { deny: 'the app is busy' }
         if (w.askMs && /get_session$|unarchive_session$|send_message$/.test(a.tool) && a.session_id !== 'self') await new Promise<void>(r => timer(w.askMs, r))
         if (a.tool.endsWith('get_session')) { if (a.session_id === 'self') return p.noSelf ? say('nothing yet', true) : say(JSON.stringify(row(p))); w.reads++; w.onRead(a.session_id); if (w.unread.has(a.session_id)) return say('internal error', true); const x = [...w.procs.values(), ...w.oldOnes].find(x => x.lid === a.session_id && !x.isDeleted); return x ? say(JSON.stringify(row(x))) : say('Session not found: ' + a.session_id, true) }
         if (a.tool.endsWith('stop_session')) { const x = [...w.procs.values()].find(x => x.lid === a.session_id); if (w.refuse) return { deny: 'not allowed' }; if (!x?.turn) return say('Session is not running', true); w.stops.push(x.id); x.turn.isAborted = true; x.turn.stop?.(); return say('Stopped') }
         const set = /set_session_(model|effort)$/.exec(a.tool)?.[1]
         if (set) { const x = a.session_id === 'self' ? p : [...w.procs.values()].find(x => x.lid === a.session_id); const v = a[set]; if (w.noSet) return { deny: 'the app has no such tool' }; if (v === undefined) return say(`"${set}" is required`, true); if (set === 'model' && !w.models.includes(v)) return say('Model not available: ' + v, true); w.sets.push([x.id, set, v, a.session_id]); x.set = { ...x.set, [set]: v }; return say('ok') }
+        if (a.tool.endsWith('set_remote_control')) { const x = a.session_id === 'self' ? p : [...w.procs.values(), ...w.oldOnes].find(x => x.lid === a.session_id); if (w.noUnlink || !x) return say('was left as it is', true); w.linked.delete(x.id); w.unlinked.push(x.id); return say(JSON.stringify({ sessionId: x.lid, remoteControlState: 'off' })) }
         const arch = /(un)?archive_session$/.exec(a.tool)
         if (arch) {
           const x = [...w.procs.values(), ...w.oldOnes].find(x => x.lid === a.session_id && !x.isDeleted)
@@ -135,6 +138,7 @@ export class World {
           w.onArchive(x)
           if (w.noArchive) return say(w.noArchive, true)
           if (x.turn || x.bg?.size || x.agents?.size) { w.refusals++; return say('Session has live work and was not archived', true) }
+          /* As seen in the real app on 2027-01-01: linked to Remote Control, a quiet session is refused all the same. */ if (w.linked.has(x.id)) { w.refusals++; return say('Session was not archived: it still has live work (an agent run, a Remote Control client, a queued message or a background task). Wait or ask the user', true) }
           x.isArchived = true; w.archived.push(x.id); if (x.kill && x.alive) void w.archive(x.id)
           return say('Archived')
         }
