@@ -12,7 +12,7 @@ fi
 v=$(sed -nE 's/.*"version": "([0-9.]+)".*/\1/p' .claude-plugin/plugin.json); n=v${v//./_}
 grep -q "const VERSION = '$v'" hooks/register.ts || { echo "VERSION in register.ts is not $v" >&2; exit 1; }
 t=$(mktemp -d); trap 'rm -r "$t"' EXIT; out="$t/lanterns"; mkdir -p "$out/hooks/$n"
-cp -r .claude-plugin LICENSE NOTICES README.md "$out/"; cp hooks/hooks.json "$out/hooks/"
+cp -r .claude-plugin LICENSE NOTICES README.md "$out/"; rm -rf "$out/.claude-plugin/types"; cp hooks/hooks.json "$out/hooks/"
 for f in hooks/*.ts; do [ "$f" = hooks/register.ts ] || cp "$f" "$out/hooks/$n/"; done
 sed -E "s#from '\./#from './$n/#" hooks/register.ts > "$out/hooks/register.ts"
 claude plugin validate "$out" > "$t/said" 2>&1 || { cat "$t/said" >&2; exit 1; }
