@@ -144,7 +144,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
       const isOver = row && !app && b.state === 'work' && b.helpers === 0 && !b.jobs?.length && w.now - b.moved > 12_000 && w.now - (w.idle.get(row.lid) ?? w.now) > 4_000
       if (!isOver || isAwaited) show.push(b)
     } else if (!isGone && isNews(b, w.now)) show.push(b)
-    else if (app && (isGone || w.now - b.moved > 8000)) show.push({ ...b, at: w.now, moved: Math.max(b.moved, row!.at), state: row!.state === 'needs_input' ? 'ask' : 'work', ask: row!.state === 'needs_input' ? 'It asked you something. Open it to answer.' : undefined, handoff: undefined, isCut: undefined, ...(isGone ? { ver: undefined } : {}) })
+    else if (app && (isGone || w.now - b.moved > 8000)) show.push({ ...b, heard: b.at, at: w.now, moved: Math.max(b.moved, row!.at), state: row!.state === 'needs_input' ? 'ask' : 'work', ask: row!.state === 'needs_input' ? 'It asked you something. Open it to answer.' : undefined, handoff: undefined, isCut: undefined, ...(isGone ? { ver: undefined } : {}) })
     // Its reply ended just as you added something: that starts the next one.
     else if (isAwaited && !isGone) show.push({ ...b, state: 'work', moved: w.now, doing: { what: 'Starting on what you added', since: w.now } })
   }

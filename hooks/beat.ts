@@ -98,6 +98,8 @@ export type Beat = {
   says?: { at: number; text: string }[]
   ctx?: number
   limits?: { kind: string; pct: number }[]
+  /** When its record was last written, where the panel has put a newer time in `at`. */
+  heard?: number
   /** Tokens and cost so far. */
   spent?: Spent
   /** Files written, last commands and background jobs, kept short. */

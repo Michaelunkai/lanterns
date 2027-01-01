@@ -1,7 +1,8 @@
 // Tokens and money. Tokens are added up from each reply as it comes in, helpers included. Money is the figure
 // the app itself keeps for the session (its own estimate, as /cost shows it): no price list of our own.
 import type { Beat } from './beat'
-import { ageWords, OLD_LIMIT } from './trust'
+import { ageWords, OLD_LIMIT, safe } from './trust'
+import { clock } from './words'
 
 export type Spent = {
   /** New input tokens, those written to the cache included. */
@@ -15,6 +16,7 @@ export type Spent = {
   at: number
   /** US dollars so far, as the app estimates it for this session. */
   usd?: number
+  usdAt?: number
   /** A model without a known price is in it, so it is rough. */
   isRough?: boolean
 }
@@ -31,7 +33,7 @@ export function spend(s: Spent | undefined, u: any, now: number): Spent | undefi
 /** The app's running total of the cost: it replaces the one before, it is never added. */
 export function priced(s: Spent | undefined, cost: any, now: number): Spent | undefined {
   if (typeof cost?.usd !== 'number' || !Number.isFinite(cost.usd)) return s
-  return { ...(s ?? none(now)), usd: cost.usd, ...(cost.hasUnknownPrice ? { isRough: true } : {}) }
+  return { ...(s ?? none(now)), usd: cost.usd, usdAt: now, ...(cost.hasUnknownPrice ? { isRough: true } : {}) }
 }
 
 export const tokens = (n: number) => (n < 1000 ? String(Math.round(n)) : n < 999_500 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`)
@@ -40,8 +42,8 @@ const words = (s: { in: number; out: number; cached: number }) => `${tokens(s.in
 
 export function spentWords(s: Spent | undefined): string {
   if (!s) return 'Tokens and cost: not known for this session yet'
-  const count = s.n ? `Tokens: ${words(s)}` : 'Tokens: none counted yet'
-  return `${count}. ${s.usd === undefined ? 'Cost not known' : `About ${money(s.usd)}${s.isRough ? ', rough' : ''}`}`
+  const count = s.n ? `Tokens since ${clock(s.since)}: ${words(s)}` : 'Tokens: none counted yet'
+  return `${count}. ${s.usd === undefined ? 'Cost not known' : `Cost of the whole session: about ${money(s.usd)}${s.isRough ? ', rough' : ''}${s.usdAt === undefined ? '' : `, as of ${clock(s.usdAt)}`}`}`
 }
 
 export function totals(beats: Pick<Beat, 'spent'>[]) {
@@ -69,7 +71,7 @@ export function totalWords(beats: Pick<Beat, 'spent'>[], limits: { kind: string;
   if (week) {
     const isAnew = week.resets !== undefined && week.resets <= now
     const d = week.resets === undefined ? undefined : new Date(week.resets)
-    const reset = d && !isAnew ? `, resets ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : ''
+    const reset = d && !isAnew ? `, resets ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${clock(week.resets!)}` : ''
     const age = now - week.at
     parts.push(isAnew ? 'the week began anew, new figure with the next reply' : `${Math.round(week.pct)}% of this week used${reset}${age > OLD_LIMIT ? `, ${ageWords(age)} old` : ''}`)
   }
@@ -79,8 +81,9 @@ export function totalWords(beats: Pick<Beat, 'spent'>[], limits: { kind: string;
 
 type Kit = { T: (text: string, p?: Record<string, unknown>) => any; c: { faint: string; soft: string } }
 
-export const spentCard = (k: Kit, b: Beat) => k.T(spentWords(b.spent), { size: 'caption', color: k.c.faint, tabular: true })
-export function spentTop(k: Kit, beats: Beat[], limits: { kind: string; pct: number; resets?: number; at: number }[], now: number) {
+export const spentCard = safe((k: Kit, b: Beat) => k.T(spentWords(b.spent), { size: 'caption', color: k.c.faint, tabular: true }))
+export const spentTop = safe(spentTopOf)
+function spentTopOf(k: Kit, beats: Beat[], limits: { kind: string; pct: number; resets?: number; at: number }[], now: number) {
   const text = totalWords(beats, limits, now)
   return text ? k.T(text, { size: 'caption', color: k.c.soft, tabular: true }) : undefined
 }
