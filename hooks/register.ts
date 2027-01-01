@@ -24,7 +24,7 @@ import { newStream, streamed } from './stream'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { newest, soon } from './linefile'
-import { handAll, handedWords } from './handall'
+import { handAll, handedWords, retire } from './handall'
 import { enter, hasPlace, isRunning, leaves, newState as newLine, press as pressLine, takes, tick as tickLine, type Desk, type LinePress } from './line'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
@@ -1167,10 +1167,12 @@ async function handHere($: any) {
   await tell($, 'handall: starting your saved hand-offs. If the app asks you to allow a start, answer it here.')
   $.ui.invalidate('ui.render')
   try {
+    const before = { toolN: me.toolN, fileN: me.fileN, ms: me.ms }
     const done = await handAll($, await rootOfConfig($))
     const { text, isBad } = handedWords(done)
     await tell($, text, isBad)
     void prove($, 'handall', done.refused ?? done.failed).catch(() => undefined)
+    await retire($, done, before)
   } catch (err) {
     await tell($, `handall: ${String(err).replace(/^Error: /, '').slice(0, 160)}`, true)
   } finally {
