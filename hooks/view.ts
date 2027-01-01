@@ -4,7 +4,7 @@ import { reading, working, type Beat } from './beat'
 import { isOpenDemand, type Demand } from './demand'
 import { leftOf, type Due, type Left } from './due'
 import { record, type Learned } from './estimate'
-import { figure, gauge, glyph, segments, SPIRITS, unlit, type Look, type Mood } from './figures'
+import { figure, gauge, glyph, segments, SHAPES, SPIRITS, unlit, type Look, type Mood } from './figures'
 import { GROUP_NAME, GROUPS, groupOf, isHit, isWaiting, kidsOf, rootsOf, settle, waitsFor, type Group, type Run } from './groups'
 import { engineWords, kidRows, sumUp, type Kid } from './kids'
 import { breadth, lined } from './letters'
@@ -215,8 +215,10 @@ export function assign(beats: Beat[]): Map<string, number> {
   const out = new Map<string, number>()
   const used = new Set<number>()
   for (const b of [...beats].sort((x, y) => x.startedAt - y.startedAt || (x.id < y.id ? -1 : 1))) {
-    let k = [...b.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % SPIRITS.length
+    let k = [...b.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % SHAPES
     if (used.size >= SPIRITS.length) used.clear()
+    // Eight first, as far apart as can be; the eight more colours only once those are taken.
+    for (let i = 0; i < SHAPES && used.has(k); i++) k = (k + 1) % SHAPES
     while (used.has(k)) k = (k + 1) % SPIRITS.length
     used.add(k)
     out.set(b.id, k)
@@ -374,6 +376,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const face = [row([T('●', { color, size: 'caption' }), T(text, { color: c.soft, size: 'footnote' })], { columnGap: 'xs' })]
     return isMany ? Button({ key: `to-${g}`, label: `Go to: ${GROUP_NAME[g]}`, plain: true, onPress: () => { acts.fold('g:' + g, true); acts.show('grp-' + g) }, children: face }) : face[0]
   }
+  // Every session by its name in its own colour, your own first; a press leads to its card.
+  const nameRow = seen.length > 0 && Box({ key: 'names', flexDirection: 'row', flexWrap: 'wrap', justifyContent: isNarrow ? 'flex-start' : 'flex-end', columnGap: isTerm ? 2 : 'md', ...(isNarrow ? {} : { flexShrink: 1, minWidth: 0, width: '45%' }), children: [...seen].sort((x, y) => Number(y.b.id === m.self) - Number(x.b.id === m.self)).map(s =>
+    Box({ key: `name-${s.b.id}`, flexShrink: 0, children: [Button({ key: `nm-${s.b.id}`, label: `Show the card of ${s.b.title}`, plain: true, onPress: () => showCard(s.b), children: [T(s.b.title.length > 28 ? s.b.title.slice(0, 27) + '…' : s.b.title, { color: tint(s.kind, m.look), weight: 'bold', size: 'footnote' })] })] })) })
   const top = row(
     [
       // With room for it, all of this stands in one line, and the sessions begin higher up.
@@ -382,7 +387,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         T(sub, { size: 'footnote', tabular: true }),
         row([asks > 0 && chip(`${asks} ${asks === 1 ? 'needs' : 'need'} you`, '#FFB224', 'ask'), works > 0 && chip(`${works} working`, SPIRITS[0]!.b, 'work'), waiting > 0 && chip(`${waiting} waiting on a job`, '#6FE3E1', 'wait'), helds > 0 && chip(`${helds} paused`, '#8C9BFF', 'hold')], { columnGap: 'md', ...(isDrawn || isTerm ? {} : { flexWrap: 'wrap', marginTop: 'xs' }) }),
       ], { flexGrow: 1, flexShrink: 1, ...(isDrawn ? { columnGap: 'lg' } : isTerm ? { columnGap: 2, flexWrap: 'wrap' } : {}) }),
-      Box({ flexShrink: 0, children: [pill('look', m.look === 'dark' ? 'Light' : 'Dark', acts.look)] }),
+      !isNarrow && nameRow,
     ],
     { alignItems: 'flex-start' },
   )
@@ -1150,6 +1155,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const settings = () => [
     !isTerm && engines,
     row([
+      Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`The panel is ${m.look}.`, { size: 'caption', color: c.faint })] }),
+      Box({ flexShrink: 0, children: [pill('look', m.look === 'dark' ? 'Light' : 'Dark', acts.look)] }),
+    ]),
+    row([
       Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.isFine ? 'Detailed steps are on: each session is asked once for a finely cut list, about 90 tokens. Each demand you add is cut into steps at the press, with no model and no wait.' : 'Detailed steps are off: sessions write their lists as they like.', { size: 'caption', color: c.faint })] }),
       Box({ flexShrink: 0, children: [pill('fine', m.isFine ? 'Turn off' : 'Turn on', acts.fine)] }),
     ]),
@@ -1183,7 +1192,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     children: [
       sec('demo', [m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' })]),
       sec('news', [m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] })]),
-      sec('top', isTerm ? [top, total] : [top, total, spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
+      sec('top', isTerm ? [top, isNarrow && nameRow, total] : [top, isNarrow && nameRow, total, spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
       sec('quick', [roomy('quick', quick)]),
       isTerm && sec('all', [Box({ key: 'all-box', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.hold, paddingX: 1, children: [N('For all sessions', { color: c.hold, weight: 'bold' }), ...forAll, engines && col([allPick('model'), allPick('effort'), changed() && N(changed()!, { color: c.faint })]), seen.length > 0 && crew(), seen.length > 0 && topRow({ ...kit, lane: laneIn(columns - 6) }, m.moves, seen, placed.hidden, acts.move)].filter(Boolean) })]),
       sec('said', [roomy('said', said)]),

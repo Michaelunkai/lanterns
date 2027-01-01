@@ -159,7 +159,7 @@ const SPRITES = [
 export const SPRITE = 9
 /** A session's own spirit, three rows high. It sleeps with its eyes shut while it is paused, and dims when it is over. */
 export function sprite(kind: number, mood: Mood, { Box, T }: Pick<Kit, 'Box' | 'T'>): any {
-  const k = kind % SPRITES.length, s = SPIRITS[k]!, map = SPRITES[k]!
+  const k = kind % SPRITES.length, s = SPIRITS[kind % SPIRITS.length]!, map = SPRITES[k]!
   const isOff = mood === 'rest' || mood === 'done'
   const tone = (x: string | undefined): string | undefined => x === undefined || x === '.' ? undefined : x === 'k' ? (mood === 'hold' ? s.c : s.ink) : isOff ? s.c : x === 'a' ? s.a : x === 'b' ? s.b : s.c
   const rows = [0, 2, 4].map(y => {

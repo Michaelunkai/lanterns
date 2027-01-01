@@ -1,7 +1,7 @@
 // Who finishes when: every session on a line of its own, from 0 to 100 percent. Its figure stands on the line
 // where its work stands, with the figure in percent beside it, and the time it should be done at the end.
 // The line is made of boxes that share the free room, so it fits any width without a guess at it.
-import { BODY, EXTRA, face, SPIRITS, TONE, type Look, type Mood } from './figures'
+import { BODY, EXTRA, face, SHAPES, SPIRITS, TONE, type Look, type Mood } from './figures'
 import type { Left } from './due'
 import { breadth, letters } from './letters'
 import { grewBy, inWords } from './percent'
@@ -11,8 +11,8 @@ export type Runner = { id: string; title: string; kind: number; mood: Mood; pct:
 
 /** The lantern alone, without its ring. It bobs only where the system does not ask for less motion. */
 export function runner(kind: number, mood: Mood, look: Look, size: number): string {
-  const k = kind % SPIRITS.length
-  const s = SPIRITS[k]!
+  const k = kind % SHAPES
+  const s = SPIRITS[kind % SPIRITS.length]!
   const still = (t: string) => t.replace(/<animate[^>]*\/>/g, '')
   const [behind, front] = EXTRA(k, s)
   const glow = mood === 'ask' ? TONE.ask : mood === 'hold' ? TONE.hold : s.b

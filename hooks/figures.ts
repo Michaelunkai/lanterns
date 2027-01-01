@@ -16,7 +16,18 @@ export const SPIRITS: Spirit[] = [
   { name: 'Tide', a: '#D3FFF1', b: '#4FDDB9', c: '#12868A', ink: '#063A3D' },
   { name: 'Frost', a: '#F4F8FF', b: '#A9C3F5', c: '#5272BF', ink: '#182A57' },
   { name: 'Rust', a: '#FFE4D6', b: '#F5907A', c: '#B23F55', ink: '#470F20' },
+  // The same shapes in eight more colours, for when more than eight sessions are there.
+  { name: 'Lime', a: '#F6FBC4', b: '#D7E84A', c: '#6F7A10', ink: '#2C3003' },
+  { name: 'Orchid', a: '#F8DDFF', b: '#E07BFF', c: '#9A1FC0', ink: '#3C0A4C' },
+  { name: 'Sky', a: '#D6E6FF', b: '#6FA8FF', c: '#1F5FD0', ink: '#0B2557' },
+  { name: 'Sand', a: '#F7E9D0', b: '#D9B98A', c: '#7A5A24', ink: '#33240A' },
+  { name: 'Fern', a: '#C6F5D5', b: '#3FBF6A', c: '#177A3A', ink: '#06301A' },
+  { name: 'Peach', a: '#FFEFE2', b: '#FFC7A1', c: '#A85A20', ink: '#43210A' },
+  { name: 'Mint', a: '#E4FFF3', b: '#A8F0D0', c: '#1F8A60', ink: '#083826' },
+  { name: 'Slate', a: '#DCE3EC', b: '#9AA7B8', c: '#4A5668', ink: '#1A212C' },
 ]
+/** So many shapes there are; the colours go on beyond them. */
+export const SHAPES = 8
 
 // Eight silhouettes on a 64 x 64 board, body centred near (32, 35).
 export const BODY: string[] = [
@@ -82,8 +93,8 @@ export const TONE = { ask: '#FFB224', done: '#3FCF8E', hold: '#8C9BFF' }
 
 /** One spirit in its ring of progress. `pct` is 0 to 1, or undefined for no ring figure. */
 export function figure(kind: number, mood: Mood, pct: number | undefined, look: Look, size = 72): string {
-  const k = kind % SPIRITS.length
-  const s = SPIRITS[k]!
+  const k = kind % SHAPES
+  const s = SPIRITS[kind % SPIRITS.length]!
   const [behind, front] = EXTRA(k, s)
   const ring = mood === 'ask' ? TONE.ask : mood === 'done' ? TONE.done : mood === 'hold' ? TONE.hold : s.b
   const R = 41
