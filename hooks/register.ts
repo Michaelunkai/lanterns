@@ -4025,7 +4025,8 @@ export const register: Register = (on: any) => {
         // A request to the model can only go out once every tool call has its answer: nothing asks for permission any more,
         // also where a hook refused the tool and nothing ever said that the question was over.
         heardAsk = false
-        const over = [...waits].filter(id => id !== 'form' && id !== 'note' && (waiters.get(id)?.by ?? '') === '')
+        // A question for you ends with its own call, which this copy sees as long as it has seen it begin.
+        const over = [...waits].filter(id => id !== 'form' && id !== 'note' && (waiters.get(id)?.by ?? '') === '' && !(calls.has(id) && HUMAN.has(calls.get(id)!.tool)))
         if (over.length > 0) {
           dropAsks((_by, id) => over.includes(id))
           await settleNeeds($, n => n.use !== undefined && over.includes(n.use)).catch(() => undefined)

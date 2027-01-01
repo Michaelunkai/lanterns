@@ -430,7 +430,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const cleaning = wideBox('clean', 'Clean finished: hide every finished step on every card and number the rest from one', 'Clean finished', acts.clean)
   const clearing = m.sweeping
     ? wideBox('sweep', 'Archiving', `Archiving ${m.sweeping.done}${m.sweeping.of > 0 ? ` of ${m.sweeping.of}` : ''}…`, undefined)
-    : wideBox('sweep', 'Archive every session that is not running', m.idle > 0 ? `Archive ${m.idle} not running` : 'Archive all not running', acts.sweep)
+    : wideBox('sweep', 'Archive every session that is not running', isDrawn && columns < 200 ? `Archive ${m.idle || 'all'} idle` : m.idle > 0 ? `Archive ${m.idle} not running` : 'Archive all not running', acts.sweep)
 
   // Added demands as rows of their own.
   const addedOf = (b: Beat, due: Seen['due'], time: Seen['time']) => {

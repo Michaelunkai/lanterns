@@ -41,6 +41,11 @@ export function shareOf(titles: string[], columns: number, letter: number): numb
   return Math.max(0.3, Math.min(0.56, (Math.max(0, ...titles.map(t => breadth(t, letter * 1.15))) + 8) / Math.max(1, middle)))
 }
 
+/** The line under the time: where it is too long, its first part alone, never a word cut in two. */
+function smallIn(text: string, room: number): string {
+  return breadth(text, 20, 400) <= room || !text.includes(',') ? text : text.slice(0, text.indexOf(','))
+}
+
 export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, letter, canSvg, share = 0.42 }: Kit): any {
   const { Box, Button, Svg } = ui
   const isBroad = columns >= BROAD && canSvg, isHalf = columns >= HALF, isNarrow = columns < 44
@@ -77,7 +82,7 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
       ], { ...grow, rowGap: 'xs' }),
       Box({ width: Math.ceil(end / 8), flexShrink: 0, flexDirection: 'column', alignItems: 'flex-end', children: [
         L(r.big, { room: end, end: true, size: 'heading', weight: 'bold', color: r.tone, wrap: 'truncate-end' }),
-        L(r.small || ' ', { room: end, end: true, size: 'caption', color: c.soft, wrap: 'truncate-end' }),
+        L(smallIn(r.small, end) || ' ', { room: end, end: true, size: 'caption', color: c.soft, wrap: 'truncate-end' }),
       ] }),
     ], { columnGap: 'md' })
   } else {
