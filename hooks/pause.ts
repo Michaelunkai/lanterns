@@ -28,7 +28,7 @@ export type Hold = {
 const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
 
 /** One of your own slash commands, asked of one session. */
-export type Ask = { cmd: string; at: number; isTaken?: boolean }
+export type Ask = { cmd: string; at: number; isTaken?: boolean; /** The reply that carries it out has begun: from then on it is never begun again. */ isBegun?: boolean }
 const bare = (name: string) => name.trim().replace(/^\//, '').toLowerCase()
 /** The command as this session lists it: your own first, then one of that name that a plugin brings. */
 export const findCommand = (list: { name: string }[], name: string) =>

@@ -1384,7 +1384,14 @@ async function obey($: any) {
   if (ask && !ask.isTaken) {
     const mine = await put($, 'c:' + me.id, { ...ask, isTaken: true }, { ifVersion: c.version })
     // One that waited while the session was closed is old news.
-    if (mine?.isSet !== false && (await $.clock.now()) - ask.at < 120_000) me.handoff = { at: ask.at, state: 'waiting' }
+    if (mine?.isSet !== false && (await $.clock.now()) - ask.at < 120_000) {
+      me.handoff = { at: ask.at, state: 'waiting' }
+      me.next = undefined
+      // Written down before the reply is ended: that end is also when a new version of this mod is loaded, and the fresh
+      // copy knows only what stands in the record.
+      wroteAt = 0
+      await save($)
+    }
   }
   if (me.handoff?.state === 'waiting') await handOff($)
   const w = (await take($, 'w:' + me.id)) as Want | undefined
@@ -3824,6 +3831,14 @@ async function begin($: any, g: number) {
     ? { ...old, ver: TAKES, since: undefined, helpers: 0, doing: undefined, state: old.state === 'done' || old.hold ? old.state : 'rest', isCut: old.isCut || (old.isMid && !old.hold && !old.handoff) || undefined, handoff: old.handoff && { ...old.handoff, state: old.handoff.state === 'running' ? 'done' : old.handoff.state }, ask: undefined, at: now }
     : { v: 1, ver: TAKES, id, title: folder || 'New session', folder, state: 'rest', at: now, moved: now, startedAt: now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0 }
   me.cwd = cwd
+  // A hand-off that was asked for and taken, and whose command never began: a copy of the mod went away in between. It is
+  // still your order, and no work goes before it.
+  const due_ = (await take($, 'c:' + id)) as Ask | undefined
+  if (due_?.isTaken && !due_.isBegun && now - due_.at < 600_000 && (me.handoff === undefined || me.handoff.at <= due_.at) && me.handoff?.state !== 'done') {
+    me.handoff = { at: due_.at, state: 'waiting' }
+    me.isCut = undefined
+    me.next = undefined
+  }
   isTerm = await isInTerminal($)
   me.term = isTerm || undefined
   me.sid = undefined
@@ -4178,6 +4193,8 @@ export const register: Register = (on: any) => {
     const typed = /^\s*(?:<command-message>\s*|\/)(handoff|alloff)\b/i.exec(String(e.text ?? '')) ?? /<command-name>\s*\/?(handoff|alloff)\s*<\/command-name>/i.exec(String(e.text ?? '').slice(0, 400))
     if (typed && me && (!isHeld || isLet)) {
       handingAt = now
+      const asked_ = (await take($, 'c:' + me.id).catch(() => undefined)) as Ask | undefined
+      if (asked_ && !asked_.isBegun) await put($, 'c:' + me.id, { ...asked_, isTaken: true, isBegun: true }).catch(() => undefined)
       if (typed[1]!.toLowerCase() === 'alloff') await put($, 'alloff', now).catch(() => undefined)
       void stopJobs($).catch((err: unknown) => log($, 'jobs at hand-off: ' + String(err)))
     }

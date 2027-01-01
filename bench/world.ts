@@ -102,7 +102,7 @@ export class World {
         if (mode === 'junk') return { isAnswered: true, text: 'Sure! I will do that.', usage }
         return { isAnswered: true, text: JSON.stringify({ steps: w.planSteps(String(q.prompt)) }), usage, model: 'claude-haiku-5-5' }
       } },
-      turn: { abort: async ({ turnId }: any) => { if (p.stubborn-- > 0) throw new Error('not now'); if (p.turn?.id !== turnId) throw new Error('not running'); p.turn.isAborted = true; p.turn.stop?.() } },
+      turn: { abort: async ({ turnId }: any) => { if (p.stubborn-- > 0) throw new Error('not now'); if (p.turn?.id !== turnId) throw new Error('not running'); p.turn.isAborted = true; if (w.onAbort) await w.onAbort(p); p.turn.isAborted = true; p.turn.stop?.() } },
       prompt: { submit: async ({ text, consent, wait }: any) => {
         // After your Stop nothing a mod sends starts a reply, until you write.
         if (p.isStopped) return { drop: 'the session was stopped and nobody has sent input since' }
@@ -346,7 +346,7 @@ export class World {
   web = (_url: string): any => ({ ok: false, status: 404, text: '' })
   inMod(f: string) { return f.slice(this.root.length + 1) }
   modList(f: string) { const at = this.inMod(f) + '/'; const out = new Map<string, any>(); for (const k of this.mod!.keys()) if (k.startsWith(at)) { const [name, ...rest] = k.slice(at.length).split('/'); out.set(name!, { name, kind: rest.length ? 'dir' : 'file' }) } return [...out.values()] }
-  reloads = 0; onReload = (_p: any) => {}; isStubborn = false; noArchive = ''; copied: string[] = []; archived: string[] = []; back: string[] = []; refusals = 0; reads = 0; page = 500; listsLeft = Infinity; unread = new Set<string>(); onRead = (_lid: string) => {}; onArchive = (_x: any) => {}
+  reloads = 0; /** The moment a reply is ended: a new version may be loaded in it. */ onAbort?: (p: any) => unknown; onReload = (_p: any) => {}; isStubborn = false; noArchive = ''; copied: string[] = []; archived: string[] = []; back: string[] = []; refusals = 0; reads = 0; page = 500; listsLeft = Infinity; unread = new Set<string>(); onRead = (_lid: string) => {}; onArchive = (_x: any) => {}
   noUnarchive = ''; listMs = 0; askMs = 0; revived: string[] = []; stops: string[] = []; oldOnes: any[] = []; isMute = false
   /** Tools of the app that only some tests need, and why the message box takes nothing. */
   more = (_a: any, _p: any): any => undefined; noBox = ''
