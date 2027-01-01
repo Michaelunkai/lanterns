@@ -10,11 +10,11 @@ test('a piece of the reply is shown at once, and again as it grows', () => {
   expect(streamed(s, { kind: 'text', text: 'Found it.' })).toBe('Found it.')
   expect(streamed(s, { kind: 'text', text: ' a' })).toBe('')
   expect(streamed(s, { kind: 'text', text: 'b'.repeat(80) })).toContain('bbbb')
-  expect(streamed(s, { kind: 'tool', name: 'mcp__fastsh__run' })).toContain('fastsh: run')
+  expect(streamed(s, { kind: 'tool', name: 'mcp__shell__run' })).toContain('shell: run')
   expect(streamed(s, { kind: 'input', json: 'x'.repeat(200) })).toContain('200 characters')
 })
 test('a call of a tool server says what it was asked', () => {
-  expect(doing('mcp__fastsh__run', { cmd: 'bun test ./bench\nmore' })).toBe('fastsh: run: bun test ./bench')
+  expect(doing('mcp__shell__run', { cmd: 'bun test ./bench\nmore' })).toBe('shell: run: bun test ./bench')
 })
 test('the words of a reply under way reach the card before the request ends, and only the final ones stay', async () => {
   const w = new World() as any

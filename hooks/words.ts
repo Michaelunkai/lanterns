@@ -61,7 +61,7 @@ export function doing(tool: string, a: Record<string, unknown>): string {
       return cut(`Helper: ${String(a.description ?? 'working')}`)
     default: {
       const name = tool.startsWith('mcp__') ? tool.split('__').slice(1).join(': ').replace(/_/g, ' ') : tool
-      // What it was asked, in the call's own words: "Using fastsh: run" five times in a row tells nothing.
+      // What it was asked, in the call's own words: "Using a shell tool: run" five times in a row tells nothing.
       const cmds = Array.isArray(a.cmds) ? a.cmds.join(' ; ') : undefined
       const more = [a.description, a.cmd, a.command, cmds, a.query, a.summary, a.message, a.title, a.url, a.file_path, a.path, a.pattern].find(x => typeof x === 'string' && x.trim() !== '') as string | undefined
       return more ? cut(`${name}: ${more.trim().split('\n')[0]}`, 90) : cut(`Using ${name}`)
