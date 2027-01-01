@@ -73,6 +73,8 @@ let demoSince = 0
 /** Not the panel's or another mod's own question to the app (its id begins toolu_plugin_): only these are the session's work. */
 const isSessionCall = (e: any) => !!e.tool_use_id && !String(e.tool_use_id).startsWith('toolu_plugin_')
 let isShown = false
+/** Messages nobody typed: dropped while a session is paused. */
+const AUTOMATIC = new Set(['task-notification', 'scheduled-trigger', 'auto-continuation'])
 const heeded = newHeed()
 /** This many calls under one step mean the list is behind the work. */
 const STILL = 40
@@ -958,9 +960,10 @@ async function stopAll($: any) {
     if (turnId !== undefined) await $.turn.abort({ turnId }).catch((err: unknown) => log($, 'abort: ' + String(err)))
     const agents = ((await $.agent.list().catch(() => [])) as any[]).filter(a => a.status === 'running')
     for (const a of agents) if (!jobs.has(a.id)) jobs.set(a.id, { kind: 'helper', what: String(a.description ?? 'a helper') })
-    for (const [id, job] of [...jobs]) {
+    // All at once, so the last one is not kept running while the first is ended.
+    if (jobs.size > 0) await Promise.all([...jobs].map(async ([id, job]) => {
       // A command uses nothing while its session waits in the queue, so it may run on.
-      if (hold.by === 'line' && (job.kind === 'command' || job.kind === 'watch')) continue
+      if (hold.by === 'line' && (job.kind === 'command' || job.kind === 'watch')) return
       const r = await $.tool.call({ tool: 'TaskStop', task_id: id }).catch((err: unknown) => ({ deny: String(err) }))
       const no = r?.deny ?? (r?.isError ? r.text ?? textOf(r) : undefined)
       if (no === undefined || isOver(String(no))) {
@@ -968,7 +971,7 @@ async function stopAll($: any) {
         // One that was over by itself has nothing to start again.
         if (no === undefined) hold.jobs.push(job)
       } else left.push(job.what)
-    }
+    }))
     const still = ((await $.agent.list().catch(() => [])) as any[]).filter(a => a.status === 'running')
     let isBusy = turnId !== undefined
     if (isBusy) isBusy = (await $.session.info().catch(() => undefined))?.state?.status !== 'idle'
@@ -3512,6 +3515,12 @@ export const register: Register = (on: any) => {
   on('prompt.submit', async ($: any, e: any, next: any) => {
     care($)
     await setUp($)
+    // Paused costs nothing: what comes by itself starts no reply at all. Your own words and other sessions' stay.
+    if (me && isHeld && me.hold && me.hold.by !== 'line' && AUTOMATIC.has(String(e.origin?.kind))) {
+      me.hold.aside = (me.hold.aside ?? 0) + 1
+      await save($)
+      return { drop: 'Paused in Lanterns' }
+    }
     const isYours = e.origin?.kind !== 'plugin' && !e.isMeta && !e.command
     const isFirst = isYours && isFine && me !== undefined && (me.told === undefined || me.toldFile === undefined) && !isHeld
     const text = isFirst ? await askText($) : ''
