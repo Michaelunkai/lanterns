@@ -136,7 +136,7 @@ export function turnBegins(seat: Seat, text: unknown, turnId: string): boolean {
   me.go = isOurs
     ? { ...g, n: g.n + 1, isOn: true, isTold: true, end: undefined, sent: undefined, no: undefined, check: g.check === 'due' ? 'asked' : g.check, miss: undefined }
     // You wrote, or something it waited for came in: it starts afresh.
-    : { ...fresh(), done: g.done, open: openOf(me.steps), isTold: g.isTold, handed }
+    : { ...fresh(), done: g.done, open: openOf(me.steps), isTold: g.isTold, handed, lifted: g.lifted }
   return false
 }
 export const isIdle = (k: State, turnId: string) => k.isIdleTurn === turnId
@@ -321,7 +321,7 @@ async function pressed($: any, seat: Seat, now: number) {
     await $.turn.abort({ turnId: seat.turnId() }).catch(() => undefined)
     return
   }
-  me.go = { ...fresh(), done: g.done, open: openOf(me.steps), isTold: g.isTold, end: { at: now - 10_000, why: g.end && g.end.why !== 'stopped' && g.end.why !== 'refusal' && g.end.why !== 'error' ? g.end.why : 'cut', lost: g.end?.lost } }
+  me.go = { ...fresh(), done: g.done, open: openOf(me.steps), isTold: g.isTold, lifted: now, end: { at: now - 10_000, why: g.end && g.end.why !== 'stopped' && g.end.why !== 'refusal' && g.end.why !== 'error' ? g.end.why : 'cut', lost: g.end?.lost } }
   me.isCut = undefined
   if (me.state === 'ask') { me.state = 'rest'; me.ask = undefined }
   await seat.save()
@@ -416,7 +416,7 @@ const REST = [0, 2 * MIN, 10 * MIN]
  * Brings back sessions that closed in the middle. Every open session may do it; the store decides which one does.
  * `isOpen` asks the app: only one it still has, and in which nothing runs, is opened again.
  */
-export async function reviveOthers($: any, k: State, list: Beat[], now: number, stale: number, mayRun: (id: string) => boolean, isOpen: (b: Beat) => Promise<'closed' | 'running' | 'gone' | 'unknown'>, send: (b: Beat, text: string) => Promise<string | undefined>): Promise<Map<string, Revival>> {
+export async function reviveOthers($: any, k: State, list: Beat[], now: number, stale: number, mayRun: (id: string) => boolean, isOpen: (b: Beat) => Promise<'closed' | 'running' | 'gone' | 'unknown'>, send: (b: Beat, text: string) => Promise<string | undefined>, hasSaved: (b: Beat) => Promise<boolean> = async () => false): Promise<Map<string, Revival>> {
   const known = new Map<string, Revival>()
   for (const b of list) {
     const key = 'g:' + b.id
@@ -434,6 +434,7 @@ export async function reviveOthers($: any, k: State, list: Beat[], now: number, 
       const word = decide(b, b.go, { isOn: k.isOn, isAwaited: false, limits: (await take($, 'lim')) ?? [] }, now)
       if (word.do === 'later') continue
     }
+    if (!isPressed && (await hasSaved(b))) continue
     const word = await isOpen(b)
     if (word === 'gone' || word === 'unknown') continue
     if (word === 'running') {
@@ -449,9 +450,9 @@ export async function reviveOthers($: any, k: State, list: Beat[], now: number, 
     if ((await put($, key, mine, { ifVersion: c?.version ?? 0 }))?.isSet === false) continue
     known.set(b.id, mine)
     if (mine.no) continue
-    const g: Going = { ...(b.go ?? fresh()), end: { at: now, why: 'cut', ...(b.jobs?.length ? { lost: b.jobs } : {}) } }
+    const g: Going = { ...(b.go ?? fresh()), ...(isPressed ? { handed: undefined, lifted: now } : {}), end: { at: now, why: 'cut', ...(b.jobs?.length ? { lost: b.jobs } : {}) } }
     // It opens as if you had pressed Resume there. Its record is ready first, so the reply counts as one of these.
-    await put($, 's:' + b.id, { ...b, isMid: undefined, isCut: undefined, state: 'rest', next: undefined, go: { ...g, sent: now } })
+    await put($, 's:' + b.id, { ...b, ...(isPressed ? { handoff: undefined } : {}), isMid: undefined, isCut: undefined, state: 'rest', next: undefined, go: { ...g, sent: now } })
     const no = await send(b, goText(b, g))
     if (no === undefined) continue
     await put($, 's:' + b.id, { ...b, isCut: true, isMid: undefined })

@@ -41,6 +41,8 @@ export type Going = {
   ticked?: boolean
   /** It has handed off. Nothing of this mod sends it on again, whatever you write there. Only a press on Go on or Restart lifts it. */
   handed?: boolean
+  /** When you last pressed Go on or Restart: a hand-off saved before that holds it back no more. */
+  lifted?: number
   /** The last go was one of those beside a running job: a reply that only waits on is then no failure. */
   wasAside?: boolean
   /** Steps were ticked with no action behind them: asked about once. */

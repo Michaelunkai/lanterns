@@ -19,7 +19,7 @@ import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, 
 import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
 import { easel, faceKey, FRESH, hang, isOwn, LOOKED, touchKey, wishKey, type Face, type Touch, type Wish } from './relay'
 import { after, fromAnswer, fromApp, isNews, isOvertaken, isTurned, merged, TURN, type Asking, type Limit } from './limits'
-import { PAUSE, counted as countReply, isGoText, waitsForYou, WHOLE } from './going'
+import { PAUSE, counted as countReply, fresh as freshGo, isGoText, waitsForYou, WHOLE } from './going'
 import { asksLeave, missing, putBack, track, untold, wordsOf as missedAs } from './pace'
 import { sendOn, acted, apiFailed, costs, flip, forgetTerms, go as goNow, idleOver, isIdle, keepGoing, newState, readSwitch, reopened, requestBegins, requestEnds, requestMoves, reviveOthers, stepDone, stopPressed, turnBegins, turnEnds, type Revival, type Seat } from './keeper'
 import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
@@ -59,7 +59,7 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { still, type Held } from './still'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, heardChunk, heardFrom, heardStep, isCrewAtWork, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
-import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf, wordsOf as typedWords } from './ledger'
+import { hasHandedOff, hearPrompt, ledgerNote, noteWords, sumLine, sumOf, wordsOf as typedWords } from './ledger'
 import { isNotice, plain as forReader, plainStep, spoken, typedIn } from './plain'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
@@ -1036,7 +1036,16 @@ async function bringBack($: any, now: number) {
     const no = await message($, b, text)
     await prove($, 'revive', no)
     return no
-  })
+  }, b => savedOff($, b))
+}
+/** A hand-off that you ordered and that is saved, whatever way it was carried out: read from what its own check wrote down. */
+async function savedOff($: any, b: Beat): Promise<boolean> {
+  return hasHandedOff($, await rootOfConfig($).catch(() => ''), b.id, b.go?.lifted ?? 0)
+}
+/** Marks this session as handed off before anything can take it for one that was cut off. */
+async function markSaved($: any) {
+  if (!me || me.go?.handed || me.handoff?.state === 'done') return
+  if (await savedOff($, me)) me.go = { ...(me.go ?? freshGo()), handed: true, sent: undefined }
 }
 /** What the app says of a session whose process seems to be gone. */
 async function stillThere($: any, b: Beat): Promise<'closed' | 'running' | 'gone' | 'unknown'> {
@@ -1348,6 +1357,7 @@ async function steady($: any) {
   await lookAgain($)
   await closeUnseen($, now)
   await turnEnds($, seatOf($), { reason: 'answer' }, countReply)
+    await markSaved($)
   await save($)
 }
 /** The list as the session's own file has it, for a change the earlier copy was the last to see. */
@@ -3381,7 +3391,8 @@ async function adopt($: any) {
       me.hold = { ...old.hold, isStopped: true }
       me.state = 'hold'
     } else if ((old.isCut || (old.isMid && !old.hold)) && turnId === undefined && me.ms === old.ms) me.isCut = true
-    if (turnId === undefined && !me.go?.end) reopened(keeper, old, me, await $.clock.now())
+    if (old.go?.handed || old.handoff?.state === 'done' || (await savedOff($, old))) me.go = { ...(me.go ?? freshGo()), lifted: old.go?.lifted, handed: true, sent: undefined }
+    else if (turnId === undefined && !me.go?.end) reopened(keeper, old, me, await $.clock.now())
     await bringOver($, old.id, me.id, me.lid, me.title)
     await moveCrew($, crew, old.id, me.id).catch((err: unknown) => log($, 'agents: ' + String(err)))
     // The new record first: no panel finds neither.
@@ -3870,7 +3881,8 @@ async function begin($: any, g: number) {
     keeper.acts = 1
     // Handed over by the copy before, which may have gone too early: looked at again in ten seconds.
     if (me.go?.sent !== undefined) me.go = { ...me.go, sent: now - 50_000 }
-  } else reopened(keeper, old, me, now)
+  } else if (!(await savedOff($, me))) reopened(keeper, old, me, now)
+  await markSaved($)
   // From here on this copy is the one in charge.
   mine()
   await keep($)
@@ -3921,6 +3933,7 @@ async function begin($: any, g: number) {
     await lookAgain($)
     me.state = 'rest'
     await turnEnds($, seatOf($), { reason: 'answer' }, countReply)
+    await markSaved($)
   }
   await save($)
   const isUp = ((await $.ui.panes().catch(() => [])) as { id: string }[]).some(p => p.id === PANE)
@@ -4633,6 +4646,7 @@ export const register: Register = (on: any) => {
       me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver && jobs.size === 0 ? 'done' : 'rest'
       me.ask = isAsk ? (held ?? lastLine.replace(/[*_`#]/g, '').slice(0, 140)) : undefined
       await turnEnds($, seatOf($), e, countReply)
+      await markSaved($)
       // At every end: demands from the panel that never got a step. A finished list: also what left it undone.
       let lost: string[] = []
       if (e.reason === 'answer' && !isAsk && me.steps.length > 0 && !me.handoff && me.go && keeper.isOn) {

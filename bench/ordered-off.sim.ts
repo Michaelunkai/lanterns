@@ -25,3 +25,22 @@ for (const from of ['hand-a', 'all-alloff']) test(`${from}: the new version come
   expect(a.ranCommands.filter((c: string) => c === 'handoff')).toHaveLength(1)
   expect(a.prompts.filter((t: string) => /cut off|lanterns-go/.test(t))).toEqual([])
 })
+// A hand-off ordered in plain words and carried out by reading the skill leaves no mark of a command: what its own check wrote down counts.
+const saved = (w: any, word: string, more: object = {}) => {
+  const own = w.isOwn; w.isOwn = (f: string) => own.call(w, f) || f.includes('/lanterns/ledger/')
+  const put = (f: string, v: string) => w.owns.set(f, { v, n: ++w.writes })
+  put('/c/lanterns/ledger/a.md', `# Ledger\n\n## 1 | ${new Date(w.now - 300_000).toISOString()} | typed\n> ${word}\n`)
+  put('/c/lanterns/ledger/a.check.json', JSON.stringify({ sid: 'a', at: w.now, savedAt: w.now, pass: true, saved: true, entries: 1, steps: 2, open: 2, missing: [], ...more }))
+}
+for (const [name, word, more, most] of [
+  ['ordered in plain words', 'i just clicked alloff, fix it and then do it yourself', {}, 0],
+  ['not ordered by you', 'Carry on with every step', {}, 1],
+  ['ordered but not saved', 'make the handoff', { saved: false }, 1],
+] as const) for (const how of ['a new version loads', 'the process ends and is opened again']) test(`a hand-off ${name}: ${how}: sent on ${most} times`, async () => {
+  const w = new World() as any; w.files = ['/c/skills/handoff/SKILL.md']; w.store.set('goon', { v: true, n: 1 }); await w.boot('panel'); const a = await w.boot('a'); void a.say('Do it', 1e9, undefined, true); await w.advance(2000)
+  await a.tool('TodoWrite', { todos: [{ content: 'One', status: 'in_progress' }, { content: 'Two', status: 'pending' }] }); await w.advance(4000)
+  saved(w, word, more)
+  const sent = (p: any) => p.prompts.filter((t: string) => /cut off|lanterns-go/.test(t)).length
+  if (how === 'a new version loads') { await a.finish('Saved.'); await a.update('../hooks'); await w.advance(600_000); expect(Math.min(1, sent(a))).toBe(most) }
+  else { a.alive = false; await w.advance(5000); const b = await w.boot('a'); await w.advance(600_000); expect(Math.min(1, sent(a) + sent(b))).toBe(most) }
+})

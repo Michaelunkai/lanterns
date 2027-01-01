@@ -153,6 +153,24 @@ export async function sumOf($: any, root: string, id: string, since: number): Pr
     return { is: 'none' }
   }
 }
+const ASKED = /hand[\s-]?off|all[\s-]?off/i
+/** Whether a hand-off of this session was saved after `since` because you asked for one, by whatever way it was carried out. */
+export async function hasHandedOff($: any, root: string, id: string, since: number): Promise<boolean> {
+  if (root === '' || !isSession(id)) return false
+  try {
+    const j = JSON.parse(String(await $.fs.read(`${root}/lanterns/ledger/${id}.check.json`)))
+    const at = Number(j.savedAt ?? j.at)
+    if (j.saved !== true || j.sid !== id || !(at > since)) return false
+    // One that the session made on its own account is no reason to stop.
+    return String(await $.fs.read(ledgerPath(root, id))).split(/\n(?=## \d+ \| )/).some(part => {
+      const h = /^## \d+ \| (\S+) \| (.+)/.exec(part)
+      const t = h ? Date.parse(h[1]!) : NaN
+      return h !== null && /^(?:typed|panel)/.test(h[2]!) && !/earlier session/.test(h[2]!) && t <= at && at - t < 1_800_000 && ASKED.test(part)
+    })
+  } catch {
+    return false
+  }
+}
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 const numbers = (l: number[]) => `${l.slice(0, 8).join(', ')}${l.length > 8 ? ' and more' : ''}`
 /** What came after the check is named: the check cannot have seen it. */
