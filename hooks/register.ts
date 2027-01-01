@@ -1526,7 +1526,7 @@ async function grant($: any) {
     // Its own name, as /rename gives it. While it replies that waits, and the panel has the name already.
     void $.command.run({ command: 'rename', args: w.title }).catch((err: unknown) => log($, 'rename: ' + String(err)))
   }
-  if (w.away === false) me.away = undefined
+  if (w.away === false) { me.away = undefined; me.back = w.at }
   if (w.away && (await $.clock.now()) - w.at < 20_000) {
     // First of all the mark: what ends below sends its notice at once, and that must start nothing.
     me.away = await $.clock.now()
@@ -1579,7 +1579,8 @@ async function sweepTerms($: any) {
 }
 /** Archive on one terminal session: what runs in it is stopped and its card goes. It comes back with your next message there. */
 async function putAway($: any, b: Beat) {
-  await tell($, `"${b.title}" is stopped and off the panel. Its terminal stays open, and your next message there brings the card back.`)
+  const isClosed = (await $.clock.now()) - b.at > staleOf(b)
+  await tell($, isClosed ? `"${b.title}" is off the panel.` : `"${b.title}" is stopped and off the panel. Its terminal stays open, and your next message there brings the card back.`)
   await putAll($, [b])
 }
 
@@ -1804,8 +1805,17 @@ async function pressUndo($: any) {
     undo = undefined
     for (const x of u.list) awayHere.delete(x.lid)
     $.ui.invalidate('ui.render')
-    for (const x of u.list) { const b = x.lid === me?.id ? me : beats.find(b => b.id === x.lid); if (b) await wishOf($, b, { away: false }) }
+    // An archived one is no longer among the cards: its record is read and put back at once, then its session is told.
+    await Promise.all(u.list.map(async x => {
+      if (x.lid === me?.id) return void (await wishOf($, me!, { away: false }))
+      const b = (await take($, 's:' + x.lid)) as Beat | undefined
+      if (!b) return
+      await put($, 's:' + x.lid, { ...b, away: undefined, back: await $.clock.now() })
+      void wishOf($, b, { away: false }).catch((err: unknown) => log($, 'undo: ' + String(err)))
+    }))
     readAt = 0
+    await readBeats($)
+    $.ui.invalidate('ui.render')
     return tell($, u.list.length === 1 ? `"${u.list[0]!.title}" is on the panel again.` : `${u.list.length} sessions are on the panel again.`)
   }
   isUndoing = true
@@ -2206,7 +2216,7 @@ async function press($: any, list: Beat[], want: 'pause' | 'run') {
   for (const b of near) {
     if (b.id === me?.id) continue
     if (want === 'run') {
-      $.clock.after(at - b.at > STALE ? 100 : 5000, () => void wake($, b, at).catch((err: unknown) => log($, String(err))))
+      $.clock.after(at - b.at > staleOf(b) ? 100 : 5000,() => void wake($, b, at).catch((err: unknown) => log($, String(err))))
       void resumeArchived($, b, at).catch((err: unknown) => log($, 'resume archived: ' + String(err)))
     } else $.clock.after(6000, () => void insist($, b, at).catch((err: unknown) => log($, String(err))))
   }
@@ -2660,12 +2670,29 @@ async function handFar($: any, b: Beat, isClosed = false) {
   await tell($, `"${b.title}" did not take /${name}: ${no}. Open it and type /${name}.`, true)
 }
 
+/** Resume on a terminal session that closed: one pane beside this one, however many panels were pressed. */
+async function reopenTerm($: any, b: Beat, at: number) {
+  const key = 'o:' + b.id
+  const c = await take($, key, { isVersioned: true })
+  if (at - Number(c?.value ?? 0) < 60_000) return
+  if ((await put($, key, at, { ifVersion: c?.version ?? 0 }))?.isSet === false) return
+  const config = String((await $.env.get('CLAUDE_CONFIG_DIR').catch(() => '')) ?? '')
+  const r = await newPane($, await rootOfConfig($), b.cwd ?? '.', '', 'r' + at.toString(36), platform, { resume: b.id, ...(config ? { config } : {}) })
+  if (r.no === undefined) return
+  await drop($, key)
+  orders.delete(b.id)
+  await notResumed($, b, `${r.no}. Run claude --resume ${b.id} in its folder`)
+}
+
 /** A session that did not answer is closed: the app opens it again with a message. */
 async function wake($: any, old: Beat, at: number) {
   const key = 'p:' + old.id
   const held = await take($, key, { isVersioned: true })
   const order = held?.value as Order | undefined
   if (order?.want !== 'run' || order.at !== at || order.isTaken) return
+  // A closed terminal session hears no message: it is opened again, and takes the order itself as it loads.
+  const seen = ((await take($, 's:' + old.id)) as Beat | undefined) ?? old
+  if (seen.term && (await $.clock.now()) - seen.at > staleOf(seen)) return reopenTerm($, seen, at)
   const mine = await put($, key, { ...order, isTaken: true }, { ifVersion: held.version })
   if (mine?.isSet === false) return
   const b = ((await take($, 's:' + old.id)) as Beat | undefined) ?? old
@@ -4039,8 +4066,8 @@ export const register: Register = (on: any) => {
       if (me.state !== 'done' && me.state !== 'hold') me.state = 'rest'
       me.helpers = 0
       me.kids = undefined
-      // Its terminal closes: nothing can start it again from a panel, so its card goes with it.
-      if (isTerm && e.reason !== 'clear') me.away = await $.clock.now()
+      // Its terminal closes: its card goes with it, unless it is paused or was cut off. Resume opens those again.
+      if (isTerm && e.reason !== 'clear' && !me.hold && !me.isCut) me.away = await $.clock.now()
       await save($)
       if (isAside) await noteRun($, true).catch(() => undefined)
       await copied()

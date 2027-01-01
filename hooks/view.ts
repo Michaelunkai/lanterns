@@ -26,7 +26,7 @@ import { dial, exactName } from './dial'
 import { isSame, levelName, modelLabel, type Choice } from './models'
 import type { Ask, Order } from './pause'
 import type { Need, Reply } from './needs'
-import { STALE } from './roster'
+import { STALE, staleOf } from './roster'
 import { oldWords, staleFor, trustBox } from './trust'
 import { ROW, spare, tall } from './tall'
 import { spentCard, spentTop } from './spent'
@@ -556,7 +556,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       m.unresumed?.get(b.id) ? m.unresumed.get(b.id)!
       : isHeld && hand?.state === 'done' ? 'Handed off, still paused'
       : isLined(b) ? (now ? waitWords(spot(b)) : '')
-      : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}, named to it again on Resume` : '', b.hold!.aside ? `set aside ${b.hold!.aside} automatic messages` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
+      : b.term && m.now - b.at > staleOf(b) && (isHeld || b.isCut) ? 'Its terminal closed. Resume opens it again.'
+      : isHeld ?(b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}, named to it again on Resume` : '', b.hold!.aside ? `set aside ${b.hold!.aside} automatic messages` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
       : m.revivals.get(b.id)?.no ? `${m.revivals.get(b.id)!.no}.`
       : b.isCut ? (m.keeping.isOn && b.go ? 'Cut off in the middle. It is opened again by itself.' : 'Cut off in the middle. Resume picks it up.')
       : b.dropped?.length ? droppedLine(b.dropped.length)
@@ -762,7 +763,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const lh = Math.round(letter * 1.35)
       let used = 0
       const text = (t: string, width: number, most: number, p: Record<string, unknown>) => { if (isDrawn) used += lined(t, letter, width, most, 400).length * lh + 4; return L(t, { room: width, size: 'caption', maxLines: most, ...p }) }
-      if (isTerm && says.length === 0 && !has) return undefined
       const now = isTerm ? false : text(doing ? `Now: ${doing}` : isBusy && !isAsk ? 'Now: thinking' : 'Nothing runs in it right now', room, 1, { color: tint(s.kind, m.look), weight: 'semibold', wrap: 'truncate-end' })
       // Closed, the newest message has two or three lines and the others one, so the card keeps its height as they come.
       const first = isOpen ? 6 : isSplit ? 3 : 2, other = isOpen ? 2 : 1, acts_ = isOpen ? 4 : 0
@@ -778,7 +778,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       // Its height is that of all it may ever hold: words come in all the time, and nothing under it may move with them.
       const lines = 1 + first + 4 * other + (acts_ > 0 ? 1 + acts_ : 0), parts = 1 + 5 + (acts_ > 0 ? 1 + acts_ : 0)
       const blank = (isDrawn ? lines * lh + parts * 4 - used : 0) + 2
-      return col([now, ...rows, ...did, empty(blank)], { key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
+      // A terminal draws no empty picture: there the rows stand in a box as tall as all they may ever take, from the first word.
+      if (isTerm) return col([Box({ flexDirection: 'column', height: lines - 1, overflow: 'hidden', children: [...rows, ...did] })], { key: `live-${b.id}`, backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md' })
+      return col([now, ...rows, ...did, empty(blank)],{ key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
     }
     /** The steps on the left, what it writes and does on the right. On a narrow panel one above the other. */
     const work = () => {

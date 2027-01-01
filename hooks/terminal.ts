@@ -27,17 +27,18 @@ import { homedir } from 'node:os'
 const o = JSON.parse(readFileSync(process.argv[2], 'utf8')); rmSync(process.argv[2], { force: true })
 const KEEP = /^(CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_GIT_BASH_PATH)$/
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => KEEP.test(k) || !/^(CLAUDE|LANTERNS|AI_AGENT)/i.test(k)))
-spawnSync(homedir() + '/.local/bin/claude.exe', ['--', o.task], { stdio: 'inherit', cwd: o.cwd, env })
+if (o.config) env.CLAUDE_CONFIG_DIR = o.config
+spawnSync(homedir() + '/.local/bin/claude.exe', o.resume ? ['--resume', o.resume] : ['--', o.task],{ stdio: 'inherit', cwd: o.cwd, env })
 // Ended well in any case, so that the pane closes with its session.
 process.exit(0)
 `
-/** A split pane beside this one, in the same tab, with a session that begins on your task. The words go by a file, so nothing in them is read as a command. Why not, or nothing. */
-export async function newPane($: any, root: string, cwd: string, task: string, name: string, platform: string): Promise<{ no?: string; isTab?: boolean }> {
+/** A split pane beside this one, in the same tab, with a session that begins on your task, or with `resume`, one that closed. The words go by a file, so nothing in them is read as a command. Why not, or nothing. */
+export async function newPane($: any, root: string, cwd: string, task: string, name: string, platform: string, more: { resume?: string; config?: string } = {}): Promise<{ no?: string; isTab?: boolean }> {
   if (platform !== 'windows') return { no: 'this works on Windows only' }
   const dir = `${root}/lanterns/new`
   try {
     await $.fs.write(`${dir}/run.mjs`, RUN)
-    await $.fs.write(`${dir}/${name}.json`, JSON.stringify({ task, cwd }))
+    await $.fs.write(`${dir}/${name}.json`, JSON.stringify({ task, cwd, ...more }))
     // The pane takes its file as soon as it runs. One that still lies there found no room: then it gets a tab.
     for (const how of ['split-pane', 'new-tab']) {
       const r = await $.process.run(['C:\\Windows\\System32\\cmd.exe', '/d', '/c', WT, '-w', '0', how, 'node', `${dir}/run.mjs`, `${dir}/${name}.json`], { timeoutMs: 15_000 })
