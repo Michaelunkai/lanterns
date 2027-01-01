@@ -27,7 +27,7 @@ import { clock, doing } from './words'
 import { newStream, streamed } from './stream'
 import { sigOf } from './sig'
 import { even, forgetShown, shownOf, truthOf } from './even'
-import { assign, draw, type Acts, type Model } from './view'
+import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { AWAY, band, ROOMY, topLine } from './band'
 import { terminalUi } from './term'
@@ -574,7 +574,7 @@ async function paint($: any, now: number) {
       const its = navs.get(sid) ?? newNav(nav)
       its.cards = new Set(w.opens ?? (w.open ? [w.open] : []))
       navs.set(sid, its)
-      const tree = draw(w.isTerm ? terminalUi(ui) : ui, { ...modelNow(now), open: w.open, self: sid, own: allBeats.find(b => b.id === sid), nav: its }, w.cols, w.place, actsFor($, its, true))
+      const tree = draw(w.isTerm ? terminalUi(ui) : ui, { ...modelNow(now), open: w.open, self: sid, nav: its }, w.cols, w.place, actsFor($, its, true))
       const json = JSON.stringify(tree)
       eased.set(sid, { on, open: w.open, json, at: now })
       // Seconds tick in it, so it changes all the time: every other second is enough, and at once after a press.
@@ -3192,12 +3192,6 @@ async function readOwn($: any) {
   beats = withListed(fresher(beats.filter(b => !b.isListed), await filedBeats($), at), at)
   allBeats = beats
 }
-/** Its own colour, once and for good: one that nobody has whose record is still there, so the same one on every panel. */
-function pickHue() {
-  if (!me || me.hue !== undefined || me.under !== undefined) return
-  me.hue = assign([...allBeats.filter(b => b.id !== me!.id).map(b => ({ ...b, startedAt: 0 })), me]).get(me.id)
-  dirty = true
-}
 async function readAll($: any): Promise<void> {
   const now = await $.clock.now()
   readAt = now
@@ -3225,7 +3219,6 @@ async function readAll($: any): Promise<void> {
   // Never this session's own: that one is in hand.
   beats = withListed(heldOn(beats.filter(b => b.id !== me?.id && !b.isListed), out, now), now)
   allBeats = beats
-  pickHue()
   out.splice(0, out.length, ...beats)
   runs = []
   for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('u:'))) {
@@ -3805,7 +3798,7 @@ function modelNow(now: number): Model {
   const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
   const open2 = demoSince > 0 ? demoNeeds : needs
   for (const l of open2.values()) for (const n of l) if (!drawnFirst.has(n.id)) drawnFirst.set(n.id, now)
-  const common = { now, own: demoSince > 0 ? undefined : me, pics, moves: movesNow(moves, allBeats, now), crew: demoSince > 0 ? demoCrew : crew, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: isHanding_ ? 'handall' : armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && progress.to === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, nav, runs: demoSince > 0 ? [] : runs, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
+  const common = { now, pics, moves: movesNow(moves, allBeats, now), crew: demoSince > 0 ? demoCrew : crew, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: isHanding_ ? 'handall' : armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && progress.to === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, nav, runs: demoSince > 0 ? [] : runs, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
     broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, keeping: { isOn: true }, revivals: new Map(), choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   // A card whose Archive was pressed leaves at once; it comes back, with the reason, only if the app refuses.

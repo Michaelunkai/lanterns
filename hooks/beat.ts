@@ -111,8 +111,6 @@ export type Beat = {
   toldFile?: number
   /** Its list comes from that file: the file's time of change when it was last read. */
   filed?: number
-  /** Its colour and figure, chosen once by the session itself: every panel shows it in this one, whoever else comes or goes. */
-  hue?: number
   /** What it last waited for, and when that should be over: kept while it runs, also while the session works on. */
   until?: { at: number; ids: string[] }
   /** The next steps it adds are old ones cut finer, not new work. */
