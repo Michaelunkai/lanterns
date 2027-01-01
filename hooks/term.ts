@@ -192,10 +192,23 @@ export const SIGN: Record<string, string> = { pause: '║', run: '►', hand: '�
 export const BOXED: Record<string, string> = { done: '[x]', now: '[►]', todo: '[ ]', skip: '[-]' }
 /** More rows than this in one drawing and the app would refuse it: then finished steps give way first. */
 export const MOST_ROWS = 1500
+/** The app draws the first 100,000 characters of a panel. This many of them go to the steps of all sessions together. */
+export const STEP_TEXT = 70_000
+/** The longest a step's text may be so that all of them fit: no step loses its row, and short ones are never cut. */
+export function longestFor(lengths: number[], budget = STEP_TEXT, each = 16): number {
+  const sorted = [...lengths].sort((a, b) => a - b)
+  let left = budget - each * sorted.length
+  for (let i = 0; i < sorted.length; i++) {
+    const share = Math.floor(left / (sorted.length - i))
+    if (sorted[i]! > share) return Math.max(12, share)
+    left -= sorted[i]!
+  }
+  return Infinity
+}
 export type StepLine = { key: string; status: string; n: number; text: string; time: string }
 
 /** Every step of a session on a row of its own, in the order of its list. `isWhole`: long ones are written out. */
-export function stepList(id: string, list: StepLine[], color: string, isWhole: boolean, most: number, { Box, T, c }: Pick<Kit, 'Box' | 'T' | 'c'>): any[] {
+export function stepList(id: string, list: StepLine[], color: string, isWhole: boolean, most: number, { Box, T, c }: Pick<Kit, 'Box' | 'T' | 'c'>, longest = Infinity): any[] {
   const wide = String(list.length).length
   const over = Math.max(0, list.length - most)
   let gone = 0
@@ -209,7 +222,7 @@ export function stepList(id: string, list: StepLine[], color: string, isWhole: b
       children: [
         fixed(Box, T(BOXED[x.status] ?? '[ ]', { color: isDone ? c.ok : isNow ? color : c.faint, weight: isDone || isNow ? 'bold' : 'regular' })),
         fixed(Box, T(String(x.n || '-').padStart(wide), { color: isNow ? color : c.faint })),
-        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(x.text, { color: isNow ? c.text : isDone ? c.ok : x.status === 'skip' ? c.faint : c.soft, weight: isNow ? 'bold' : 'regular', ...(isWhole || isNow ? {} : { wrap: 'truncate-end' }) })] }),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(!isNow && x.text.length > longest ? x.text.slice(0, longest - 1) + '…' : x.text, { color: isNow ? c.text : isDone ? c.ok : x.status === 'skip' ? c.faint : c.soft, weight: isNow ? 'bold' : 'regular', ...(isWhole || isNow ? {} : { wrap: 'truncate-end' }) })] }),
         x.time !== '' && fixed(Box, T(x.time, { color: isNow ? c.text : c.faint })),
       ].filter(Boolean),
     })

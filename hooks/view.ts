@@ -15,7 +15,7 @@ import { sumLine } from './ledger'
 import { percentOf } from './percent'
 import type { Pic } from './pictures'
 import { race } from './race'
-import { lane, aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar } from './term'
+import { lane, longestFor, aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar } from './term'
 import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
 import { lineOf, MANY, shareOf } from './rows'
@@ -306,6 +306,12 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   seen.sort((x, y) => isStill(x) - isStill(y) || spots.get(spotId(x))!.place - spots.get(spotId(y))!.place)
 
   const busy = seen.filter(s => s.mood === 'work' || s.mood === 'ask')
+  // In a terminal every step of every session has its row: how long its text may be so that the app draws all of them.
+  let room_: number | undefined
+  // Rows are shared out the same way: a short list leaves its share to a long one.
+  let rows_: number | undefined
+  const rowRoom = () => (rows_ ??= longestFor(everyone.map(s => s.b.steps.length), MOST_ROWS, 0))
+  const textRoom = () => (room_ ??= longestFor(everyone.flatMap(s => s.b.steps.map(x => (nav.cards.has(s.b.id) ? x.text.length : Math.min(columns, x.text.length))))))
   // Only a clock that runs has a finish time: one that waits for you or is paused stands still.
   // Added demands as rows of their own.
   const addedOf = (b: Beat, due: Seen['due'], time: Seen['time']) => {
@@ -703,7 +709,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const todo = b.steps.filter(x => x.status === 'todo').length + added.length
       return [
         row([N('Steps', { color: c.text, weight: 'bold' }), tally(s.done, s.total + added.length) === '' && N('none yet', { color: c.soft })], { columnGap: 2 }),
-        ...stepList(b.id, [...all, ...more], tint(s.kind, m.look), isOpen, Math.max(40, Math.floor(MOST_ROWS / Math.max(1, everyone.length))), { Box, T: N, c }),
+        ...stepList(b.id, [...all, ...more], tint(s.kind, m.look), isOpen, Math.max(40, rowRoom()), { Box, T: N, c }, isOpen ? textRoom() : Math.min(columns, textRoom())),
       ]
     }
     /** A field that is always there, right under the steps. */
