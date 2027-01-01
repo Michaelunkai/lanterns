@@ -383,8 +383,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const isArmed = m.armed === cmd
     const ink = isArmed ? '#2B1A00' : color
     return Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Button({
-      key: 'all-' + cmd, label: isArmed ? `Your /${cmd} command is running` : `${cmd}: runs your /${cmd} command`, plain: true, onPress: () => acts.all(cmd),
-      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: mark, height: mark }), press_(isArmed ? (isNarrow ? 'Running' : `${cmd}: running`) : cmd, isArmed ? ink : c.text, 'semibold')].filter(Boolean) })],
+      key: 'all-' + cmd, label: isArmed ? `Your /${cmd} command is running` : cmd === 'handall' ? 'handall: runs your /handall command, the app may ask you to allow its starts' : `${cmd}: runs your /${cmd} command`, plain: true, onPress: () => acts.all(cmd),
+      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [canSvg && Svg({ source: glyph(kind, ink), alt: '', width: mark, height: mark }), press_(isArmed ? (isNarrow ? 'Running' : `${cmd}: running`) : cmd === 'handall' ? 'handall · may ask' : cmd, isArmed ? ink : c.text, 'semibold')].filter(Boolean) })],
     })] })
   }
   const commands = Box({ flexDirection: 'row', columnGap: 'sm', children: [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')] })
