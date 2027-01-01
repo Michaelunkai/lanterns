@@ -772,7 +772,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const blocked = !m.isUpdating || !l_ ? ''
     : l_.isOut ? 'This copy does not stand in your skills folder, so it cannot update itself. Run the install line once.'
     : l_.state === 'trying' && l_.to && l_.to !== m.version ? `Lanterns ${l_.to} is in place. This session takes it by itself when its reply ends.`
-    : l_.fails > 1 ? `New versions cannot be read right now: ${l_.err ?? 'no answer'}.`
+    : l_.fails > 1 && l_.err ? `New versions cannot be read right now: ${l_.err}.`
     : m.updated?.isBack ? `${m.updated.v === '?' ? 'The newest version' : m.updated.v} was not taken: ${m.updated.why ?? 'it did not load'}. ${m.version} goes on.` : ''
   const lost = m.lost.length > 0 && Box({
     flexDirection: 'column', backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', rowGap: 'xs',
@@ -817,7 +817,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       T(proof, { size: 'caption', color: c.faint }),
       ...(m.broken.length > 0 ? [col([T('Not working on this computer yet', { size: 'footnote', weight: 'semibold', color: c.ask }), ...m.broken.map(x => T(x, { size: 'caption', color: c.text }))], { backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', rowGap: 'xs' })] : []),
       row([
-        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T([running, m.isUpdating ? 'New versions install themselves.' : 'New versions do not install themselves.', m.updated && !m.updated.isBack ? `Updated to ${m.updated.v} at ${clock(m.updated.at)}.` : ''].filter(Boolean).join(' '), { size: 'caption', color: c.faint })] }),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T([running, m.isUpdating ? 'New versions install themselves.' : 'New versions do not install themselves.', m.updated && !m.updated.isBack && m.updated.v === m.version ? `Updated to ${m.updated.v} at ${clock(m.updated.at)}.` : ''].filter(Boolean).join(' '), { size: 'caption', color: c.faint })] }),
         Box({ flexShrink: 0, children: [pill('updates', m.isUpdating ? 'Turn off' : 'Turn on', acts.updates)] }),
       ]),
       blocked !== '' && row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(blocked, { size: 'caption', color: c.ask })] }), Box({ flexShrink: 0, children: [pill('look-now', 'Try again', acts.lookNow)] })]),

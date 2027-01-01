@@ -3,10 +3,11 @@
 // repeating timers stopped, and its calls refused once the hooks it was in have returned.
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { World } from './world'
 setDefaultTimeout(60_000)
 const NEW = import.meta.dir + '/../hooks', OLD = process.env.OLD
-const tmp = mkdtempSync('/tmp/lanterns-live-'), NEXT = tmp + '/hooks'
+const tmp = mkdtempSync(tmpdir() + '/lanterns-live-'), NEXT = tmp + '/hooks'
 cpSync(NEW, NEXT, { recursive: true })
 const code = readFileSync(NEXT + '/register.ts', 'utf8'), version = /const VERSION = '([\d.]+)'/.exec(code)![1]!
 writeFileSync(NEXT + '/register.ts', code.replace(`const VERSION = '${version}'`, "const VERSION = '99.0.0'"))

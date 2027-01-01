@@ -22,6 +22,7 @@ import { clock, doing } from './words'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { newest, soon } from './linefile'
+import { handAll, handedWords } from './handall'
 import { enter, hasPlace, isRunning, leaves, newState as newLine, press as pressLine, takes, tick as tickLine, type Desk, type LinePress } from './line'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
@@ -40,7 +41,7 @@ import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsa
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.10'
+const VERSION = '0.12.11'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -519,6 +520,8 @@ async function keepCurrent($: any) {
   if (isRetired || isPlacing || !isInstalled($)) return
   const now = await $.clock.now()
   progress = ((await take($, 'upd')) as Progress | undefined) ?? progress
+  // A version put here by hand is an update too: the panel then names it, not the last one that came by itself.
+  if (progress.state === undefined && progress.last && isNewer(VERSION, progress.last.v)) await setProgress($, p => (p.state === undefined && p.last && isNewer(VERSION, p.last.v) ? { ...p, last: { v: VERSION, at: now } } : undefined))
   // Installed by hand meanwhile, or by a version that is gone: that try is over.
   if (progress.state === 'trying' && VERSION !== progress.to && VERSION !== progress.from && now - progress.at! > 5000) await setProgress($, p => (p.state === 'trying' ? { ...p, state: undefined, seen: undefined } : undefined))
   if (progress.state === 'trying') {
@@ -537,7 +540,8 @@ async function keepCurrent($: any) {
     const head = refs.ok ? headIn(refs.text) : undefined
     if (!head) throw new Error(`the server answered ${refs.status}`)
     await noteLook($, now)
-    if (head === progress.seen && !isStuck) return
+    // Nothing new, and the server was read: the run of bad looks is over, so the warning goes and the next wait is a minute again.
+    if (head === progress.seen && !isStuck) return void (progress.fails && (await setProgress($, p => ({ ...p, fails: 0 }))))
     const got = await $.http.fetch(`${FILES}${head}/release/latest.json`)
     if (!got.ok) throw new Error(`the server answered ${got.status}`)
     const m = await readManifest(got.text, VERSION)
@@ -1093,9 +1097,9 @@ async function runHere($: any, cmd: string) {
   const name = await locate($, cmd)
   if (!name) return say(`There is no /${cmd} command on this computer, so nothing was sent.`, true)
   const wasBusy = turnId !== undefined && !isHeld
-  // On your phone the app starts sessions only in a reply to a message you typed yourself. A press on an idle session
-  // would open a reply it refuses, which then goes round in circles: said at once instead, and nothing is sent.
-  if (cmd === 'handall' && !wasBusy && isRemote) return say('handall: on Remote Control the app starts sessions only after a message you type. Type /handall in a session, or press this while a session works.', true)
+  // With Remote Control on, the app starts sessions only in a reply to a message you typed yourself. A press on an
+  // idle session would open a reply it refuses, so the panel starts the sessions itself, which the app does allow.
+  if (cmd === 'handall' && !wasBusy && isRemote) return void handHere($)
   errand = { name, cmd, isSeen: false, isPlain: false, at: now }
   // alloff: the order itself is given here and now, by the owner's own script, before any reply starts. Every running
   // session then hands off at its next action, whichever session this button was pressed in and whatever that
@@ -1130,6 +1134,27 @@ async function runHere($: any, cmd: string) {
   if (wasBusy) await $.turn.abort({ turnId }).catch((err: unknown) => log($, 'abort: ' + String(err)))
   say(wasBusy ? `/${cmd} is running in this session. The reply it was on has ended.` : `/${cmd} is running in this session.`)
   asTyped($)
+}
+
+let isHanding_ = false
+/** /handall without a reply: once at a time, and the button shows it until it is done. */
+async function handHere($: any) {
+  if (isHanding_) return
+  isHanding_ = true
+  await tell($, 'handall: starting your saved hand-offs.')
+  $.ui.invalidate('ui.render')
+  try {
+    const done = await handAll($, await rootOfConfig($))
+    const { text, isBad } = handedWords(done)
+    await tell($, text, isBad)
+    void prove($, 'handall', done.refused ?? done.failed).catch(() => undefined)
+  } catch (err) {
+    await tell($, `handall: ${String(err).replace(/^Error: /, '').slice(0, 160)}`, true)
+  } finally {
+    isHanding_ = false
+    armed = undefined
+    $.ui.invalidate('ui.render')
+  }
 }
 
 /** Runs the command exactly as if you had typed it. */
@@ -2827,7 +2852,7 @@ function modelNow(now: number): Model {
   const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
   const open2 = demoSince > 0 ? demoNeeds : needs
   for (const l of open2.values()) for (const n of l) if (!drawnFirst.has(n.id)) drawnFirst.set(n.id, now)
-  const common = { now, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
+  const common = { now, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: isHanding_ ? 'handall' : armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
     broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, keeping: { isOn: true }, revivals: new Map(), choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   // A card whose Archive was pressed leaves at once; it comes back, with the reason, only if the app refuses.

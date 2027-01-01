@@ -1,0 +1,77 @@
+// The handall button where the app refuses the typed command: the panel starts the saved hand-offs itself.
+import { expect, test } from 'bun:test'
+import { capEffort, capModel, handAll, handedWords } from '../hooks/handall'
+import { World } from './world'
+
+const task = (id: string, o: Record<string, unknown> = {}) => ({ id, title: id, model: 'claude-opus-5-6', effort: 'low', startedBefore: null, start: { title: id, prompt: `Continue ${id}`, background: 'b'.repeat(90) }, ...o })
+/** The app and the script as one plain stand-in: every call is written down. */
+function app(tasks: unknown[], o: { open?: string[]; refuse?: string; own?: object } = {}) {
+  const calls: any[] = [], runs: string[][] = []
+  let n = 0
+  const $ = {
+    process: { run: async (argv: string[]) => { runs.push(argv.slice(2)); return { stdout: argv[2] === 'list' ? JSON.stringify({ count: tasks.length, stillWriting: [], tasks }, null, 1) : 'RECORDED', stderr: '' } } },
+    tool: { call: async (a: any) => {
+      calls.push(a)
+      const name = a.tool.split('__').pop()
+      if (name === 'list_sessions') return { result: JSON.stringify((o.open ?? []).map(sessionId => ({ sessionId }))) }
+      if (name === 'get_session') return { result: JSON.stringify(o.own ?? { model: 'claude-sonnet-5-6', effort: 'medium' }) }
+      if (name === 'start_session') return o.refuse ? { deny: o.refuse } : { result: `Started session "${a.title}" (session_id: local_${++n}, name: ${a.title}). It runs on claude-haiku-5-5, the configured subagent model.` }
+      return { result: 'ok' }
+    } },
+  }
+  const named = () => calls.map(c => c.tool.split('__').pop())
+  return { $, calls, runs, named }
+}
+
+test('every saved hand-off gets one session, on its model, pinned, detached and recorded', async () => {
+  const { $, calls, runs, named } = app([task('a'), task('b', { model: 'claude-haiku-5-5' })])
+  const h = await handAll($, '/c')
+  expect(h).toEqual({ started: ['a', 'b'], running: [], unsaved: 0 })
+  const start = calls.find(c => c.tool === 'mcp__ccd_session__start_session')
+  expect(Object.keys(start).sort()).toEqual(['background', 'context', 'initiation', 'prompt', 'title', 'tool'])
+  expect(start.initiation).toBe('user_asked')
+  expect(named().slice(2, 10)).toEqual(['start_session', 'set_session_model', 'set_session_effort', 'set_pinned', 'stop_session', 'send_message', 'detach_session', 'start_session'])
+  // opus and fable are more than the pressed session has, so its own; haiku is less, so as asked, and no restart then
+  expect(calls.filter(c => c.tool.endsWith('set_session_model')).map(c => c.model)).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5'])
+  expect(named().filter(n => n === 'stop_session').length).toBe(1)
+  expect(runs).toEqual([['list'], ['record', 'a=local_1', 'b=local_2']])
+  expect(handedWords(h)).toEqual({ text: 'handall: 2 sessions started and pinned: a, b.', isBad: false })
+})
+test('a hand-off whose session is still there is not started twice', async () => {
+  const { $, named } = app([task('a', { startedBefore: { sessionId: 'local_old' } })], { open: ['local_old'] })
+  const h = await handAll($, '/c')
+  expect(h.running).toEqual(['a']); expect(named()).not.toContain('start_session')
+  expect(handedWords(h).text).toBe('handall: 1 hand-off has its session already.')
+})
+test('a refused start ends the run, records nothing and says why and what to do', async () => {
+  const { $, runs, named } = app([task('a'), task('b')], { refuse: 'Not started: you are away.' })
+  const h = await handAll($, '/c')
+  expect(named().filter(n => n === 'start_session').length).toBe(1)
+  expect(runs).toEqual([['list']])
+  expect(handedWords(h)).toEqual({ text: 'handall: the app would not let the panel start a session (Not started: you are away.). Type /handall in a session, or press this while a session works.', isBad: true })
+})
+test('no saved hand-off, and a list that cannot be read, are said as they are', async () => {
+  expect(handedWords(await handAll(app([]).$, '/c')).text).toBe('handall: there is no saved hand-off.')
+  const bad = app([]); bad.$.process.run = async () => ({ stdout: 'HANDALL FAILED | reason=Daymark is not answering', stderr: '' })
+  expect(handedWords(await handAll(bad.$, '/c'))).toEqual({ text: 'handall: HANDALL FAILED | reason=Daymark is not answering', isBad: true })
+})
+test('nothing is started when the app gives no list of sessions or no model', async () => {
+  const deaf = app([task('a')]); const call = deaf.$.tool.call
+  deaf.$.tool.call = async (a: any) => (a.tool.endsWith('list_sessions') ? { deny: 'the app is busy' } : call(a))
+  expect((await handAll(deaf.$, '/c')).failed).toContain('did not list'); expect(deaf.named()).not.toContain('start_session')
+  const mute = app([task('a')], { own: {} })
+  expect((await handAll(mute.$, '/c')).failed).toContain('which model'); expect(mute.named()).not.toContain('start_session')
+})
+test('never more than the pressed session has', () => {
+  expect(capModel('claude-fable-5-2', 'claude-opus-5-6')).toBe('claude-opus-5-6')
+  expect(capModel(null, 'claude-opus-5-6')).toBe('claude-opus-5-6')
+  expect(capEffort('high', 'medium')).toBe('medium')
+  expect(capEffort('low', 'medium')).toBe('low')
+})
+test('pressed in a session at rest with Remote Control on, no reply is begun and no red line says to type it', async () => {
+  const w = new World(); w.files = ['/c/skills/handall/SKILL.md']; w.remote = true
+  const panel = await w.boot('panel'); await w.advance(12_000)
+  await panel.press('all-handall'); await w.advance(20_000)
+  expect(panel.submits).toEqual([]); expect(panel.ranCommands).toEqual([])
+  expect(await panel.text()).not.toContain('the app starts sessions only after a message you type')
+})
