@@ -16,6 +16,11 @@ export function plain(text: unknown): string {
   return String(text ?? '').replace(BLOCKS, ' ').replace(/\[(?:Image|Pasted text|Attachment)\s*#?\d*[^\]\n]*\]/gi, ' ').replace(TAGS, ' ')
     .replace(PATHS, p => last(p).replace(IDS, '')).replace(IDS, ' ').replace(/[ \t]{2,}/g, ' ').replace(/ +([,.;:!?])/g, '$1').trim()
 }
+/** What you put into an orange box, without the panel's own frame where it was copied from there. Nothing is left of the box's own line. */
+export function typedIn(text: string): string {
+  const t = /[\u2500-\u257f]/.test(text) ? text.replace(/[\u2500-\u257f]+/g, ' ').split('\n').map(l => l.replace(/[ \t]{2,}/g, ' ').trim()).filter(Boolean).join('\n') : text
+  return t.replace(/(?:\+ Add\s*:?\s*)?Type a demand or step(?: for [^\n]{0,44}?)?(?=\s*(?:\+ Image|\n|$))(?:\s*\+ Image)?/g, '').replace(/^\s*\+ (?:Add|Image)\s*:?\s*$/gm, '').trim() === '' ? '' : t
+}
 /** What a session wrote, as it wrote it: only what the app put in and the ids are taken out. */
 export const spoken = (text: unknown): string => String(text ?? '').replace(BLOCKS, ' ').replace(IDS, ' ').replace(/[ \t]{2,}/g, ' ').trim()
 /** For one step: its words, or what can be said of it when it was nothing but codes. */

@@ -1,6 +1,6 @@
 // Nothing on the panel that only a program can read, and nothing taken for a demand that nobody typed.
 import { expect, test } from 'bun:test'
-import { isNotice, plain, plainStep } from '../hooks/plain'
+import { isNotice, plain, plainStep, typedIn } from '../hooks/plain'
 import { World } from './world'
 const DONE = '<task-notification>\n<task-id>bmaoro8v8</task-id>\n<tool-use-id>toolu_01UQBZ2gbsUvZR5sDUwPT5aW</tool-use-id>\n<output-file>C:\\Temp\\claude\\838757565bfd39b2\\tasks\\bmaoro8v8.output</output-file>\n<status>completed</status>\n<summary>Background command "Read the reruns" completed (exit code 0)</summary>\n</task-notification>'
 const PEER = 'Another Claude session sent a message while you were working:\n<cross-session-message from="uds:x">Please merge my branch and install it. Then tell me.</cross-session-message>'
@@ -23,4 +23,9 @@ test('the end of a job, another session’s message and a reminder are no demand
   expect(told.filter(t => t.includes('add every step this message needs'))).toEqual([])
   await a.fire('prompt.submit', { text: 'Make the title blue and then check it in a test', origin: { kind: 'composer' } }, async (e: any) => ({ text: e.text })); await w.advance(3000)
   expect(await panel.text()).toContain('Make the title blue')
+})
+test('the orange box takes what you typed, and never its own line copied back', () => {
+  expect(typedIn('  \u2502  \u2502 + Add : Type a demand or step for lanterns                         + Image  \u2502  \u2502')).toBe('')
+  expect(typedIn('\u2502 \u2502 Make the title blue \u2502')).toBe('Make the title blue')
+  for (const t of ['Make the title blue', 'Type a demand or step for the cook, then test it', 'a\n\n  b']) expect(typedIn(t)).toBe(t)
 })
