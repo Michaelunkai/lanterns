@@ -172,3 +172,13 @@ test('in the panel: a session that goes on by itself with the same steps starts 
   void a.say('Now do it all over again please'); await w.advance(3000)
   expect(total()).toBeGreaterThan(held); expect(w.val('s:a').due.plus.why).toBe('message')
 })
+test('as on 2027-01-01: an hour of tests, then forty steps ticked in bunches: 550 open steps are hours, not one and a half', () => {
+  const M = 60_000, steps: Step[] = []; let t = 0, id = 0
+  const done = (n: number, ms: number) => { for (let i = 0; i < n; i++) { steps.push({ id: ++id, text: 'Part ' + id, status: 'done', h: 3 * M, a: t, b: t + ms, isBatch: n > 1 }); t += ms } }
+  for (let i = 0; i < 12; i++) done(1, 4 * M)
+  for (let i = 0; i < 4; i++) { done(1, 3 * M); done(10, 12_000) }
+  for (let i = 0; i < 550; i++) steps.push({ id: ++id, text: 'Part ' + id, status: i ? 'todo' : 'now', h: 3 * M, ...(i ? {} : { a: t }) })
+  const h = estimate(steps, t, emptyLearned()).total!.mid / 3_600_000; console.log('hours', h.toFixed(1))
+  // 52 steps in 68 minutes: 550 more at that pace are 12 hours.
+  expect(h).toBeGreaterThan(7); expect(h).toBeLessThan(18)
+})

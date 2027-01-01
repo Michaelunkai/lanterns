@@ -296,7 +296,24 @@ export function paceOf(steps: Step[]): { n: number; of: (s: Step) => number } | 
   if (done.length < 3) return undefined
   const usual = at(up(done.map(log)), 0.5)
   const guessed = done.filter(s => s.h), off = guessed.length < 3 ? undefined : at(up(guessed.map(s => log(s) - Math.log(s.h!))), 0.5)
-  return { n: done.length, of: s => Math.exp(s.h && off !== undefined ? SELF * usual + (1 - SELF) * (Math.log(s.h) + off) : usual) }
+  const of = (s: Step) => Math.exp(s.h && off !== undefined ? SELF * usual + (1 - SELF) * (Math.log(s.h) + off) : usual)
+  const k = slower(steps, of)
+  return { n: done.length, of: s => of(s) * k }
+}
+/** The last hour of work, or its last eight steps where those took longer. */
+const HOUR = 60 * MIN, AT_LEAST = 8
+/**
+ * How many times longer the last hour really took than this pace says of the steps done in it. Steps ticked in
+ * bunches (20 at once after an hour of tests) make the usual step look like seconds: the hour itself tells the truth.
+ */
+function slower(steps: Step[], of: (s: Step) => number): number {
+  const done = steps.filter(isMeasured).sort((a, b) => a.b! - b.b!), end = done.at(-1)?.b ?? 0
+  let i = done.length
+  while (i > 0 && (done.length - i < AT_LEAST || end - done[i - 1]!.b! < HOUR)) i--
+  const last = done.slice(i)
+  if (last.length < AT_LEAST) return 1
+  const from = i > 0 ? done[i - 1]!.b! : Math.min(...last.map(s => s.a!))
+  return Math.max(1, Math.min(10, (end - from) / Math.max(1, last.reduce((n, s) => n + of(s), 0))))
 }
 export function estimate(steps: Step[], now: number, l: Learned): Estimate {
   const e = estimate0(steps, now, l)

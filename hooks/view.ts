@@ -609,8 +609,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
                 L(big, { end: true, color: staleFor(b, m.now) !== undefined ? c.faint : isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : mood === 'rest' ? c.faint : m.look === 'dark' ? c.text : c.text, size: isNarrow ? 'body' : 'heading', weight: 'bold', tabular: true, wrap: 'truncate-end' }),
               ], { columnGap: isTerm ? 2 : 'md' }),
               small !== '' && L(small, { end: true, size: 'caption', color: c.faint, tabular: true, wrap: 'truncate-end' }),
+              // One line for both, so the card never loses a row under your pointer: a click meant for a field would land beside it.
               more ? L(more, { end: true, size: 'caption', color: c.ask, tabular: true, wrap: 'truncate-end' }) : due?.isRough && time && !isHeld && !isOver && L('first guess', { end: true, size: 'caption', color: c.slow, wrap: 'truncate-end' }),
-              more && due?.isRough && time && !isHeld && !isOver && L('first guess', { end: true, size: 'caption', color: c.slow, wrap: 'truncate-end' }),
             ]
 
     const beside = Math.max(200, inner - size - 32 - Math.max(breadthOf([big], { size: 'heading' }) + (tallied ? breadthOf([tallied]) + 16 : 0), breadthOf([small, more || 'first guess'])))
