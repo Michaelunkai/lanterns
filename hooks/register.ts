@@ -3397,6 +3397,8 @@ async function refresh($: any, now: number) {
     try {
       await askFace($, now, site.cols, String(site.placement))
       if (sigOf(compose($, now)) === drawnSig) return
+      // Several sessions writing at once change it all the time: one drawing for what came within two seconds.
+      if (drawnSig !== '' && now - hookAt < 1900) return
     } catch {
       // drawn by the app's own call then
     }
