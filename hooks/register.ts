@@ -6,7 +6,7 @@
 // makes plans the steps of a demand you add, beside the session. Both have a switch.
 import type { Register } from 'claude-code'
 import { copied, filedBeats, filesUnder, isPoked, poke } from './beatfile'
-import { drop, isInTerminal, jam, keysIn, put, putOwn, take } from './store'
+import { drop, hasScreen, isInTerminal, jam, keysIn, put, putOwn, take } from './store'
 import { isWritten } from './beatfile'
 import { fresher, heldOn, overlaid } from './fresh'
 import { reading, working, type Act, type Beat } from './beat'
@@ -289,6 +289,12 @@ const log = ($: any, text: string) => $.ui.log('Lanterns: ' + text, { to: 'debug
 /** Whether this run belongs to a session that is alive: then that session's card is the only one. */
 async function aside($: any, now: number): Promise<boolean> {
   if (!me?.under) return (isAside = false)
+  // Its screen may come up a moment after it: from then on it stands by itself.
+  if (await hasScreen($)) {
+    void drop($, 'u:' + me.id).catch(() => undefined)
+    me.under = undefined
+    return (isAside = false)
+  }
   const parent = (await take($, 's:' + me.under).catch(() => undefined)) as Beat | undefined
   const is = parent?.v === 1 && now - parent.at <= STALE
   if (is && !isAside) await drop($, 's:' + me.id).catch(() => undefined)
@@ -3717,12 +3723,10 @@ async function begin($: any, g: number) {
   // session's mark in its environment. It is part of that session: it gets no card and is never paused or sent on.
   const host = String((await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => '')) ?? '')
   const born = String((await $.env.get('CLAUDE_CODE_SESSION_ID').catch(() => '')) ?? '')
-  // A terminal you can type in is a session of its own, wherever it was opened from: a tab opened by another session
-  // carries that one's mark too, and had no card, no line and no part in the time of all.
-  const isOwnWindow = ((await $.session.surfaces().catch(() => [])) as unknown[] ?? []).some(x => (typeof x === 'string' ? x : (x as { surface?: string })?.surface) === 'terminal')
-  if (isOwnWindow) me.under = undefined
-  const from = isOwnWindow ? '' : isForeign ? mark.split(':')[0]! : born !== '' && born !== id && /^[\w-]{8,}$/.test(born) && isFirstHere ? born : ''
-  if (!isTakenOver && old?.v !== 1 && from !== '' && from !== id) me.under = from
+  const from = isForeign ? mark.split(':')[0]! : born !== '' && born !== id && /^[\w-]{8,}$/.test(born) && isFirstHere ? born : ''
+  // One with a screen of its own is a session of its own, though it was opened from another one's shell.
+  if (!isTakenOver && old?.v !== 1 && from !== '' && from !== id && !(await hasScreen($))) me.under = from
+  if (me.under !== undefined && (await hasScreen($))) me.under = undefined
   // The app tells every session its own id there. Without it a session showed as a second card, or as none.
   if (!isTerm && me.under === undefined && me.lid === undefined && born === id && /^local_[\w-]+$/.test(host)) me.lid = host
   if (me.under !== undefined) log($, `a run inside session ${me.under}: no card of its own`)

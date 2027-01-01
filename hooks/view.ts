@@ -19,7 +19,7 @@ import { aheadOf, barOf, GOLD, MOST_ROWS, SIGN, stepList, sprite, stepBar, termR
 import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
 import { lineOf, MANY, shareOf } from './rows'
-import { around, chaptersOf, countWord, strip, totalsOf, whereOf, type Chapter, type Row } from './stepsview'
+import { around, chaptersOf, countWord, strip, tally, totalsOf, whereOf, type Chapter, type Row } from './stepsview'
 /** The panel's own polls of the app, which a session still on older panel code records as its actions. */
 const OWN_POLL = /^Using ccd session mgmt: (get session|list sessions)$/
 import { dial, exactName } from './dial'
@@ -172,8 +172,11 @@ export function agree(time: Left, steps: Beat['steps'], more: { key: string; ms:
     shown = at
   }
   const total = Math.max(shown * M, Math.round((sum + Math.max(0, time.total - sum)) / M) * M)
-  if (now) of.set(String(now.id), total - shown * M)
-  return { total: total === 0 ? Math.min(time.total, 40_000) : total, now: total - shown * M, of }
+  // What the whole list has to spare is not the running step's: a step of a minute never says half an hour.
+  const rest = total - shown * M, own = now ? time.steps[now.id] : undefined
+  const mine = own !== undefined && list.length > 0 && rest > own + 1.5 * M ? Math.max(1, Math.ceil(own / M)) * M : rest
+  if (now) of.set(String(now.id), mine)
+  return { total: total === 0 ? Math.min(time.total, 40_000) : total, now: mine, of }
 }
 
 type Seen = { /** Everything it started. */ kids: Kid[]; b: Beat; mood: Mood; due?: Due; time?: Left; press: Press; kind: number; pct: number; done: number; total: number; isGone: boolean }
@@ -564,14 +567,18 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const isStep = line === stepLine
     const status = [isStep ? '' : line, third].filter(Boolean).join(' · ')
 
+    const tallied = tally(s.done, s.total + added.length)
     const cell = [
-              L(big, { end: true, color: staleFor(b, m.now) !== undefined ? c.faint : isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : mood === 'rest' ? c.faint : m.look === 'dark' ? c.text : c.text, size: isNarrow ? 'body' : 'heading', weight: 'bold', tabular: true, wrap: 'truncate-end' }),
+              row([
+                tallied !== '' && L(tallied, { end: true, color: m.look === 'dark' ? '#FFC94D' : '#8A5A00', size: 'footnote', weight: 'bold', tabular: true, wrap: 'truncate-end' }),
+                L(big, { end: true, color: staleFor(b, m.now) !== undefined ? c.faint : isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : mood === 'rest' ? c.faint : m.look === 'dark' ? c.text : c.text, size: isNarrow ? 'body' : 'heading', weight: 'bold', tabular: true, wrap: 'truncate-end' }),
+              ], { columnGap: isTerm ? 2 : 'md' }),
               small !== '' && L(small, { end: true, size: 'caption', color: c.faint, tabular: true, wrap: 'truncate-end' }),
               more ? L(more, { end: true, size: 'caption', color: c.ask, tabular: true, wrap: 'truncate-end' }) : due?.isRough && time && !isHeld && !isOver && L('first guess', { end: true, size: 'caption', color: c.slow, wrap: 'truncate-end' }),
               more && due?.isRough && time && !isHeld && !isOver && L('first guess', { end: true, size: 'caption', color: c.slow, wrap: 'truncate-end' }),
             ]
 
-    const beside = Math.max(200, inner - size - 32 - Math.max(breadthOf([big], { size: 'heading' }), breadthOf([small, more || 'first guess'])))
+    const beside = Math.max(200, inner - size - 32 - Math.max(breadthOf([big], { size: 'heading' }) + (tallied ? breadthOf([tallied]) + 16 : 0), breadthOf([small, more || 'first guess'])))
     const head = Button({
       key: `card-${b.id}`,
       label: `${b.title}: ${big}. ${isOpen ? 'Hide' : 'Show'} its steps`,

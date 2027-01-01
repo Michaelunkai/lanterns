@@ -300,7 +300,7 @@ test('whole sessions: one that another started has its row there, takes no place
   // Its own buttons work from the row.
   await panel.press('hold-kson'); await w.advance(3000); expect(says(find(await panel.tree(255), 'kid-kson'))).toContain('paused'); await panel.press('hold-kson'); await w.advance(3000); expect(son.turn).toBeDefined()
   // A run inside a session, as `claude -p` from one of its commands: a row while it lives, never a card.
-  const run = await w.boot('krun', { env: { LANTERNS_PROCESS: 'kidsdaddy:abc' }, noSelf: true }); run.isArchived = true; void run.say('Sum up the test log in a few lines'); await w.advance(25_000)
+  const run = await w.boot('krun', { env: { LANTERNS_PROCESS: 'kidsdaddy:abc', CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, noSelf: true }); run.isArchived = true; void run.say('Sum up the test log in a few lines'); await w.advance(25_000)
   t = await panel.tree(255); expect(keysOf(t, 'box-').sort()).toEqual(['kidsdaddy', 'kother']); expect(says(find(find(t, 'fam-kidsdaddy'), 'kid-krun'))).toContain('Sum up the test log'); expect(says(find(t, 'kids-kidsdaddy'))).toContain('1 started session and 1 helper run')
   run.kill(); await w.advance(200_000); expect(find(await panel.tree(255), 'kid-krun')).toBeUndefined(); expect(w.store.has('u:krun')).toBe(false)
   // The queue counts and holds sessions, not what they started: that runs beside its parent.
@@ -308,3 +308,16 @@ test('whole sessions: one that another started has its row there, takes no place
   expect(keysOf(t, 'line-row-').sort()).toEqual(['kidsdaddy', 'kother']); expect(w.val('s:kson').hold).toBeUndefined(); expect(son.turn).toBeDefined(); await panel.press('line')
 })
 void NOW
+test('a session opened from another one’s shell, with a screen of its own, has a card of its own', async () => {
+  const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('parent00'); void a.say('Do a'); await w.advance(3000)
+  const b = await w.boot('opened', { env: { LANTERNS_PROCESS: 'parent00:abc' } }); void b.say('Do b'); await w.advance(6000)
+  expect(w.val('s:opened')?.under).toBeUndefined(); expect(await panel.has('card-opened')).toBe(true)
+  const r = await w.boot('headless', { env: { LANTERNS_PROCESS: 'parent00:abc', CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } }); void r.say('Sum up'); await w.advance(6000)
+  expect(w.val('s:headless')).toBeUndefined()
+})
+test('steps done and steps left stand beside the time of every session, on a card and on a line, at every width', () => {
+  for (const cols of [60, 120, 255]) for (const n of [2, 8]) {
+    const beats = [...lines(n - 1), made(20, 5)], t = desk(beats).tree(cols)
+    for (const b of beats) { const live = b.steps.filter((s: any) => s.status !== 'skip'), done = live.filter((s: any) => s.status === 'done').length; expect([cols, n, JSON.stringify(find(t, 'card-' + b.id))]).toEqual([cols, n, expect.stringContaining(`${done}/${live.length} · ${live.length - done || 'none'} left`)]) }
+  }
+})

@@ -152,7 +152,7 @@ export class World {
       } },
     }
     $.session.model = async () => ({ model: p.set.model, effort: p.set.effort })
-    $.session.surfaces = async () => (w.noWindow ? [] : [p.env?.CLAUDE_CODE_ENTRYPOINT === 'cli' ? 'terminal' : 'desktop'])
+    $.session.surfaces = async () => (w.noWindow || String(p.env?.CLAUDE_CODE_ENTRYPOINT).startsWith('sdk') ? [] : [p.env?.CLAUDE_CODE_ENTRYPOINT === 'cli' ? 'terminal' : 'desktop'])
     // The message box of this session.
     $.prompt.read = async () => ({ text: p.box ?? '', cursor: 0 })
     $.prompt.fill = async ({ text, mode }: any) => { if (w.noBox) return { isFilled: false, refusal: w.noBox, text: '', cursor: 0 }; p.box = mode === 'append' ? (p.box ?? '') + text : text; return { isFilled: true, text: p.box, cursor: 0 } }
