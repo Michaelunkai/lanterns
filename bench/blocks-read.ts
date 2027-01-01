@@ -64,7 +64,8 @@ export function count(lines: string[], session: string, since: number): Ev[] {
         else if (c.is_error) add(key, 'call failed', family(tool), ms)
       }
     } else if (a && now) {
-      if (a.type === 'hook_cancelled') add(id, a.timedOut ? 'hook ran past its limit' : 'hook cancelled', `${String(a.hookEvent)}, ${owner(a.command ?? '')}`, a.durationMs ?? 0)
+      if (a.type === 'hook_success') add(id, 'time in hooks that finished', `${String(a.hookEvent)}, ${owner(a.command ?? '')}`, a.durationMs ?? 0)
+      else if (a.type === 'hook_cancelled') add(id, a.timedOut ? 'hook ran past its limit' : 'hook cancelled', `${String(a.hookEvent)}, ${owner(a.command ?? '')}`, a.durationMs ?? 0)
       else if (a.type === 'hook_non_blocking_error') add(id, 'hook failed', `${String(a.hookEvent)}, ${owner(`${a.command ?? ''} ${a.stderr ?? ''}`)}`, a.durationMs ?? 0)
       else if (a.type === 'hook_blocking_error') {
         const ev = add(id, 'hook kept the turn from ending', owner(textOf(a.blockingError?.blockingError)), 0)
@@ -72,7 +73,8 @@ export function count(lines: string[], session: string, since: number): Ev[] {
         ended = undefined
       }
     } else if (o.type === 'system' && now) {
-      if (o.subtype === 'api_error') add(id, 'API connection error', 'retry wait', o.retryInMs ?? 0)
+      if (o.subtype === 'stop_hook_summary') (o.hookInfos ?? []).forEach((h: any, i: number) => add(`${id}:${i}`, 'time in hooks that finished', `Stop, ${owner(h.command ?? '')}`, h.durationMs ?? 0))
+      else if (o.subtype === 'api_error') add(id, 'API connection error', 'retry wait', o.retryInMs ?? 0)
       else if (o.subtype === 'informational') {
         const c = String(o.content)
         if (/hooks module did not load|hook skipped|was unloaded/.test(c)) add(id, 'mod not running', (c.match(/^([\w-]+):/)?.[1] ?? 'a mod') + (/did not load/.test(c) ? ' did not load' : ' skipped or unloaded'), 0)

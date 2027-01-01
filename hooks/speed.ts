@@ -15,8 +15,8 @@ type Shell = { command?: unknown; cmds?: unknown; run_in_background?: unknown }
 // Shell calls may come through a server of the user's own, one command or several at once.
 const SHELL = /^(Bash|PowerShell)$/
 const commandOf = (i: Shell) => (typeof i.command === 'string' ? i.command : Array.isArray(i.cmds) ? i.cmds.join('\n') : '')
-// Also a sleep on its own line or inside a loop ("for ...; do sleep 30").
-export const WAITS = /(^|[;&|\n]\s*|\b(?:do|then)\s+)(sleep\s+\d{2,}|Start-Sleep\s+(-s(econds)?\s+)?\d{2,})|\buntil\b[\s\S]*\bsleep\b|\bwhile\b[\s\S]*\bsleep\b/i
+// Also a sleep on its own line or in a loop, and a loop that looks for an end between short sleeps ("for ...; do sleep 30").
+export const WAITS = /(^|[;&|\n]\s*|\b(?:do|then)\s+)(sleep\s+\d{2,}|Start-Sleep\s+(-s(econds)?\s+)?\d{2,})|\buntil\b[\s\S]*\bsleep\b|\bwhile\b[\s\S]*\bsleep\b|\bfor\b(?=[\s\S]*\bbreak\b)[\s\S]*\bsleep\b/i
 const EDITS = /^(Write|Edit|NotebookEdit)$/
 
 /** One word to add beside this call's result, or nothing. `open`: steps not yet done besides the one under way. */
