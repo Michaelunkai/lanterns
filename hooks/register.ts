@@ -41,7 +41,7 @@ import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsa
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.12'
+const VERSION = '0.12.13'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
