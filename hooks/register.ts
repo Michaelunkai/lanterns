@@ -1423,6 +1423,10 @@ async function readTitle($: any) {
   titledSize = size
   const part = 300_000, text = String(await $.fs.read(path, { offset: Math.max(0, size - part), length: part }))
   const last = (key: string) => { const all = [...text.matchAll(new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`, 'g'))].pop(); try { return all ? String(JSON.parse(all[1]!)).trim() : '' } catch { return '' } }
+  // Sent to the background, it goes on there under a new id: this one is only its old shell, and would stand on the panel
+  // as a second card of the same name. A message of yours here makes it a session again.
+  const gone = text.lastIndexOf('"type":"continued-in"')
+  if (gone >= 0 && gone > text.lastIndexOf('"type":"user"') && me.away === undefined && turnId === undefined) { me.away = await $.clock.now(); me.go = undefined; me.next = undefined; me.state = 'rest'; await save($) }
   const title = last('customTitle') || last('aiTitle')
   if (title && title !== me.title) { me.title = title.slice(0, 200); await save($) }
 }
