@@ -11,7 +11,7 @@ import { STALE } from './roster'
 import { tally, whereOf } from './stepsview'
 import { aheadOf, bar, BOXED, GOLD, orangeBox } from './term'
 import { agree, assign, INK, moodOf, pressOf, type Acts, type Model } from './view'
-import { brief, clock } from './words'
+import { brief, clockBy } from './words'
 
 /** From this many columns on, Claude Code places the panel by itself, and no strip is drawn. */
 export const ROOMY = 144
@@ -92,7 +92,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
     ], { key: `band-${b.id}` })
   }
   const words = [
-    last !== undefined ? (last <= 0 ? 'Finishing now' : `All done ${clock(m.now + last)}`) : asks ? 'Waiting for you' : holds ? 'Paused' : 'Lanterns',
+    last !== undefined ? (last <= 0 ? 'Finishing now' : `All done ${clockBy(m.now + last, m.now)}`) : asks ? 'Waiting for you' : holds ? 'Paused' : 'Lanterns',
     asks ? `${asks} ${asks === 1 ? 'needs' : 'need'} you` : '', !isTiny && works ? `${works} working` : '', !isTiny && holds ? `${holds} paused` : '', rest > 0 ? `${rest} more` : '',
   ].filter(Boolean).join(' · ')
   return ui.Box({ flexDirection: 'column', children: [

@@ -5,7 +5,7 @@ import { BODY, EXTRA, face, SPIRITS, TONE, type Look, type Mood } from './figure
 import type { Left } from './due'
 import { breadth, letters } from './letters'
 import { grewBy, inWords } from './percent'
-import { clock, left } from './words'
+import { clockBy, left } from './words'
 
 export type Runner = { id: string; title: string; kind: number; mood: Mood; pct: number; time: Left; /** The minutes as the card rounds them. */ shown: number; done: number; total: number }
 
@@ -44,7 +44,7 @@ export function race(list: Runner[], { Box, Svg, T, c, look, columns, now }: Kit
   // Soonest first. Those that stand still until you do something have no time of day, so they come after.
   const lanes = [...list].sort((x, y) => Number(isMoving(y)) - Number(isMoving(x)) || x.time.total - y.time.total)
   const whenOf = (r: Runner) => {
-    const at = clock(now + r.time.total)
+    const at = clockBy(now + r.time.total, now)
     return r.mood === 'ask' ? 'Needs you' : r.mood === 'hold' ? 'Paused' : r.time.total <= 0 ? 'Finishing' : r.time.isHeld ? `after ${at}` : at
   }
   // The same room on every line, so the lines start and end at the same place and can be compared.

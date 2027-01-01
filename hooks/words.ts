@@ -34,6 +34,12 @@ export function clock(t: number): string {
   const d = new Date(t)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
+/** A time to come: on another day it says which, for 15:04 alone would be taken for today. */
+export function clockBy(t: number, now: number): string {
+  const d = new Date(t), n = new Date(now)
+  if (d.toDateString() === n.toDateString()) return clock(t)
+  return `${t - now < 6 * 86_400_000 ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] : `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getDate()}`} ${clock(t)}`
+}
 const base = (p: unknown) => String(p ?? '').split(/[\\/]/).filter(Boolean).pop() ?? ''
 const cut = (t: string, n = 48) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t)
 

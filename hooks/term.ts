@@ -6,7 +6,7 @@ import { SPIRITS, TONE, type Look, type Mood } from './figures'
 import type { Runner } from './race'
 import { inWords } from './percent'
 import { cellsOf, type Mark } from './stepsview'
-import { clock, left } from './words'
+import { clockBy, left } from './words'
 
 /** The face of a button: a framed row with its word in the middle, or one of the small ones at the end of a row. */
 const isFace = (p: Record<string, unknown>) => p.borderStyle !== undefined && p.flexDirection === 'row' && (p.justifyContent === 'center' || (p.paddingY === undefined && p.paddingX === 'sm'))
@@ -127,7 +127,7 @@ export function termRace(list: Runner[], columns: number, now: number, { Box, T,
   const lane = (r: Runner) => {
     const s = SPIRITS[r.kind % SPIRITS.length]!
     const color = r.mood === 'ask' ? TONE.ask : r.mood === 'hold' ? TONE.hold : look === 'dark' ? s.b : s.c
-    const at = clock(now + r.time.total)
+    const at = clockBy(now + r.time.total, now)
     const when = r.mood === 'ask' ? 'needs you' : r.mood === 'hold' ? 'paused' : r.time.total <= 0 ? 'finishing' : r.time.isHeld ? `after ${at}` : at
     const title = T(r.title, { color: c.text, weight: 'semibold', wrap: 'truncate-end' })
     const end = fixed(Box, T(when.padStart(11), { color: r.mood === 'ask' ? c.ask : r.mood === 'hold' ? c.hold : c.text, weight: 'bold' }))

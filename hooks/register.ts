@@ -35,6 +35,7 @@ import { newPane, tabsForAll, toFront, wish2Key, type Wish2 } from './terminal'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
 import { runOf, topsOf, type Run } from './groups'
 import { bareCmd, kidName } from './kids'
+import { heardRequest, isFromHere, isShort, nameWith, newNaming, owedName, tickName, type NameSeat, type Whose } from './naming'
 import { CLOSED, endedIn, outputOf } from './bg'
 import { newest, soon } from './linefile'
 import { handAll, handedWords, retire } from './handall'
@@ -1422,6 +1423,55 @@ async function obey($: any) {
 
 let namedAt = 0
 let titledSize = -1
+const naming = newNaming()
+/** The whole of its file was looked through for a name you gave long ago. */
+let isSearched = false
+const lastIn = (text: string, key: string) => { const all = [...text.matchAll(new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`, 'g'))].pop(); try { return all ? String(JSON.parse(all[1]!)).trim() : '' } catch { return '' } }
+/** Who gave this session the name it has, by Claude Code's own file or by the app's. */
+async function whoseName($: any): Promise<Whose | undefined> {
+  if (!me) return undefined
+  if (!isTerm) {
+    if (!me.lid) return undefined
+    for (const dir of await metaDirs($)) {
+      const path = `${dir}/${me.lid}.json`
+      if (!(await $.fs.exists(path))) continue
+      const j = JSON.parse(String(await $.fs.read(path))) as { title?: string; titleSource?: string }
+      return { by: j.titleSource === 'user' ? 'you' : j.titleSource === 'tool' ? 'tool' : j.title ? 'auto' : 'none', title: String(j.title ?? '').trim() }
+    }
+    return undefined
+  }
+  const path = slash(String((await $.session.info().catch(() => undefined))?.transcriptPath ?? ''))
+  const size = path === '' ? 0 : Number((await $.fs.stat(path).catch(() => undefined))?.size ?? 0)
+  if (size === 0) return { by: 'none', title: '' }
+  let custom = '', ai = ''
+  // From its end backwards. Once it was read to its start, only what is new can hold a name.
+  for (let end = size, part = 300_000; end > 0 && custom === ''; end -= part - 400, part = 2_000_000) {
+    const from = Math.max(0, end - part), text = String(await $.fs.read(path, { offset: from, length: end - from }))
+    custom = lastIn(text, 'customTitle')
+    ai ||= lastIn(text, 'aiTitle')
+    if (isSearched || from === 0) break
+  }
+  isSearched = true
+  return custom ? { by: 'you', title: custom } : ai ? { by: 'auto', title: ai } : { by: 'none', title: '' }
+}
+const nameSeat = ($: any): NameSeat => ({
+  n: naming, isLater: () => isTerm, whose: () => whoseName($), say: text => log($, text),
+  id: () => (me && me.under === undefined && me.away === undefined && !isRetired ? me.id : undefined),
+  steps: () => me?.steps.filter(s => s.status !== 'skip').map(s => s.text) ?? [],
+  others: () => beats.filter(b => b.id !== me?.id && isShort(b.title)).map(b => b.title),
+  give: async name => {
+    if (!me) return 'no session'
+    if (!isTerm) {
+      const r = await appCall($, { tool: APP + 'set_session_title', session_id: 'self', title: name }).catch((err: unknown) => ({ deny: String(err) }))
+      const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
+      if (no !== undefined) return String(no)
+    }
+    me.title = name
+    await save($)
+    $.ui.invalidate('ui.render')
+    return undefined
+  },
+})
 /** The name the terminal itself shows for this session: the one you gave with /rename, else the one Claude Code found. */
 async function readTitle($: any) {
   if (!me || (await $.clock.now()) - namedAt < 60_000) return
@@ -1430,13 +1480,21 @@ async function readTitle($: any) {
   if (size === 0 || size === titledSize) return
   titledSize = size
   const part = 300_000, text = String(await $.fs.read(path, { offset: Math.max(0, size - part), length: part }))
-  const last = (key: string) => { const all = [...text.matchAll(new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`, 'g'))].pop(); try { return all ? String(JSON.parse(all[1]!)).trim() : '' } catch { return '' } }
   // Sent to the background, it goes on there under a new id: this one is only its old shell, and would stand on the panel
   // as a second card of the same name. A message of yours here makes it a session again.
   const gone = text.lastIndexOf('"type":"continued-in"')
   if (gone >= 0 && gone > text.lastIndexOf('"type":"user"') && me.away === undefined && turnId === undefined) { me.away = await $.clock.now(); me.go = undefined; me.next = undefined; me.state = 'rest'; await save($) }
-  const title = last('customTitle') || last('aiTitle')
+  // A name found here stands on the panel at once, while Claude Code may take it only after the reply.
+  const custom = lastIn(text, 'customTitle'), here = naming.kept?.isYours ? undefined : naming.kept?.set
+  const title = custom && !isFromHere(naming.kept, custom) ? custom : here ?? (custom || lastIn(text, 'aiTitle'))
   if (title && title !== me.title) { me.title = title.slice(0, 200); await save($) }
+}
+async function nameTick($: any) {
+  await tickName($, nameSeat($))
+  // A session that stands still gets no message that could bring it its name: then the command does, while nothing runs.
+  if (!isTerm || turnId !== undefined || isHeld || commandTurn !== undefined || me?.state === 'ask' || me?.state === 'work') return
+  const name = await owedName($, nameSeat($))
+  if (name) await $.command.run({ command: 'rename', args: name }).catch((err: unknown) => log($, 'rename: ' + String(err)))
 }
 /** handall and alloff in a terminal: for terminal sessions alone. */
 async function allInTerminals($: any, cmd: string) {
@@ -3052,7 +3110,7 @@ async function forget($: any, lid: string) {
   const gone = beats.filter(b => b.lid === lid && b.id !== me?.id)
   beats = beats.filter(b => !gone.includes(b))
   holds.delete(lid)
-  for (const b of gone) for (const k of ['s:', 'p:', 'c:']) await drop($, k + b.id)
+  for (const b of gone) for (const k of ['s:', 'p:', 'c:', 'nm:']) await drop($, k + b.id)
   await drop($, 'l:' + lid)
 }
 async function readSelf($: any) {
@@ -3668,6 +3726,7 @@ async function begin($: any, g: number) {
   const from = isForeign ? mark.split(':')[0]! : born !== '' && born !== id && /^[\w-]{8,}$/.test(born) && isFirstHere ? born : ''
   // One with a screen of its own is a session of its own, though it was opened from another one's shell.
   if (!isTakenOver && old?.v !== 1 && from !== '' && from !== id && !(await hasScreen($))) me.under = from
+  if (me.under !== undefined && (await hasScreen($))) me.under = undefined
   // The app tells every session its own id there. Without it a session showed as a second card, or as none.
   if (!isTerm && me.under === undefined && me.lid === undefined && born === id && /^local_[\w-]+$/.test(host)) me.lid = host
   if (me.under !== undefined) log($, `a run inside session ${me.under}: no card of its own`)
@@ -3740,6 +3799,7 @@ async function begin($: any, g: number) {
   every(isTerm ? 5000 : 20_000, () => void save($))
   // A step ticked in its file, by whatever wrote it, shows within a second.
   if (isTerm) every(1000, () => void ownFile($).catch((err: unknown) => log($, 'own step file: ' + String(err))))
+  every(3000, () => void nameTick($).catch((err: unknown) => { log($, 'name: ' + String(err)) }))
   if (isTerm) every(5000, () => void readTitle($).catch((err: unknown) => log($, 'title: ' + String(err))))
   // With many sessions about it looks at the store less often, and at once when a press left word that there is something.
   every(500, () => (async () => { if (!isSlow || obeys++ % 4 === 0 || (me !== undefined && (await isPoked($, me.id)))) await obey($) })().catch((err: unknown) => log($, 'pause: ' + String(err))))
@@ -4025,6 +4085,7 @@ export const register: Register = (on: any) => {
       clockOff(now)
       const had = me.ms - me.turn
       me.turn = me.ms
+      heardRequest(naming, added?.text ?? String(e.text ?? ''))
       asked = (added?.text ?? String(e.text ?? '')).slice(0, 400)
       me.asked = askedOf((added?.text ?? String(e.text ?? '')).slice(0, 2000), me.ms === 0, had)
       clockOn(now)
@@ -4320,6 +4381,13 @@ export const register: Register = (on: any) => {
       if (isYours) isAdding = true
     }
     return r
+  })
+  // The name of a session you did not name goes in with your message, so that the tab and the list of sessions have it at once.
+  on('classic.UserPromptSubmit', async ($: any, e: any, next: any) => {
+    const r = await next(e)
+    if (!isTerm || !me || e.agent_id !== undefined || r?.sessionTitle) return r
+    const name = await nameWith($, nameSeat($), String(e.prompt ?? '')).catch((err: unknown) => { log($, 'name: ' + String(err)); return undefined })
+    return name ? { ...r, sessionTitle: name } : r
   })
   // A summary of the conversation leaves the request out, so it is made once more.
   on('classic.PostCompact', async ($: any, e: any, next: any) => {

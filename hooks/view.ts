@@ -6,9 +6,10 @@ import { leftOf, type Due, type Left } from './due'
 import { record, type Learned } from './estimate'
 import { figure, gauge, glyph, segments, SPIRITS, unlit, type Look, type Mood } from './figures'
 import { GROUP_NAME, GROUPS, groupOf, isHit, isWaiting, kidsOf, rootsOf, settle, waitsFor, type Group, type Run } from './groups'
-import { kidRows, sumUp, type Kid } from './kids'
+import { engineWords, kidRows, sumUp, type Kid } from './kids'
 import { breadth, lined } from './letters'
 import type { Line, LinePress } from './line'
+import { runLines, type RunLine } from './lines'
 import { lineBox, waitWords } from './lineview'
 import { sumLine } from './ledger'
 import { percentOf } from './percent'
@@ -33,9 +34,9 @@ import { trailBox } from './trail'
 import { dayBox, type Done } from './daylog'
 import { arrange, type Move, type Moves } from './moves'
 import { moreBox, news, toolRow, topRow } from './moveview'
-import { brief, clock, left, span, ticking } from './words'
+import { brief, clock, clockBy, left, span, ticking } from './words'
 import type { Crew, CrewPress } from './agents'
-import { atWork, crewBar, crewCount, LIVE_RED, liveWords } from './agentsview'
+import { atWork, crewBar, crewCount, LIVE_RED, liveWords, runningOf } from './agentsview'
 
 export type Model = {
   now: number
@@ -300,10 +301,23 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
 
   const busy = seen.filter(s => s.mood === 'work' || s.mood === 'ask')
   // Only a clock that runs has a finish time: one that waits for you or is paused stands still.
-  const timed = seen.filter(s => s.time && (s.mood === 'work' || s.mood === 'plain'))
-  const last = timed.length ? Math.max(...timed.map(s => (s.time!.total <= 0 ? 0 : agree(s.time!, s.b.steps, []).total))) : undefined
-  // One whose present step outlasts its time stands still at the least that is left.
-  const isLeast = timed.some(s => s.time!.isHeld)
+  // Added demands as rows of their own.
+  const addedOf = (b: Beat, due: Seen['due'], time: Seen['time']) => {
+    // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
+    return (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && d.ms > 0 && !due?.took?.includes(d.id)).flatMap(d => {
+      const a = time?.adds[d.id]
+      return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
+    })
+  }
+  // They run side by side, so all is done when the last of them is: also one that another session started, and each with
+  // the very minutes its own card shows, what you added to it included.
+  const timed = everyone.filter(s => s.time && !s.isGone && (s.mood === 'work' || s.mood === 'plain'))
+  const shownBy = new Map(timed.map(s => [s.b.id, s.time!.total <= 0 ? 0 : agree(s.time!, s.b.steps, addedOf(s.b, s.due, s.time)).total]))
+  const last = timed.length ? Math.max(...shownBy.values()) : undefined
+  /** The same to the second: every finish on the panel is told from it, so none is a minute off the other. */
+  const lastExact = Math.max(0, ...timed.map(s => s.time!.total))
+  // One whose present step outlasts its time stands still at the least that is left. One that works and has no time yet may take longer than all.
+  const isLeast = timed.some(s => s.time!.isHeld) || everyone.some(s => s.mood === 'work' && !s.isGone && !s.time)
   const asks = seen.filter(s => s.mood === 'ask').length
   const works = busy.length - asks, waiting = seen.filter(s => s.mood === 'plain').length
   // One the queue holds is not paused by you: Resume all leaves it in the row, Pause all takes it along.
@@ -330,7 +344,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // ---- top ----
   const askLeft = seen.filter(s => s.mood === 'ask' && s.time && s.time.total > 0).reduce((n, s) => Math.max(n, s.time!.total), 0)
   const headline =
-    last !== undefined ? (last <= 0 ? 'Finishing now' : `${isNarrow ? 'Done' : 'All done'} ${isLeast ? 'after' : 'around'} ${clock(m.now + last)}`)
+    last !== undefined ? (last <= 0 ? 'Finishing now' : `${isNarrow ? 'Done' : 'All done'} ${isLeast ? 'after' : 'around'} ${clockBy(m.now + lastExact, m.now)}`)
     : asks ? 'Waiting for you'
     : busy.length ? `${busy.length} ${busy.length === 1 ? 'session' : 'sessions'} at work`
     : helds ? `${helds} ${helds === 1 ? 'session' : 'sessions'} paused`
@@ -436,14 +450,19 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     ? wideBox('sweep', 'Archiving', `Archiving ${m.sweeping.done}${m.sweeping.of > 0 ? ` of ${m.sweeping.of}` : ''}…`, undefined)
     : wideBox('sweep', 'Archive every session that is not running', m.idle > 0 ? `Archive idle ${m.idle}` : 'Archive idle', acts.sweep)
 
-  // Added demands as rows of their own.
-  const addedOf = (b: Beat, due: Seen['due'], time: Seen['time']) => {
-    // What you added stands among the steps from the first moment: planned, or as the one step it is so far.
-    return (m.demands.get(b.id) ?? []).filter(d => isOpenDemand(d) && d.ms > 0 && !due?.took?.includes(d.id)).flatMap(d => {
-      const a = time?.adds[d.id]
-      return d.steps ? d.steps.map((x, i) => ({ key: `a-${d.id}-${i}`, text: x.text, ms: a?.steps[i] ?? x.ms })) : [{ key: `a-${d.id}`, text: d.text.trim().replace(/\s+/g, ' ').slice(0, 300), ms: a?.ms ?? d.ms }]
-    })
+  // ---- a line for every session that runs ----
+  const isOut = (s: Seen) => !s.isGone && (s.mood === 'work' || s.mood === 'plain' || s.mood === 'ask' || runningOf(s.b) > 0)
+  const lineFor = (s: Seen, isChild = false): RunLine => {
+    const { b } = s, more = addedOf(b, s.due, s.time).length, w = whereOf(b.steps)
+    return {
+      id: b.id, title: b.title, kind: s.kind, mood: s.mood, shown: shownBy.get(b.id), exact: s.time?.total, isLeast: s.time?.isHeld === true,
+      agents: crewCount(m.crew ?? { own: new Map() }, b, m.now, STALE), done: s.done, of: s.total + more, pct: s.pct,
+      doing: s.mood === 'ask' ? b.ask ?? 'Waits for your answer' : b.doing?.what ?? (w.name || (s.mood === 'plain' ? 'Waits for a job' : 'Thinking')),
+      model: engineWords(b), ctx: b.ctx, jobs: b.jobs?.length ?? 0, ...(isChild ? { isChild } : {}),
+    }
   }
+  const outs = seen.flatMap(s => [...(isOut(s) ? [lineFor(s)] : []), ...childrenOf(s.b.id).filter(isOut).map(x => lineFor(x, true))])
+  const lines = runLines(outs, { Box, T: N, c, look: m.look, columns: isTerm ? columns - 2 : columns, now: m.now, red: LIVE_RED[m.look], gold: GOLD[m.look] })
 
   // ---- all steps of all sessions ----
   const sum = totalsOf(seen.map(s => ({ steps: s.b.steps, added: addedOf(s.b, s.due, s.time).length })))
@@ -495,7 +514,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : isOver || due?.basis === 'tail' ? 'finishing'
       : time.isAbout ? 'about'
       : time.isHeld ? 'at least'
-      : `done at ${clock(m.now + time.total)}`)
+      : `done at ${clockBy(m.now + time.total, m.now)}`)
     // Only added work moves the finish back, and then this says so.
     const plus = due?.plus && t - due.plus.at < 300_000 && t >= due.plus.at ? due.plus : undefined
     const more = plus && `+${Math.max(1, Math.round(plus.ms / 60_000))} min, ${plus.why === 'message' ? 'new request' : plus.why === 'long' ? 'it runs longer than planned' : plus.why === 'job' ? 'background job' : `${plus.n ? `${plus.n} ${plus.n === 1 ? 'step' : 'steps'} ${plus.why === 'plan' ? 'planned' : 'added'}` : 'new work'}`}`
@@ -1119,7 +1138,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     children: [
       sec('demo', [m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' })]),
       sec('news', [m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] })]),
-      sec('top', isTerm ? [top, total, Box({ key: 'all-box', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.hold, paddingX: 1, children: [N('For all sessions', { color: c.hold, weight: 'bold' }), ...forAll, seen.length > 0 && crew(), engines && col([allPick('model'), allPick('effort'), changed() && N(changed()!, { color: c.faint })])].filter(Boolean) })] : [top, total, !isTerm && spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
+      sec('top', isTerm ? [top, total, lines, Box({ key: 'all-box', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.hold, paddingX: 1, children: [N('For all sessions', { color: c.hold, weight: 'bold' }), ...forAll, seen.length > 0 && crew(), engines && col([allPick('model'), allPick('effort'), changed() && N(changed()!, { color: c.faint })])].filter(Boolean) })] : [top, total, lines, !isTerm && spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
       sec('quick', [roomy('quick', quick)]),
       sec('said', [roomy('said', said)]),
       sec('lost', [roomy('lost', lost)]),
