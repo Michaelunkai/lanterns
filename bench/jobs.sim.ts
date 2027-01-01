@@ -88,3 +88,18 @@ test('a row is named by the description, else by the command without the way to 
   await w.advance(SHOWN)
   expect(jobs(w)).toEqual(['bun test', 'Build the thing'])
 })
+test('as on 2027-01-01: woken by one part of a long wait it ticks a step, and the hours of the rest stay in the time left', async () => {
+  const { w, p } = await long()
+  const list = (n: number) => ({ todos: Array.from({ length: 12 }, (_, i) => ({ content: `Check ${i + 1} (~1 min)`, status: i < n ? 'completed' : i === n ? 'in_progress' : 'pending' })) })
+  await p.tool('TodoWrite', list(0)); await w.advance(30_000); await p.tool('TodoWrite', list(1))
+  await run(p, w, 'run2'); await run(p, w, 'chain')
+  const say = async () => { p.isEnding = true; p.saying = 'Every open step needs the test chain, about 2.5 hours left in all.'; await w.advance(20_000); p.isEnding = false }
+  const left = () => w.val('s:a').shown.total / 3_600_000
+  await say(); await w.advance(60_000); const a = left(); expect(a).toBeGreaterThan(2.3)
+  ends(p, w, 'run2'); await p.notify('run2'); void p.say('run2 is over', 1e9, undefined, true); await w.advance(3000)
+  await p.tool('TodoWrite', list(2)); await w.advance(90_000)
+  expect(w.val('s:a').shown.target / 3_600_000).toBeGreaterThan(2.2); expect(left()).toBeGreaterThan(a - 0.15)
+  // The chain is over too: now only the steps are left.
+  ends(p, w, 'chain'); await p.notify('chain'); await w.advance(8000); await p.tool('TodoWrite', list(3)); await w.advance(8000)
+  expect(w.val('s:a').shown.target / 3_600_000).toBeLessThan(0.5)
+})

@@ -34,7 +34,7 @@ export type Place = {
 }
 export type Line = { isOn: boolean; most: number; /** Only sessions named "Lanterns test…" take part. */ isTrial?: boolean; /** Counts the changes, to tell the newer of two copies. */ rev?: number; /** Until then nobody new starts: the record was put back, and those at work say so first. */ calm?: number; /** How you put them, kept while the queue is off. */ order?: string[]; list: Place[] }
 /** What a press asks of the queue. */
-export type LinePress = { do: 'on' | 'off' | 'more' | 'less' | 'up' | 'down' | 'first'; id?: string }
+export type LinePress = { do: 'on' | 'off' | 'more' | 'less' | 'up' | 'down' | 'first'; id?: string; /** Nothing further that way. */ isEnd?: true }
 
 const TEST = /^\W*Lanterns test/
 const MIN = 60_000

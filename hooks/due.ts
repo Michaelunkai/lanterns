@@ -329,9 +329,10 @@ export function withDemands(d: Due | undefined, list: Demand[], t: number): Due 
 /**
  * The clock of a session whose reply is over while something of its own still runs in the background.
  * That is the first open step at work, so the step lasts at least as long as the job has left.
- * `left`: what the job still needs. Longer than the clock had set aside is new work, and is said as such.
+ * `left`: what the job still needs. Longer than the clock had set aside is new work, and is said as such, unless it
+ * is the same job as before (`isSame`).
  */
-export function withJob(d: Due, steps: Step[], left: number, t: number): Due {
+export function withJob(d: Due, steps: Step[], left: number, t: number, isSame = false): Due {
   const first = steps.find(s => s.status === 'now') ?? steps.find(s => s.status === 'todo')
   if (!first || d.kind !== 'list') return d
   const now = leftOf(d, t)
@@ -341,5 +342,5 @@ export function withJob(d: Due, steps: Step[], left: number, t: number): Due {
   const ms = Math.max(own, left)
   const end = t + now.total + (ms - own)
   const more = ms - own
-  return { ...d, end, now: { id: first.id, end: t + ms }, todo, hi: Math.max(end, d.hi), ...(more > 0.5 * MIN ? { plus: { ms: more, n: 0, at: t, why: 'job' as const } } : {}) }
+  return { ...d, end, now: { id: first.id, end: t + ms }, todo, hi: Math.max(end, d.hi), ...(more > 0.5 * MIN && !isSame ? { plus: { ms: more, n: 0, at: t, why: 'job' as const } } : {}) }
 }

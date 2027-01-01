@@ -938,6 +938,8 @@ const crewSeat = ($: any): CrewSeat => ({
 async function pressAgents($: any, b: Beat | undefined, list: Beat[], p: CrewPress) {
   quickUntil = (await $.clock.now()) + 20_000
   if (demoSince > 0) return void pressIn(demoCrew, b, p, quickUntil - 20_000)
+  // Minus at none: it says so, and no session is told anything.
+  if ('by' in p && p.by === 0) return tell($, `The number of sub-agents is at none already${b ? ` for "${b.title}"` : ''}.`)
   const said_ = await pressCrew($, crewSeat($), b, list, p)
   if (said_) await tell($, said_.text, said_.isBad)
 }
@@ -980,6 +982,8 @@ async function pressQueue($: any, p: LinePress, isTrial = false) {
   // What is on the panel is fresh enough; a busy store does not keep the press waiting.
   const at = await $.clock.now()
   const guess: Line = JSON.parse(JSON.stringify(lineGuess ?? queue.line ?? emptyLine()))
+  // At an end of the row, or at one at a time: it says so.
+  if (p.isEnd) return tell($, p.do === 'less' ? 'It runs one session at a time already.' : p.do === 'up' ? 'It stands first already.' : 'It stands last already.')
   if (pressedLine(guess, at, p, topsOf(cardsNow(at)), isTrial) !== false) { lineGuess = guess; $.ui.invalidate('ui.render') }
   guessing++
   let l: Line | undefined
@@ -2970,6 +2974,9 @@ async function planTool($: any, tool: string, args: Record<string, unknown>, res
   fresh.forEach(s => counted.add(s.id))
   const e = estimate(me.steps, t, learned)
   me.due = nextList(me.due, before, me.steps, e, t, isAdding ? 'more' : me.isCutting ? 'cut' : undefined, (demands.get(me.id) ?? []).filter(d => d.state === 'taken').map(d => d.id))
+  // Woken by a part of what it waits for, it ticks a step and waits on: the rest of that wait is still to come.
+  if (me.until && !me.until.ids.some(id => jobs.has(id))) me.until = undefined
+  if (me.until) me.due = withJob(me.due, me.steps, Math.max(0, me.until.at - await $.clock.now()), t, true)
   if (isGrown) {
     isAdding = false
     me.isCutting = undefined
@@ -4756,7 +4763,9 @@ export const register: Register = (on: any) => {
       const isAway = me.state === 'rest' && jobs.size > 0 && me.steps.some(isOpen)
       if (isAway && me.due) {
         clockOn(now)
-        me.due = withJob(me.due, me.steps, jobsLeft(now, String(e.answer ?? '')), working(me, now))
+        const left = jobsLeft(now, String(e.answer ?? '')), work = [...jobs].filter(([, j]) => j.kind !== 'watch')
+        me.until = { at: now + left, ids: (work.length ? work : [...jobs]).map(([id]) => id) }
+        me.due = withJob(me.due, me.steps, left, working(me, now))
       } else
       // Background work without a list has a countdown of its own, on the wall clock.
       if (me.state === 'rest' && jobs.size > 0) {

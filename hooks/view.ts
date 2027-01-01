@@ -657,10 +657,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : s.press === 'run' && isLined(b) ? action(`hold-${b.id}`, `Put ${b.title} first in the queue`, 'run', 'Next', () => acts.line({ do: 'first', id: b.id }))
       : s.press === 'run' ? action(`hold-${b.id}`, `Resume ${b.title}`, 'run', 'Resume', () => acts.run([b]))
       : action(`hold-${b.id}`, `Pause ${b.title}`, 'pause', 'Pause', () => acts.hold([b]))
-    const handoff = isHanding ? action(`hand-${b.id}`, `Handing off ${b.title}`, 'hand', 'Handing off…', undefined) : action(`hand-${b.id}`, `handoff ${b.title}`, 'hand', isSure(`hand-${b.id}`) ? 'Stop it? Press again' : 'handoff', surely(`hand-${b.id}`, () => acts.handoff(b)))
+    const handoff = isHanding ? action(`hand-${b.id}`, `Handing off ${b.title}`, 'hand', 'Handing off…', undefined) : action(`hand-${b.id}`, `handoff ${b.title}`, 'hand', isSure(`hand-${b.id}`) ? isTerm ? 'Press again' : 'Stop it? Press again' : 'handoff', surely(`hand-${b.id}`, () => acts.handoff(b)))
 
     // One press archives it, whatever its state. It stands apart from Pause, with handoff in between.
-    const archive = m.archiving.has(b.id) ? action(`arch-${b.id}`, `Archiving ${b.title}`, 'box', 'Archiving…', undefined) : action(`arch-${b.id}`, `Archive ${b.title}`, 'box', isBusy && isSure(`arch-${b.id}`) ? 'Stop it? Press again' : 'Archive', isBusy ? surely(`arch-${b.id}`, () => acts.archive(b)) : () => acts.archive(b))
+    const archive = m.archiving.has(b.id) ? action(`arch-${b.id}`, `Archiving ${b.title}`, 'box', 'Archiving…', undefined) : action(`arch-${b.id}`, `Archive ${b.title}`, 'box', isBusy && isSure(`arch-${b.id}`) ? isTerm ? 'Press again' : 'Stop it? Press again' : 'Archive', isBusy ? surely(`arch-${b.id}`, () => acts.archive(b)) : () => acts.archive(b))
     const w = working(b, m.now)
     const sign = { done: '✓', now: '●', todo: '○', skip: '–' }
     // Opened, every step stands there: done, under way and open. One press leaves the ones around the present one.

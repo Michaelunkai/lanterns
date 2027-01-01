@@ -55,7 +55,7 @@ export function crewBar(m: Model | undefined, b: Beat | undefined, list: Beat[],
   const bar = row([
     isTerm ? Box({ width: LANE, flexShrink: 0, children: [T('Sub-agents', { color: c.soft })] }) : isLane ? undefined : row([Svg && Svg({ source: icon(isOn ? tone : c.faint, letter), alt: '', width: letter, height: letter }), L(b ? 'Sub-agents' : 'Sub-agents, all sessions', { color: c.text, size: 'footnote', weight: 'semibold' })], { flexShrink: 0 }),
     row([
-      key('less', `One sub-agent fewer ${who}`, '−', s.n > 0 ? () => press(b, list, { by: -1 }) : undefined),
+      key('less', `One sub-agent fewer ${who}`, '−', () => press(b, list, { by: s.n > 0 ? -1 : 0 }), s.n > 0 ? c.text : c.faint),
       L(String(s.n), { color: s.n > 0 ? tone : c.soft, size: 'heading', weight: 'bold', tabular: true }),
       key('more', `One sub-agent more ${who}`, '+', () => press(b, list, { by: 1 })),
       key('five', `Five sub-agents more ${who}`, '+5', () => press(b, list, { by: 5 })),

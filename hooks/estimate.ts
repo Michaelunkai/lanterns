@@ -509,7 +509,7 @@ const UNIT: Record<string, number> = { s: 1000, m: MIN, h: 60 * MIN }
 export function statedTime(text: string): number | undefined {
   let best: number | undefined
   for (const line of text.split(/(?<=[.!?:;])\s+|\n+/)) {
-    if (!/\b(run|runs|running|under way|takes?|wait\w*|finish\w*|background|until|eta|left|remain\w*|expect\w*|test\w*|build\w*)\b/i.test(line) || /\b(took|ago|after|earlier|every|timeout)\b/i.test(line)) continue
+    if (!/\b(run|runs|running|under way|takes?|wait\w*|finish\w*|background|until|eta|left|remain\w*|expect\w*|test\w*|build\w*)\b/i.test(line) || /\b(took|ago|after|earlier|every\s+(?:few\s+|other\s+)?(?:\d|min|hour|sec)|timeout)/i.test(line)) continue
     for (const m of line.matchAll(/(\d+(?:\.\d+)?)(?:\s*(?:-|to|–)\s*(\d+(?:\.\d+)?))?[\s-]*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/gi)) {
       const ms = Number(m[2] ?? m[1]) * UNIT[m[3]![0]!.toLowerCase()]!
       if (ms >= 60_000 && ms <= 24 * 60 * MIN) best = Math.max(best ?? 0, ms)

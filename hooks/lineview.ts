@@ -66,7 +66,7 @@ export function lineBox(l: Line | undefined, seen: Seen[], press: (p: LinePress)
   ])
   const many = row([
     grow([T(most === 1 ? '1 session at a time' : `${most} sessions at a time`, { color: c.text, size: 'footnote', weight: 'semibold', tabular: true })]),
-    fixed([key('line-less', 'One fewer at a time', sign('−', most > 1 ? c.text : c.faint), most > 1 ? () => press({ do: 'less' }) : undefined), key('line-more', 'One more at a time', sign('+'), () => press({ do: 'more' }))]),
+    fixed([key('line-less', 'One fewer at a time', sign('−', most > 1 ? c.text : c.faint), () => press(most > 1 ? { do: 'less' } : { do: 'less', isEnd: true })), key('line-more', 'One more at a time', sign('+'), () => press({ do: 'more' }))]),
   ])
 
   const waits = list.filter(r => r.state === 'wait')
@@ -82,7 +82,7 @@ export function lineBox(l: Line | undefined, seen: Seen[], press: (p: LinePress)
   const step = (r: Row, i: number, isUp: boolean) => {
     const can = isUp ? i > 0 : i < list.length - 1
     const mark = Svg ? Svg({ source: arrow(isUp, can ? c.text : c.line), alt: '', width: 22, height: 22 }) : sign(isUp ? '↑' : '↓', can ? c.text : c.faint)
-    return key(`line-${isUp ? 'up' : 'down'}-${r.id}`, `Move ${r.title} ${isUp ? 'up' : 'down'}`, mark, can ? () => press({ do: isUp ? 'up' : 'down', id: r.id }) : undefined, c.card, isNarrow ? 'sm' : 'md')
+    return key(`line-${isUp ? 'up' : 'down'}-${r.id}`, `Move ${r.title} ${isUp ? 'up' : 'down'}`, mark, () => press({ do: isUp ? 'up' : 'down', id: r.id, ...(can ? {} : { isEnd: true as const }) }), c.card, isNarrow ? 'sm' : 'md')
   }
   const rows = list.slice(0, MOST).map((r, i) => {
     const s = by.get(r.id)
