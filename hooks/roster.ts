@@ -53,7 +53,8 @@ export function verdictOf(text: string): Verdict {
       // not the session itself
     }
   }
-  return /not found|no (such )?session|does(n't| not) exist|unknown session|deleted|archived/i.test(text) ? 'gone' : 'unknown'
+  // Only words about a session: a refused or missing tool says 'not found' too, and that is no word on the session.
+  return /session (was )?not found|no such session|unknown session|session\b[^.]{0,80}\b(not found|does(n't| not) exist|deleted|archived)/i.test(text) ? 'gone' : 'unknown'
 }
 
 export type World = {
@@ -119,7 +120,10 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     const isGone = !isSelf && w.now - b.at > STALE
     const app = row !== undefined && isAtWork(row)
     // Where the app gave a list and this session is not in it, only the app's word on it counts.
-    const word: Verdict | 'asking' = isSelf || row || (b.isNew && !isGone && w.now - b.startedAt < 60_000) ? 'open' : !w.rows || !b.lid ? 'unknown' : w.verdicts.get(b.lid) ?? 'asking'
+    const isBorn = b.isNew === true && !isGone && w.now - b.startedAt < 60_000
+    // The app's list can be short. One that still sends signs of life stays while the app is asked about it: only
+    // the answer 'gone' takes it off.
+    const word: Verdict | 'asking' = isSelf || row || isBorn ? 'open' : !w.rows || !b.lid ? 'unknown' : w.verdicts.get(b.lid) ?? (isGone ? 'asking' : 'unknown')
     const order = w.orders.get(b.id)
     const held = b.lid && b.ver === undefined ? w.holds.get(b.lid) : undefined
     if (held) b = { ...b, state: 'hold', hold: { at: held.at, isStopped: !app, isMidway: true, jobs: [], held: 0 } }
@@ -129,7 +133,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     const isAwaited = w.wants?.has(b.id) === true
     const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b, w.now)) || (!isGone && isNews(b, w.now)) || app || (!isGone && (isAwaited || b.isNew === true))
     if (!isWanted) continue
-    if (b.lid && word !== 'open' && !isSelf && w.rows) ask.push(b.lid)
+    if (b.lid && !row && !isBorn && !isSelf && w.rows) ask.push(b.lid)
     if (word === 'gone' || word === 'asking') continue
     if (b.hold) {
       // Paused, and its process is gone: it stays only while the app itself has the session, so Resume can start it.
@@ -158,7 +162,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
   for (const [lid, held] of w.holds) {
     if (rows.has(lid) || taken.has(lid)) continue
     const word = w.rows ? w.verdicts.get(lid) ?? 'asking' : 'unknown'
-    if (w.rows && word !== 'open') ask.push(lid)
+    if (w.rows) ask.push(lid)
     if (word === 'gone' || word === 'asking') continue
     show.push(plainBeat({ lid, title: held.title, label: held.title, cwd: '', state: 'idle', isRunning: false, at: held.at }, held, w.now))
   }

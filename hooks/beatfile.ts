@@ -23,6 +23,8 @@ type Folder = { at: number; files: Map<string, string>; keys: string[] }
 /** Claude Code's folder, once it is known. Until then everything goes to the store, as before. */
 let root = ''
 let folderSeen: Folder | undefined
+/** The last list the folder gave. */
+let listed: Folder | undefined
 let looking: Promise<Folder> | undefined
 let startedAt = 0
 let oldSeenAt = 0
@@ -107,9 +109,18 @@ export async function removeFiled($: any, key: string) {
     }
   }
   folderSeen = undefined
+  listed?.files.delete(nameOf(key))
+  if (listed) listed.keys = listed.keys.filter(k => k !== key)
 }
 
 // ---- reading ----
+
+/** Whether a record's own file was written this lately, asked of that file itself. */
+export async function isWritten($: any, key: string, within: number): Promise<boolean> {
+  if (!isFiled(key)) return false
+  const at = await $.fs.stat(`${dirOf()}/${nameOf(key)}`).then((x: any) => Number(x?.mtimeMs ?? 0), () => 0)
+  return at > 0 && (await $.clock.now()) - at < within
+}
 
 async function look($: any): Promise<Folder> {
   const now = (await $.clock.now()) as number
@@ -119,14 +130,17 @@ async function look($: any): Promise<Folder> {
   return (looking ??= (async () => {
     try {
       const dir = dirOf()
-      const all = (await $.fs.list(dir).catch(() => [])) as { name: string; mtimeMs: number; size: number }[]
+      let isNo = false
+      const all = (await $.fs.list(dir).catch(() => ((isNo = true), []))) as { name: string; mtimeMs: number; size: number }[]
+      // No list this once, for the folder is busy: the last one stands, and it is asked again at the next look.
+      if (isNo && listed) return listed
       const got: Folder = { at: now, files: new Map(), keys: [] }
       for (const f of all) {
         if (f.name.endsWith('.json')) { got.files.set(f.name, `${f.mtimeMs}/${f.size}`); got.keys.push(keyOf(f.name)) }
         // Left by a session that was closed in the middle of a write.
         else if (f.name.endsWith('.tmp') && f.mtimeMs > 0 && now - f.mtimeMs > 600_000) void $.fs.remove(`${dir}/${f.name}`).catch(() => undefined)
       }
-      return (folderSeen = got)
+      return (folderSeen = isNo ? got : (listed = got))
     } finally {
       looking = undefined
     }
