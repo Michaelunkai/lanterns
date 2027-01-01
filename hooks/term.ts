@@ -5,6 +5,7 @@
 import { SPIRITS, TONE, type Look, type Mood } from './figures'
 import type { Runner } from './race'
 import { inWords } from './percent'
+import type { Pic } from './pictures'
 import { cellsOf, type Mark } from './stepsview'
 import { clockBy, left } from './words'
 
@@ -219,10 +220,16 @@ export function stepList(id: string, list: StepLine[], color: string, isWhole: b
 /** The orange of the box that takes new demands: nothing else on the panel has it. */
 export const ORANGE = { dark: { line: '#FF8A1F', back: '#3B220C', text: '#FFB066' }, light: { line: '#D96500', back: '#FFE8D1', text: '#9A4700' } }
 /** A field in an orange box, the same on every card, line and strip. */
-export function orangeBox({ Box, T, isTerm, isShort }: { Box: any; T: any; isTerm: boolean; isShort?: boolean }, look: 'dark' | 'light', key: string, field: any): any {
+export function orangeBox({ Box, T, isTerm, isShort }: { Box: any; T: any; isTerm: boolean; isShort?: boolean }, look: 'dark' | 'light', key: string, field: any, picture?: { add: () => void; has: Pic[]; drop: (i: number) => void; said?: string; Button: any; id: string }): any {
   const o = ORANGE[look]
+  const small = (k: string, label: string, text: string, onPress: () => void) => Box({ flexShrink: 0, children: [picture!.Button({ key: k, label, plain: true, onPress, children: [Box({ flexDirection: 'row', justifyContent: 'center', backgroundColor: o.line, paddingX: isTerm ? 1 : 'sm', children: [T(text, { color: look === 'dark' ? '#2B1400' : '#FFFFFF', weight: 'bold' })] })] })] })
+  const under = picture && (picture.has.length > 0 || picture.said) ? Box({ key: `pics-${picture.id}`, flexDirection: 'row', flexWrap: 'wrap', columnGap: isTerm ? 1 : 'sm', children: [
+    ...picture.has.map((p, i) => small(`pic-off-${picture.id}-${i}`, `Take image ${i + 1} off: ${p.name}`, `Image #${i + 1} ${p.name.length > 28 ? p.name.slice(0, 27) + '…' : p.name} ×`, () => picture.drop(i))),
+    ...(picture.said ? [T(picture.said, { color: o.line })] : []),
+  ] }) : undefined
   return Box({ key, flexDirection: 'row', alignItems: isTerm ? undefined : 'center', columnGap: isTerm ? 1 : 'sm', backgroundColor: o.back, borderStyle: 'round', borderColor: o.line, paddingX: isTerm ? 1 : 'sm', ...(isTerm ? {} : { paddingY: 'xs' }), children: [
     Box({ flexShrink: 0, children: [T(isShort ? '+' : '+ Add', { color: o.line, weight: 'bold' })] }),
-    Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [field] }),
+    Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [field, under].filter(Boolean) }),
+    ...(picture ? [small(`pic-${picture.id}`, 'Add the picture on the clipboard', isShort ? 'Img' : '+ Image', picture.add)] : []),
   ] })
 }

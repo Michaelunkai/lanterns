@@ -10,7 +10,11 @@ const MIN = 60_000
  * `listed`: its steps stand in the session's list. `done`: the reply that had it is over.
  */
 export type State = 'waiting' | 'sending' | 'sent' | 'taken' | 'listed' | 'done' | 'failed'
+import { picturesSaid, type Pic } from './pictures'
+
 export type Demand = {
+  /** Pictures that go with it, each a file of its own. */
+  pics?: Pic[]
   v: 2
   id: string
   /** The session it is for, and its name and app id, for when it reopens under another id. */
@@ -74,7 +78,7 @@ export function demandText(d: Demand): string {
   const plan = d.steps?.length ? `\n\nIts steps as planned, to refine where needed:\n${d.steps.map((s, i) => `${i + 1}. ${s.text}`).join('\n')}` : ''
   return `Added from the Lanterns panel, on top of your present work (lanterns-${d.id}):
 
-${d.text}
+${d.text}${picturesSaid(d)}
 
 Finish the action you are on as you would have. Before your next action, add this to your step list as its own concrete steps, each with your guess of its minutes, so the user sees them at once. Where the words above say they come first, put them at the top and do them first; otherwise they come after the steps already open: the step you are on and its plan stay as they are, and nothing of it is stopped or begun anew.${plan}`
 }

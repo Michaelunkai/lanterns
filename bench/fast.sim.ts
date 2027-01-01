@@ -55,7 +55,6 @@ const CASES: Case[] = [
   { act: 'undo', name: 'Undo', key: 'undo', set: async x => { await x.panel.press('arch-a'); await x.w.advance(6000) }, is: s => /Bringing back|Brought back/.test(s.text) },
   { act: 'clean', name: 'Clean finished', key: 'clean', set: x => x.panel.press('card-a'), is: s => !/Read it/.test(s.text) },
   { act: 'add', name: 'Add a demand', key: 'add-a', type: 'Add a dark theme', is: s => /dark theme/i.test(s.text) },
-  { act: 'add', name: 'Add a demand from the top', key: 'q-add-', type: 'Add a dark theme', is: s => /Added to/.test(s.of('quick')) },
   { act: 'again', name: 'Send again', key: 'again-', set: bad, is: s => !s.has('again-') },
   { act: 'drop', name: 'Remove a demand', key: 'undo-', set: waiting, is: s => !/Add a map/i.test(s.text) },
   { act: 'change', name: 'Model', key: 'model-a=haiku', is: s => /Haiku/i.test(words(kids(s.find('model-a'))[0])) },

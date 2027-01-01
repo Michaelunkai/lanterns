@@ -13,7 +13,7 @@ import { runLines, type RunLine } from './lines'
 import { lineBox, waitWords } from './lineview'
 import { sumLine } from './ledger'
 import { percentOf } from './percent'
-import { quickBox } from './quick'
+import type { Pic } from './pictures'
 import { race } from './race'
 import { aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar } from './term'
 import { cardText } from './cardtext'
@@ -103,12 +103,16 @@ export type Model = {
   nav?: Nav
   /** Helper runs inside living sessions. */
   runs?: Run[]
+  /** Pictures that wait beside the field of a session, and a word about the last try. */
+  pics?: Map<string, { has: Pic[]; said?: string }>
   /** How many sub-agents you allow, for all sessions and for each. */
   crew?: { all?: Crew; own: Map<string, Crew> }
   /** Your choice of cards, what "More" shows, and what the last presses did. */
   moves: Moves
 }
 export type Acts = NavActs & {
+  /** Adds the picture on the clipboard to what you send this session next, or takes one off again. */
+  picture?: (b: Beat, off?: number) => void
   /** More or fewer sub-agents, or none at once. No session: all of them. */
   crew?: (b: Beat | undefined, list: Beat[], p: CrewPress) => void
   toggle: (id: string) => void
@@ -456,18 +460,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     return {
       id: b.id, title: b.title, kind: s.kind, mood: s.mood, shown: shownBy.get(b.id), exact: s.time?.total, isLeast: s.time?.isHeld === true,
       agents: crewCount(m.crew ?? { own: new Map() }, b, m.now, STALE), done: s.done, of: s.total + more, pct: s.pct,
-      doing: s.mood === 'ask' ? b.ask ?? 'Waits for your answer' : b.doing?.what ?? (w.name || (s.mood === 'plain' ? 'Waits for a job' : 'Thinking')),
+      doing: s.mood === 'ask' ? b.ask ?? 'Waits for your answer' : s.mood === 'rest' || s.mood === 'done' ? '' : b.doing?.what ?? (w.name || (s.mood === 'plain' ? 'Waits for a job' : 'Thinking')),
       model: engineWords(b), ctx: b.ctx, jobs: b.jobs?.length ?? 0, ...(isChild ? { isChild } : {}),
     }
   }
-  /** All of them in one pile, started ones under the one that started them. A press picks the one the field below sends to. */
-  const pile = (list: Beat[], isPicked: (b: Beat) => boolean, choose: (b: Beat) => void) => {
-    const at = new Map(everyone.map(s => [s.b.id, s])), have = list.flatMap(b => at.get(b.id) ?? [])
-    const tops = have.filter(s => !roots.has(s.b.id)), kids = have.filter(s => roots.has(s.b.id))
-    const order = tops.flatMap(s => [s, ...kids.filter(k => roots.get(k.b.id) === s.b.id)])
-    const all = [...order, ...kids.filter(k => !order.includes(k))].map((s): RunLine => ({ ...lineFor(s, roots.has(s.b.id)), isPicked: isPicked(s.b), spot: spotId(s), press: () => choose(s.b) }))
-    return runLines(all, { Box, Button, T: N, c, look: m.look, columns: columns - 6, now: m.now, red: LIVE_RED[m.look], gold: GOLD[m.look] })
-  }
+  /** All of them in one pile, started ones under the one that started them. A press leads to its card, where its orange box is. */
+  const pile = (go: (b: Beat) => void) => runLines(
+    seen.flatMap(s => [s, ...childrenOf(s.b.id)]).map((s): RunLine => ({ ...lineFor(s, roots.has(s.b.id)), spot: spotId(s), press: () => go(s.b) })),
+    { Box, Button, T: N, c, look: m.look, columns: columns - 6, now: m.now, red: LIVE_RED[m.look], gold: GOLD[m.look] })
 
   // ---- all steps of all sessions ----
   const sum = totalsOf(seen.map(s => ({ steps: s.b.steps, added: addedOf(s.b, s.due, s.time).length })))
@@ -694,7 +694,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     }
     /** A field that is always there, right under the steps. */
     // On every session, always in sight: what you type here goes to it beside its work, which is not stopped.
-    const addBox = (rows = 1) => orangeBox({ Box, T: N, isTerm, isShort: isNarrow }, m.look, `field-${b.id}`, Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '', placeholder: isTerm || !isNarrow ? `Type a demand or step for ${b.title.slice(0, 40)}, then Enter. It keeps working.` : 'Type a demand or step', submitLabel: 'Add', ...(rows > 1 ? { rows } : {}), onSubmit: (text: string) => { if (text.trim()) acts.add(b, text) } }))
+    const pics = m.pics?.get(b.id)
+    const addBox = (rows = 1) => orangeBox({ Box, T: N, isTerm, isShort: isNarrow }, m.look, `field-${b.id}`, Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '', placeholder: isTerm || !isNarrow ? `Type a demand or step for ${b.title.slice(0, 40)}, then Enter. It keeps working.` : 'Type a demand or step', submitLabel: 'Add', ...(rows > 1 ? { rows } : {}), onSubmit: (text: string) => { if (text.trim() || pics?.has.length) acts.add(b, text) } }), acts.picture && { add: () => acts.picture!(b), has: pics?.has ?? [], said: pics?.said, drop: i => acts.picture!(b, i), Button, id: b.id })
     /** Closed: the step under way and the next three. Opened: all of them, in their groups, around the one under way. */
     const list = () => {
       const chapters = chaptersOf(b.steps)
@@ -1131,12 +1132,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     if (!nav.cards.has(b.id)) acts.toggle(b.id)
     acts.show('box-' + b.id)
   }
-  const quick = quickBox(
-    { Box, Button, Input, T, row, col, pill, c, ink: m.look === 'dark' ? '#2B1A00' : '#FFFFFF' }, nav,
-    everyone.map(s => { const w = whereOf(s.b.steps, addedOf(s.b, s.due, s.time).length); return { b: s.b, mood: s.mood, color: tint(s.kind, m.look), step: w.n, of: w.of } }),
-    m.self, m.now, columns, m.unsaved,
-    { choose: acts.choose, send: (b, spot, text) => { acts.sent(spot, m.now); acts.add(b, text) }, card: showCard, open: b => (b.id !== m.self && m.canOpen ? () => acts.jump(b) : undefined), lines: pile },
-  )
+  const quick = seen.length > 0 && Box({ key: 'quick', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: isTerm ? 1 : 'md', ...(isTerm ? {} : { paddingY: 'sm' }), children: [pile(showCard)] })
   // Each part has a name that stays. So a note that comes or goes moves nothing but itself, and the app keeps your place in the panel.
   return Box({
     flexDirection: 'column', backgroundColor: c.page, paddingX: isNarrow ? 'sm' : 'md', paddingY: 'md', rowGap: 'sm',

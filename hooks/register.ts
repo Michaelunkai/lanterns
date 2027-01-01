@@ -31,6 +31,7 @@ import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { band, ROOMY } from './band'
 import { terminalUi } from './term'
+import { picturesIn, takePictures, type Pic } from './pictures'
 import { newPane, tabsForAll, toFront, wish2Key, type Wish2 } from './terminal'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
 import { runOf, topsOf, type Run } from './groups'
@@ -2385,7 +2386,38 @@ async function pressChange($: any, list: Beat[], what: 'model' | 'effort', value
 }
 
 /** Your words are on the disk before anything else happens. */
-async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; skip?: string; unskip?: string }, isResave = false): Promise<string | undefined> {
+/** Pictures beside the field of each session, until they go out with what you send. */
+const pics = new Map<string, { has: Pic[]; said?: string; at: number }>()
+let fieldOf = ''
+const saidOf = ($: any, id: string, said: string | undefined, has = pics.get(id)?.has ?? []) => {
+  const at = ++picTurn
+  pics.set(id, { has, said, at })
+  $.ui.invalidate('ui.render')
+  if (said && !/…$/.test(said)) $.clock.after(6000, () => { const x = pics.get(id); if (x?.at === at) saidOf($, id, undefined) })
+}
+let picTurn = 0
+async function pressPicture($: any, b: Beat, off?: number) {
+  const has = pics.get(b.id)?.has ?? []
+  if (off !== undefined) return saidOf($, b.id, undefined, has.filter((_, i) => i !== off))
+  if (platform !== 'windows') return saidOf($, b.id, 'Name the picture file in the text')
+  saidOf($, b.id, 'Taking the picture…')
+  const r = await takePictures($, await rootOfConfig($), (await $.clock.now()).toString(36) + Math.random().toString(36).slice(2, 5)).catch((err: unknown) => ({ pics: [] as Pic[], why: String(err).slice(0, 120) }))
+  saidOf($, b.id, r.pics.length ? undefined : r.why ? `No picture taken: ${r.why}` : 'No picture on the clipboard: copy one first', [...(pics.get(b.id)?.has ?? []), ...r.pics])
+}
+/** What you typed, with the pictures beside the field and those whose files you dropped on it. */
+async function pressWithPictures($: any, b: Beat, text: string) {
+  const has = pics.get(b.id)?.has ?? [], named = platform === 'windows' ? picturesIn(text, has.length) : { text, paths: [] }
+  if (has.length === 0 && named.paths.length === 0) return pressDemand($, b, text)
+  saidOf($, b.id, undefined, [])
+  let more: Pic[] = [], words = text
+  if (named.paths.length > 0) {
+    const r = await takePictures($, await rootOfConfig($), (await $.clock.now()).toString(36) + Math.random().toString(36).slice(2, 5), named.paths).catch(() => ({ pics: [] as Pic[], why: '' }))
+    // One that could not be read leaves the words as you wrote them, with its path in them.
+    if (r.pics.length === named.paths.length) { more = r.pics; words = named.text }
+  }
+  return pressDemand($, b, words.trim() === '' ? (has.length + more.length > 1 ? 'Look at the attached pictures' : 'Look at the attached picture') : words, undefined, false, [...has, ...more])
+}
+async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; skip?: string; unskip?: string }, isResave = false, withPics: Pic[] = []): Promise<string | undefined> {
   const words = text.replace(/\r\n?/g, '\n')
   if (words.trim() === '') return undefined
   const at = Math.max(drawnAt, lastAt + 1)
@@ -2394,7 +2426,7 @@ async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; 
   // Its steps stand on the card with the press itself, cut by rule: no model is waited for, and it goes out at once.
   const ruled = isFine && !order ? ruleSteps(words) : []
   const steps0 = ruled.length > 0 ? timePlan(ruled, b.steps, working(b, at), learned, words) : undefined
-  const d: Demand = { v: 2, id, sid: b.id, lid: b.lid, title: b.title, text: words, at, state: 'waiting', since: at, ms: order?.ms ?? firstFigure(words, learned, b.steps, working(b, at)), plan: steps0 ? 'done' : isFine && !order ? 'planning' : 'none', ...(order ? { isOrder: true, ...(order.skip ? { skip: order.skip } : {}), ...(order.unskip ? { unskip: order.unskip } : {}) } : {}), ...(steps0 ? { steps: steps0, plannedAt: at } : {}) }
+  const d: Demand = { v: 2, id, sid: b.id, lid: b.lid, title: b.title, text: words, ...(withPics.length ? { pics: withPics } : {}), at, state: 'waiting', since: at, ms: order?.ms ?? firstFigure(words, learned, b.steps, working(b, at)), plan: steps0 ? 'done' : isFine && !order ? 'planning' : 'none', ...(order ? { isOrder: true, ...(order.skip ? { skip: order.skip } : {}), ...(order.unskip ? { unskip: order.unskip } : {}) } : {}), ...(steps0 ? { steps: steps0, plannedAt: at } : {}) }
   if (demoSince > 0) { demoDemands.set(b.id, sameDemand(demoDemands.get(b.id) ?? [], { ...d, plan: 'none' })); return id }
   unsaved = unsaved.filter(x => x.sid !== b.id || x.text !== words)
   // First of all into the session's ledger, the file every hand-off is checked against: whatever happens to the demand
@@ -3567,7 +3599,7 @@ function modelNow(now: number): Model {
   const isUndo = undo !== undefined && !isUndoing && now - undo.at < 60_000 && undo.list.length > 0
   const open2 = demoSince > 0 ? demoNeeds : needs
   for (const l of open2.values()) for (const n of l) if (!drawnFirst.has(n.id)) drawnFirst.set(n.id, now)
-  const common = { now, moves: movesNow(moves, allBeats, now), crew: demoSince > 0 ? demoCrew : crew, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: isHanding_ ? 'handall' : armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, nav, runs: demoSince > 0 ? [] : runs, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
+  const common = { now, pics, moves: movesNow(moves, allBeats, now), crew: demoSince > 0 ? demoCrew : crew, needs: open2, sent: new Set([...sentAt].filter(([, at]) => now - at < 60_000).map(([id]) => id)), picks, archiving: new Set(archiving.keys()), idle: demoSince > 0 ? 12 : idleCount(now), sweeping, undo: isUndo ? { n: undo!.list.length, title: undo!.list[0]!.title } : undefined, armed: isHanding_ ? 'handall' : armed && now - armed.at < 3000 ? armed.name : '', note: note && now - note.at < 12_000 ? note : undefined, look, open, isFine, plans, unsaved, version: VERSION, isUpdating, news: progress.last && !progress.last.isBack && progress.last.v === VERSION && newsSeen !== VERSION && progress.news ? progress.news : '', updated: progress.last, nav, runs: demoSince > 0 ? [] : runs, looking: { at: progress.looked, fails: progress.fails ?? 0, err: progress.err, state: progress.state, to: progress.to, isOut: !isInstalled_ },
     broken: demoSince > 0 ? [] : PARTS.filter(([, part]) => isBroken(proof[part])).map(([, part, name]) => `${name}: ${proof[part]!.why}`), newer: isStale ? onDisk : '', forAll: forAll && now - forAll.at < 600_000 ? forAll : undefined, levels: (id: string | undefined) => levelsOf(id, said), choices }
   if (demoSince > 0) return { ...common, orders: new Map(), asks: new Map(), demands: demoDemands, unsaved: [], lost: [], limits: [{ kind: 'five_hour', pct: 38, resets: now + 7_500_000, at: now - 4000 }, { kind: 'seven_day', pct: 26, resets: now + 260_000_000, at: now - 4000 }], beats: demoBeats(now, demoSince, demoHeld).map(b => ({ ...b, due: withDemands(b.due, demoDemands.get(b.id) ?? [], reading(b, now)), want: demoWants.has(b.id) ? { ...demoWants.get(b.id), at: now } : b.want })), learned: demoLearned(), self: '', isDemo: true, canOpen: true, keeping: { isOn: true }, revivals: new Map(), choices: () => offer([], ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], []) }
   // A card whose Archive was pressed leaves at once; it comes back, with the reason, only if the app refuses.
@@ -3958,7 +3990,8 @@ function actsFor($: any, n: Nav = nav, isLent = false): Acts {
       picks.set(n.id, { ...old, [q]: isMany ? (had.includes(label) ? had.filter(x => x !== label) : [...had, label]) : [label] })
       redraw()
     },
-    add: (b, text) => void pressDemand($, b, text).then(redraw).catch(failed),
+    add: (b, text) => void pressWithPictures($, b, text).then(redraw).catch(failed),
+    picture: (b, off) => void pressPicture($, b, off).then(redraw).catch(failed),
     keep: text => { unsaved = unsaved.filter(x => x.text !== text); redraw() },
     again: d => void retryDemand($, d).then(redraw).catch(failed),
     drop: (id, d) => void dropDemand($, id, d).then(redraw).catch(failed),
@@ -4681,6 +4714,15 @@ export const register: Register = (on: any) => {
     if (isTerm && (e.presentation?.columns ?? ROOMY) < ROOMY) await openFull($)
     else await show($)
     $.ui.invalidate('ui.render')
+    return {}
+  })
+  // Alt+V and Ctrl+V in an orange box, as at the prompt: the picture on the clipboard goes beside the field.
+  on('ui.focus', async ($: any, e: any, next: any) => { fieldOf = /^(?:band-)?add-(.+)-[^-]+$/.exec(String(e.element ?? ''))?.[1] ?? ''; return next(e) })
+  on('ui.key', async ($: any, e: any, next: any) => {
+    if (e.component === 'Prompt' || fieldOf === '' || String(e.key).toLowerCase() !== 'v' || !(e.alt || e.meta || e.ctrl)) return next(e)
+    const b = [...(me ? [me] : []), ...beats].find(x => x.id === fieldOf)
+    if (!b) return next(e)
+    void pressPicture($, b).catch((err: unknown) => log($, 'picture: ' + String(err)))
     return {}
   })
   on('ui.close', async ($: any, e: any, next: any) => {
