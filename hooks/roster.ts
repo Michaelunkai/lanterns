@@ -5,6 +5,9 @@ import type { Want } from './models'
 
 /** A session not heard of for this long is closed, or stuck. */
 export const STALE = 75_000
+/** A session in a terminal tells of itself every five seconds: with its window closed it is off the panel in twenty. */
+export const TERM_STALE = 20_000
+export const staleOf = (b: { term?: boolean }) => (b.term ? TERM_STALE : STALE)
 
 /** One line of the desktop app's own list of open sessions. */
 export type Row = { lid: string; title: string; label: string; cwd: string; state: string; isRunning: boolean; at: number; /** The app's id of the session that started it. */ parent?: string; isPinned?: boolean }
@@ -86,7 +89,7 @@ export const isUnder = (b: Beat, all: Beat[], now: number) => b.under !== undefi
  * Whether a record is of a session that no longer runs and that nothing can start again: it has sent no sign of
  * life, and the app does not know it. Such a record is deleted wherever it is met, paused or not.
  */
-export const isDead = (b: Beat, now: number, self: string) => b.id !== self && now - b.at > 2 * STALE && !b.lid
+export const isDead = (b: Beat, now: number, self: string) => b.id !== self && now - b.at > 2 * staleOf(b) && !b.lid
 /** Something of its own still runs or is about to: a helper, a background job, a hand-off under way. */
 const hasWork = (b: Beat) => b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running'
 /** A go-on that is still to come: never for a finished list, and one that did not happen within a minute is not one. */
@@ -108,7 +111,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     if (b.lid) return rows.get(b.lid)
     // One in a terminal is none of the app's, whatever else stands in its folder.
     if (b.term) return undefined
-    if (b.id === w.self || w.now - b.at > STALE || !b.cwd) return undefined
+    if (b.id === w.self || w.now - b.at > staleOf(b) || !b.cwd) return undefined
     const near = [...rows.values()].filter(r => !lids.has(r.lid) && !taken.has(r.lid) && flat(r.cwd) === flat(b.cwd!))
     return near.length === 1 ? near[0] : near.find(r => isAtWork(r) === isBusy(b, w.now))
   }
@@ -120,7 +123,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     if (b0.lid) taken.add(b0.lid)
     if (row) taken.add(row.lid)
     let b: Beat = row ? { ...b0, lid: row.lid, title: row.title || b0.title, ...(row.parent || b0.parent ? { parent: row.parent } : {}) } : b0
-    const isGone = !isSelf && w.now - b.at > STALE
+    const isGone = !isSelf && w.now - b.at > staleOf(b)
     const app = row !== undefined && isAtWork(row)
     // Where the app gave a list and this session is not in it, only the app's word on it counts.
     const isBorn = b.isNew === true && !isGone && w.now - b.startedAt < 60_000

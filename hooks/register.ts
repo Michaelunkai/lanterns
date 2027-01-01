@@ -11,7 +11,7 @@ import { isWritten } from './beatfile'
 import { fresher, heldOn, overlaid } from './fresh'
 import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due, floored } from './due'
-import { again, byAge, demandText, fileSteps, FINE_ALL, ruleSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
+import { again, byAge, demandText, fileSteps, FINE_ALL, MORE_STEPS, ruleSteps, typedSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
 import { moreExact } from './dial'
 import { heed, heldUp, newHeed, SPEED } from './speed'
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
@@ -47,7 +47,7 @@ import { KEY as DAY, logDay, today, type DayLog } from './daylog'
 import { pastReader, voiceOf } from './past'
 import { steady as unraised } from './steady'
 import { askedOf, learnTalk } from './talks'
-import { appId, isApp, isAtWork, isDead, isUnder, parentIn, roster, rowsOf, STALE, verdictOf, type AppHold, type Row, type Verdict } from './roster'
+import { appId, isApp, isAtWork, isDead, isUnder, parentIn, roster, rowsOf, STALE, staleOf, verdictOf, type AppHold, type Row, type Verdict } from './roster'
 import { demoBeats, demoLearned, demoNeeds } from './demo'
 import { asMoved, move, movesNow, newMoves, noteChange, noteClean, notePin, readView, type Desk as MovesDesk } from './moverun'
 import { aimed, type Move } from './moves'
@@ -59,7 +59,7 @@ import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, hea
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.24'
+const VERSION = '0.12.27'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -1425,6 +1425,10 @@ async function readTitle($: any) {
   titledSize = size
   const part = 300_000, text = String(await $.fs.read(path, { offset: Math.max(0, size - part), length: part }))
   const last = (key: string) => { const all = [...text.matchAll(new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`, 'g'))].pop(); try { return all ? String(JSON.parse(all[1]!)).trim() : '' } catch { return '' } }
+  // Sent to the background, it goes on there under a new id: this one is only its old shell, and would stand on the panel
+  // as a second card of the same name. A message of yours here makes it a session again.
+  const gone = text.lastIndexOf('"type":"continued-in"')
+  if (gone >= 0 && gone > text.lastIndexOf('"type":"user"') && me.away === undefined && turnId === undefined) { me.away = await $.clock.now(); me.go = undefined; me.next = undefined; me.state = 'rest'; await save($) }
   const title = last('customTitle') || last('aiTitle')
   if (title && title !== me.title) { me.title = title.slice(0, 200); await save($) }
 }
@@ -1481,32 +1485,35 @@ async function wishOf($: any, b: Beat, w: Omit<Wish2, 'at'>): Promise<string | u
 }
 /** Archive on a terminal session: what runs in it is stopped and its card goes. It comes back with your next message there. */
 /** The terminal sessions in which nothing runs, as the all button takes them: none that is paused, asks or has been put away. */
-const idleTerms = (now: number): Beat[] => [...beats.filter(b => b.id !== me?.id), ...(me ? [me] : [])].filter(b => now - b.at <= STALE && b.away === undefined && !isLive(b, now) && !b.hold && !b.isCut && b.state !== 'ask' && b.under === undefined && !needs.has(b.id) && orders.get(b.id)?.want !== 'pause' && !(demands.get(b.id) ?? []).some(d => isDue(d, now)))
-async function sweepTerms($: any) {
-  const now = await $.clock.now(), list = idleTerms(now)
-  if (list.length === 0) return tell($, 'Every terminal session is at work, paused or waits for you, so none was put away.')
-  sweeping = { done: 0, of: list.length }
+const idleTerms = (now: number): Beat[] => [...beats.filter(b => b.id !== me?.id), ...(me ? [me] : [])].filter(b => now - b.at <= staleOf(b) && b.away === undefined && !isAwayHere(b) && !isLive(b, now) && !b.hold && !b.isCut && b.state !== 'ask' && b.under === undefined && !needs.has(b.id) && orders.get(b.id)?.want !== 'pause' && !(demands.get(b.id) ?? []).some(d => isDue(d, now)))
+/** Put away from this panel: gone from it with the press, before the session itself has answered. */
+const awayHere = new Map<string, number>()
+const isAwayHere = (b: Beat) => { const at = awayHere.get(b.id); return at !== undefined && b.moved <= at + 1500 && !(b.state === 'work' && b.startedAt > at) }
+/** Tells each of them, all at once. One that does not answer within three seconds is put away in its record all the same. */
+async function putAll($: any, list: Beat[]) {
+  const at = await $.clock.now()
+  for (const b of list) awayHere.set(b.id, at)
+  void noteUndo($, list.map(b => ({ lid: b.id, title: b.title })), at).catch((err: unknown) => log($, 'undo: ' + String(err)))
   $.ui.invalidate('ui.render')
-  const gone: Undo['list'] = []
-  try {
-    await Promise.all(list.map(async b => { if ((await wishOf($, b, { away: true })) === undefined) gone.push({ lid: b.id, title: b.title }); if (sweeping) sweeping.done++; $.ui.invalidate('ui.render') }))
-    if (gone.length) await noteUndo($, gone, await $.clock.now())
-    await tell($, `${gone.length} idle terminal ${gone.length === 1 ? 'session is' : 'sessions are'} off the panel. Each terminal stays open, and your next message there brings its card back.${gone.length < list.length ? ` ${list.length - gone.length} did not answer.` : ''}`, gone.length < list.length)
-  } finally { sweeping = undefined; readAt = 0; $.ui.invalidate('ui.render') }
+  void Promise.all(list.map(async b => {
+    const key = wish2Key(b.id)
+    await put($, key, { away: true, at } satisfies Wish2)
+    if (b.id === me?.id) return grant($)
+    for (let i = 0; i < 12; i++) { await $.clock.sleep(250); if (((await take($, key)) as Wish2 | undefined)?.at !== at) return }
+    const old = (await take($, 's:' + b.id)) as Beat | undefined
+    if (old && awayHere.has(b.id)) await put($, 's:' + b.id, { ...old, away: at, state: 'rest', ask: undefined, next: undefined, helpers: 0, jobs: undefined })
+  })).then(() => { readAt = 0 }).catch((err: unknown) => log($, 'away: ' + String(err)))
 }
+async function sweepTerms($: any) {
+  const list = idleTerms(await $.clock.now())
+  if (list.length === 0) return tell($, 'Every terminal session is at work, paused or waits for you, so none was archived.')
+  await tell($, `Archived ${list.length} idle terminal ${list.length === 1 ? 'session' : 'sessions'}. The terminals stay open: your next message there brings a card back.`)
+  await putAll($, list)
+}
+/** Archive on one terminal session: what runs in it is stopped and its card goes. It comes back with your next message there. */
 async function putAway($: any, b: Beat) {
-  if (archiving.has(b.id)) return
-  archiving.set(b.id, await $.clock.now())
-  $.ui.invalidate('ui.render')
-  try {
-    const no = await wishOf($, b, { away: true })
-    if (no === undefined) await noteUndo($, [{ lid: b.id, title: b.title }], await $.clock.now())
-    await tell($, no === undefined ? `"${b.title}" is stopped and off the panel. Its terminal stays open, and your next message there brings the card back.` : `"${b.title}" was not put away: ${no}. Close it in its terminal.`, no !== undefined)
-  } finally {
-    archiving.delete(b.id)
-    readAt = 0
-    $.ui.invalidate('ui.render')
-  }
+  await tell($, `"${b.title}" is stopped and off the panel. Its terminal stays open, and your next message there brings the card back.`)
+  await putAll($, [b])
 }
 
 // ---------- archive ----------
@@ -1660,7 +1667,8 @@ async function sweep($: any, isTrial = false) {
         if (isAtWork(r)) return void kept.set(r.lid, r.state === 'needs_input' && !r.isRunning ? 'asks' : 'running')
         // Asked of the app for all of them at the same time, right before it would go: what started since the list
         // was read, and one the app cannot read, stays.
-        const word = readStand(await askApp($, 'get_session', { session_id: r.lid }))
+        // Where the list is of this very moment the app is not asked again: it refuses by itself to archive one with live work.
+        const word = (await $.clock.now()) - rowsAt < 6000 && got === rows ? 'idle' : readStand(await askApp($, 'get_session', { session_id: r.lid }))
         if (word !== 'idle') return void kept.set(r.lid, word)
         const mine = standOf(r.lid, r.cwd, recs, at)
         if (mine !== 'idle') return void kept.set(r.lid, mine)
@@ -1727,6 +1735,8 @@ async function pressUndo($: any) {
     if (!u) return
     await drop($, 'undo')
     undo = undefined
+    for (const x of u.list) awayHere.delete(x.lid)
+    $.ui.invalidate('ui.render')
     for (const x of u.list) { const b = x.lid === me?.id ? me : beats.find(b => b.id === x.lid); if (b) await wishOf($, b, { away: false }) }
     readAt = 0
     return tell($, u.list.length === 1 ? `"${u.list[0]!.title}" is on the panel again.` : `${u.list.length} sessions are on the panel again.`)
@@ -2179,7 +2189,7 @@ const movesDesk = ($: any, isLent = false): MovesDesk => ({
       for (let i = 0; i < 20; i++) { await $.clock.sleep(300); if ((await take($, key))?.want !== 'stop') return undefined }
       await drop($, key)
     }
-    return b.lid ? stopFar($, b.lid, b.title) : 'the app has no link to it yet'
+    return b.lid ? stopFar($, b.lid, b.title) : (b.term ? 'it does not answer, so its terminal may be closed' : 'the app has no link to it yet')
   },
   change: (list, what, value) => pressChange($, list, what, value, false),
   file: async b => {
@@ -2261,7 +2271,7 @@ async function stopFar($: any, lid: string, title: string): Promise<string | und
   return no === undefined || isOver(String(no)) ? undefined : String(no).slice(0, 140)
 }
 async function holdFar($: any, b: Beat, at: number, by?: 'line') {
-  const no = b.lid ? await stopFar($, b.lid, b.title) : 'the app has no link to it yet'
+  const no = b.lid ? await stopFar($, b.lid, b.title) : (b.term ? 'it does not answer, so its terminal may be closed' : 'the app has no link to it yet')
   orders.delete(b.id)
   if (no !== undefined) return tell($, `"${b.title}" was not paused: ${no}. Open it and press Stop.`, true)
   const held: AppHold = { at, ...(by ? { by } : {}), title: b.title, tries: 0 }
@@ -2290,7 +2300,7 @@ async function pressChange($: any, list: Beat[], what: 'model' | 'effort', value
       if (b.state !== 'work' && b.lid && b.id !== me?.id) await setByApp($, b.lid, what, value)
       return
     }
-    if (!b.lid) return void no.set(b.id, 'the app has no link to it yet')
+    if (!b.lid) return void no.set(b.id, (b.term ? 'it does not answer, so its terminal may be closed' : 'the app has no link to it yet'))
     const held = holds.get(b.lid)
     if (held) {
       const next = { ...held, want: { ...held.want, [what]: value, at } }
@@ -2361,6 +2371,25 @@ async function resave($: any) {
   } finally {
     isResaving = false
   }
+}
+/** A demand you typed in the session itself, on top of a list that is under way: its steps and their time are on the card from this moment until the session has them in its list. */
+async function noteTyped($: any, text: string, names: string[]) {
+  if (!me) return
+  if (!me.steps.some(s => isOpen(s) && !s.isGuess)) {
+    // The session has not written its list yet: your words stand in for it, these beside the ones before.
+    if (turnId === undefined || !me.steps.some(isOpen)) return
+    const last = Math.max(0, ...me.steps.map(s => s.id))
+    me.steps = [...me.steps, ...names.map((text, i): Step => ({ id: last + i + 1, text, status: 'todo', isGuess: true }))]
+    return save($)
+  }
+  const at = Math.max(await $.clock.now(), lastAt + 1)
+  lastAt = at
+  const id = at.toString(36) + Math.random().toString(36).slice(2, 8)
+  const steps = timePlan(names, me.steps, working(me, at), learned, text)
+  const d: Demand = { v: 2, id, sid: me.id, lid: me.lid, title: me.title, text: text.slice(0, MOST), at, state: 'taken', since: at, ms: steps.reduce((n, s) => n + s.ms, 0), plan: 'done', steps, plannedAt: at }
+  await put($, keyOf(id), d, { ifVersion: 0 })
+  remember(d)
+  $.ui.invalidate('ui.render')
 }
 /** Sends one again on your word, or takes it off while it has not gone out. */
 async function retryDemand($: any, id: string) {
@@ -2794,7 +2823,7 @@ async function ownFile($: any) {
 }
 /** Every session's file, for the cards of the others. */
 async function readFiled($: any, all: Beat[], now: number) {
-  if (now - filedAt < 2000) return
+  if (now - filedAt < (isTerm ? 800 : 2000)) return
   filedAt = now
   const dir = await dirOfSteps($)
   if (!(await $.fs.exists(dir).catch(() => false))) return
@@ -3290,7 +3319,7 @@ async function jump($: any, b: { lid?: string; title: string; term?: boolean }) 
 }
 /** Hands a message to a session through the app. Returns why not, or undefined once it is sent. */
 async function message($: any, b: Beat, text: string): Promise<string | undefined> {
-  if (!b.lid) return 'the app has no link to that session yet'
+  if (!b.lid) return b.term ? 'it does not answer, so its terminal may be closed' : 'the app has no link to that session yet'
   try {
     const r = await appCall($, { tool: APP + 'send_message', session_id: b.lid, message: text })
     const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
@@ -3393,7 +3422,7 @@ async function show($: any) {
 
 /** The sessions on the panel, each with all that is known of it. */
 function cardsNow(now: number): Beat[] {
-  return roster(world(now)).show.map(b0 => {
+  return roster(world(now)).show.filter(b => !isAwayHere(b)).map(b0 => {
     let b = b0
     if (b.ver === undefined && b.lid) {
       const a = about.get(b.lid)
@@ -3610,6 +3639,7 @@ async function begin($: any, g: number) {
   me.cwd = cwd
   isTerm = await isInTerminal($)
   me.term = isTerm || undefined
+  me.away = undefined
   if (isTerm) {
     me.lid = undefined
     // Nothing asked of it yet, so it has no name of its own: it says that, and where it stands.
@@ -3694,7 +3724,9 @@ async function begin($: any, g: number) {
   mine()
   tickAt = await $.clock.now()
   // Sign of life, so a session that was closed mid-step does not look alive.
-  every(20_000, () => void save($))
+  every(isTerm ? 5000 : 20_000, () => void save($))
+  // A step ticked in its file, by whatever wrote it, shows within a second.
+  if (isTerm) every(1000, () => void ownFile($).catch((err: unknown) => log($, 'own step file: ' + String(err))))
   if (isTerm) every(5000, () => void readTitle($).catch((err: unknown) => log($, 'title: ' + String(err))))
   // With many sessions about it looks at the store less often, and at once when a press left word that there is something.
   every(500, () => (async () => { if (!isSlow || obeys++ % 4 === 0 || (me !== undefined && (await isPoked($, me.id)))) await obey($) })().catch((err: unknown) => log($, 'pause: ' + String(err))))
@@ -3730,7 +3762,7 @@ async function begin($: any, g: number) {
     const isSeen = seenAt === 1
     seenAt = 0
     if (isSeen) lookAt = t
-    const isDueNow = t - readAt >= (t < quickUntil || !isSlow ? 900 : t - lookAt < 9000 ? (isCrewAtWork(beats) ? 900 : 4000) : 20_000)
+    const isDueNow = t - readAt >= (t < quickUntil || !isSlow || isTerm ? 900 : t - lookAt < 9000 ? (isCrewAtWork(beats) ? 900 : 4000) : 20_000)
     if (demoSince === 0 && (isDueNow || ((await keysIn($)) as string[]).some(k => k.startsWith('s:') && !known.has(k)))) await readBeats($)
     if (demoSince === 0 && t - limitsAt >= (isSlow ? 5000 : 0)) void ((limitsAt = t), askLimits($, t)).catch((err: unknown) => log($, 'limits: ' + String(err)))
     if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))
@@ -3757,7 +3789,8 @@ function compose($: any, now: number): any {
   // Scrolled down, with nothing pressed just now: what stands above keeps its height.
   nav.rooms.isDown = offset > 1 && now - nav.pressedAt > 2500
   // Its clock goes in steps of five seconds: bars and seconds that creep would make every drawing a new one.
-  const at = now < quickUntil || isQuick() ? now : Math.floor(now / 5000) * 5000
+  // In a terminal the seconds count: a drawing there is small, and no press is lost by it.
+  const at = now < quickUntil || isQuick() || isTerm ? now : Math.floor(now / 5000) * 5000
   let tree: any = draw(ui, modelNow(at), cols, placement, actsFor($))
   if (face) {
     const mine = new Map<string, any>()
@@ -3883,6 +3916,8 @@ export const register: Register = (on: any) => {
       if (me.state !== 'done' && me.state !== 'hold') me.state = 'rest'
       me.helpers = 0
       me.kids = undefined
+      // Its terminal closes: nothing can start it again from a panel, so its card goes with it.
+      if (isTerm && e.reason !== 'clear') me.away = await $.clock.now()
       await save($)
       if (isAside) await noteRun($, true).catch(() => undefined)
       await copied()
@@ -3981,7 +4016,7 @@ export const register: Register = (on: any) => {
       me.asked = askedOf((added?.text ?? String(e.text ?? '')).slice(0, 2000), me.ms === 0, had)
       clockOn(now)
       // Until the app names it, a session goes by what you first asked of it.
-      if (!me.lid && me.ms === 0 && String(e.text ?? '').trim()) me.title = plainTitle(added?.text ?? String(e.text))
+      if (!me.lid && me.ms === 0 && String(e.text ?? '').trim() && !(isTerm && /^\s*(?:\/|<command)/.test(String(e.text)))) me.title = plainTitle(added?.text ?? String(e.text))
       // A new request from someone starts a new list. Our own "go on" message is none: the finished list stays.
       if (!isGoText(e.text) && me.steps.length > 0 && me.steps.every(s => s.status === 'done' || s.status === 'skip') && !(me.go?.isOn && me.dropped?.length)) {
         me.steps = []
@@ -3994,7 +4029,8 @@ export const register: Register = (on: any) => {
       if (me.steps.length > 0) isAdding = true
       // Until the session writes its own list, the demands your prompt names stand in for it: there at once, at no cost.
       if (me.steps.length === 0 && !added && commandTurn !== e.turnId) {
-        const g = wordSteps(String(e.text ?? ''))
+        const named = wordSteps(String(e.text ?? ''))
+        const g = named.length > 0 ? named : isFine ? typedSteps(String(e.text ?? '')).map((text, i): Step => ({ id: i + 1, text, status: i === 0 ? 'now' : 'todo', isGuess: true })) : []
         if (g.length > 0) {
           const t0 = working(me, now)
           me.steps = g.map(s => (s.status === 'now' ? { ...s, a: t0 } : s))
@@ -4253,8 +4289,11 @@ export const register: Register = (on: any) => {
     const isFirst = isYours && isFine && me !== undefined && (me.told === undefined || me.toldFile === undefined) && !isHeld
     const text = isFirst ? await askText($) : ''
     const word = isYours && !isHeld ? await crewWord($, crewSeat($), true).catch(() => '') : ''
-    const more = [text, word].filter(Boolean)
+    // A demand you type stands in the list at once, whatever the session is doing, and the session is told to cut it itself.
+    const typed = isYours && !isHeld && isFine && me !== undefined && me.under === undefined && !String(e.text ?? '').includes('lanterns-') ? typedSteps(String(e.text ?? '')) : []
+    const more = [text, typed.length > 0 && !isFirst ? MORE_STEPS : '', word].filter(Boolean)
     const r = await next(more.length > 0 ? { ...e, context: [...(e.context ?? []), ...more] } : e)
+    if (typed.length > 0 && r?.drop === undefined) void noteTyped($, String(e.text), typed).catch((err: unknown) => log($, 'typed: ' + String(err)))
     if (word !== '' && r?.drop !== undefined) await crewUnsaid($, crewSeat($), String(r.drop)).catch(() => undefined)
     if (r?.drop !== undefined) return r
     try {

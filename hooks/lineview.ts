@@ -60,7 +60,9 @@ export function lineBox(l: Line | undefined, seen: Seen[], press: (p: LinePress)
     : [`${n('run', 'stop')} running`, `${n('wait')} waiting`, n('away') ? `${n('away')} set aside` : '', l!.isTrial ? 'test sessions only' : ''].filter(Boolean).join(', ')
   const head = row([
     grow([T('Queue', { color: c.text, size: 'heading', weight: 'bold' }), T(words, { size: 'caption', color: c.soft, tabular: true })]),
-    Button({ key: 'line', label: isOn ? 'Turn the queue off' : 'Turn the queue on', plain: true, onPress: () => press({ do: isOn ? 'off' : 'on' }), children: [fixed([Svg && Svg({ source: toggle(isOn, look), alt: '', width: 52, height: 30 }), T(isOn ? 'On' : 'Off', { color: isOn ? c.ok : c.soft, size: 'body', weight: 'bold' })], { columnGap: 'sm' })] }),
+    Button({ key: 'line', label: isOn ? 'Turn the queue off' : 'Turn the queue on', plain: true, onPress: () => press({ do: isOn ? 'off' : 'on' }), children: [Svg ? fixed([Svg({ source: toggle(isOn, look), alt: '', width: 52, height: 30 }), T(isOn ? 'On' : 'Off', { color: isOn ? c.ok : c.soft, size: 'body', weight: 'bold' })], { columnGap: 'sm' })
+      // Without a picture of a switch, a button that says what it does.
+      : Box({ flexDirection: 'row', justifyContent: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'sm', children: [T(isOn ? 'On · turn off' : 'Off · turn on', { color: isOn ? c.ok : c.text, weight: 'bold' })] })] }),
   ])
   const many = row([
     grow([T(most === 1 ? '1 session at a time' : `${most} sessions at a time`, { color: c.text, size: 'footnote', weight: 'semibold', tabular: true })]),

@@ -17,7 +17,8 @@ test('every button, field and list of the app is there in the terminal too, clos
   for (const press of ['', 'card-a', 'mv-more-a', 'mv-many', 'fold-queue', 'fold-set']) {
     if (press) { await panel.press(press).catch(() => 0); await w.advance(1500) }
     const app = keys(await panel.tree(200)), term = keys(await panel.term(100))
-    expect([press, [...app].filter(k => !term.has(k))]).toEqual([press, []])
+    // Nothing of a step list is folded there, so what folds and unfolds it has nothing to do.
+    expect([press, [...app].filter(k => !term.has(k) && !/^(chap|up|dn|steps-all)-/.test(k))]).toEqual([press, []])
   }
 })
 test('no picture is asked of it, no button has a frame, and every field is one row', async () => {

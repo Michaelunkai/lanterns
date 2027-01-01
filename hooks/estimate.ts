@@ -257,6 +257,8 @@ export function calibration(l: Learned): { shift: number; stretch: number; n: nu
 }
 
 const DRAWS = 300
+/** So many finished steps of one list say as much about its guesses as all lists before it. */
+const LEAN = 2
 const spreadOf = (v: number[]): Range => {
   const s = up(v)
   return { lo: at(s, 0.1), mid: at(s, 0.5), hi: at(s, 0.9) }
@@ -283,22 +285,51 @@ export const isMeasured = (s: Step) => s.status === 'done' && s.a !== undefined 
  * A step with the session's own figure is not put below six tenths of it, less what it has run already; one
  * without a figure not below 45 seconds. Steps ticked seconds apart would otherwise teach that steps take seconds.
  */
+/** So much of a step's figure comes from the session's own finished steps, by how many there are. */
+const OWN = (n: number) => OWN_MOST * (n / (n + 1))
+const OWN_MOST = 0.9, TAIL = 1.1, SELF = 0.6
+/** How long the next steps take by how this session's own last ones went. Unknown before three of them are done. */
+export function paceOf(steps: Step[]): { n: number; of: (s: Step) => number } | undefined {
+  const done = steps.filter(isMeasured).slice(-8), log = (s: Step) => Math.log(s.b! - s.a!)
+  if (done.length < 3) return undefined
+  const usual = at(up(done.map(log)), 0.5)
+  const guessed = done.filter(s => s.h), off = guessed.length < 3 ? undefined : at(up(guessed.map(s => log(s) - Math.log(s.h!))), 0.5)
+  return { n: done.length, of: s => Math.exp(s.h && off !== undefined ? SELF * usual + (1 - SELF) * (Math.log(s.h) + off) : usual) }
+}
 export function estimate(steps: Step[], now: number, l: Learned): Estimate {
   const e = estimate0(steps, now, l)
   if (!e.total) return e
   const out = { ...e.steps }
   let add = 0
+  const own = paceOf(steps)
   for (const s of steps) {
     if (s.status !== 'now' && s.status !== 'todo') continue
     const r = out[s.id]
     if (!r) continue
     const ran = s.status === 'now' && s.a !== undefined ? Math.max(0, now - s.a) : 0
-    const floor = s.h ? Math.max(0.6 * s.h - ran, s.status === 'now' ? 0.15 * s.h : 0) : s.status === 'now' ? Math.max(15_000, 45_000 - ran) : 45_000
-    if (r.mid >= floor) continue
-    add += floor - r.mid
-    out[s.id] = { lo: Math.max(r.lo, 0.6 * floor), mid: floor, hi: Math.max(r.hi, 1.8 * floor) }
+    let mid: number
+    if (own && statedIn(s.text) === 0) {
+      // Once three of its steps are done, the session's own pace says more about the next one than anything else: over
+      // real lists it misses by a fifth, the session's guesses by seven tenths.
+      const whole = own.of(s), model = Math.log(Math.max(1000, r.mid))
+      const m = Math.exp(OWN(own.n) * Math.log(Math.max(1000, s.status === 'now' ? Math.max(whole - ran, 0.25 * whole, ran > whole ? 0.25 * ran : 0) : whole)) + (1 - OWN(own.n)) * model)
+      mid = Math.max(m, 3000)
+    } else {
+      const floor = s.h ? Math.max(0.6 * s.h - ran, s.status === 'now' ? 0.15 * s.h : 0) : s.status === 'now' ? Math.max(15_000, 45_000 - ran) : 45_000
+      mid = Math.max(r.mid, floor)
+    }
+    if (mid === r.mid) continue
+    add += mid - r.mid
+    const k = mid / Math.max(1, r.mid)
+    out[s.id] = { lo: Math.min(mid, r.lo * k), mid, hi: Math.max(mid, r.hi * k) }
   }
   if (add === 0) return e
+  // What the whole had on top of its steps shrinks and grows with them.
+  const was = Object.values(e.steps).reduce((n, r) => n + r.mid, 0), is = Object.values(out).reduce((n, r) => n + r.mid, 0)
+  if (own && was > 0) {
+    const k = Math.max(0.02, (is * TAIL) / Math.max(1, e.total.mid))
+    return { ...e, steps: out, total: { lo: e.total.lo * k, mid: e.total.mid * k, hi: e.total.hi * k }, ...(e.within ? { within: (q: number) => e.within!(q) * k } : {}) }
+  }
   const within = e.within
   return { ...e, steps: out, total: { lo: e.total.lo + 0.6 * add, mid: e.total.mid + add, hi: e.total.hi + 1.8 * add }, ...(within ? { within: (q: number) => within(q) + add } : {}) }
 }
@@ -317,10 +348,13 @@ function estimate0(steps: Step[], now: number, l: Learned): Estimate {
   const vb = p.between ** 2
   // A time the session wrote beside a step says most about the odd long one. It counts by how well such times have held.
   const said = hints(l)
+  // How far its guesses in this very list have been off, beyond what such guesses usually are.
+  const off = done.filter(s => s.h).slice(-8).map(s => Math.log((s.b! - s.a!) / s.h!) - said.shift)
+  const lean = off.length === 0 ? 0 : (off.length / (off.length + LEAN)) * at(up(off), 0.5)
   const blend = (s: Step) => {
     if (!s.h) return { m: 0, k: 0, sd: p.within }
     const k = vw / (vw + said.sd ** 2)
-    return { m: Math.log(s.h) + said.shift, k, sd: Math.sqrt(1 / (1 / vw + 1 / said.sd ** 2)) }
+    return { m: Math.log(s.h) + said.shift + lean, k, sd: Math.sqrt(1 / (1 / vw + 1 / said.sd ** 2)) }
   }
   let sum = 0
   let weight = 0

@@ -596,13 +596,14 @@ test('the button at the top: every idle one of 700, in portions, and never one t
   const cron = await busy(w, 'cron'); cron.crons = [{ id: 'c' }]; await cron.finish('I look again in an hour.')
   const ask = await busy(w, 'ask'); ask.ask('Which?'); await busy(w, 'held'); await w.advance(3000); await look(w, panel); await look(w, panel); await panel.press('hold-held'); await w.advance(6000)
   const free = await busy(w, 'free'); await free.tool('TodoWrite', { todos: [{ content: 'Read it', status: 'completed' }] }); await free.finish('All done.'); const plain = w.plain('plain'); void plain.say('go'); const quiet = w.plain('quiet'); quiet.bg = new Map([['z', 'sleep']]); w.unread.add('local_o13'); await w.advance(8000)
-  expect(await panel.text()).toMatch(/Archive \d+ not running/)
+  expect(await panel.text()).toMatch(/Archive idle \d+/)
   // One starts in between: right after the app's word on it, before it is archived.
   const late = await w.boot('late'); await w.advance(3000); w.onRead = lid => { if (lid === 'local_late' && !late.turn) void late.say('Wake up') }
   await panel.press('sweep'); await w.advance(30_000)
-  const gone = new Set(w.archived); for (const id of ['a', 'bg', 'cron', 'ask', 'held', 'plain', 'quiet', 'late', 'panel', 'o13']) expect([id, gone.has(id)]).toEqual([id, false])
-  expect(gone.has('free')).toBe(true); expect(w.oldOnes.filter(x => !x.isArchived).map(x => x.id)).toEqual(['o13']); expect(w.archived.length).toBe(700)
-  await panel.press('undo'); await w.advance(20_000); expect(w.back.length).toBe(700)
+  const gone = new Set(w.archived); for (const id of ['a', 'bg', 'cron', 'ask', 'held', 'plain', 'quiet', 'late', 'panel']) expect([id, gone.has(id)]).toEqual([id, false])
+  // One the app will not describe goes too: its list called it idle a moment ago, and it refuses by itself what still works.
+  expect(gone.has('free')).toBe(true); expect(w.oldOnes.filter(x => !x.isArchived).map(x => x.id)).toEqual([]); expect(w.archived.length).toBe(701)
+  await panel.press('undo'); await w.advance(20_000); expect(w.back.length).toBe(701)
 }, 120_000)
 test('the list fails halfway: nothing running goes, the rest is said, and a second press finishes it', async () => {
   const w = new World(); w.page = 60; w.oldOnes = many(300, w); const panel = await w.boot('panel'); void panel.say('Look'); await busy(w, 'a'); await w.advance(3000)

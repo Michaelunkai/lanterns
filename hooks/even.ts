@@ -10,8 +10,11 @@ export type Shown = { total: number; t: number; adds: string; why: string; targe
 const shown = new Map<string, Shown>()
 export const forgetShown = () => shown.clear()
 export const shownOf = (id: string) => shown.get(id)
-/** A surplus is walked off with this time constant: most of a drop is through in about three minutes. */
-const WALK = 75_000
+/**
+ * How fast a surplus is walked off: a minute or two within half a minute, a quarter of an hour over three. Over 109
+ * real lists one slow pace for all left the figure at 1.7 times the truth near their end.
+ */
+const walkOf = (surplus: number) => Math.max(8_000, Math.min(75_000, surplus / 12))
 
 /** What to show after `dt` ms of work, where `total` stood before and the estimate now says `target`. */
 export function walked(total: number, target: number, dt: number, coming = 0): number {
@@ -19,7 +22,7 @@ export function walked(total: number, target: number, dt: number, coming = 0): n
   for (let left = Math.min(dt, 6 * 3_600_000); left > 0; left -= 5000) {
     const d = Math.min(5000, left), down = total - d
     // Done sooner than planned: on top of the time that passes, a share of the surplus goes with every moment.
-    if (target < down) { total = target + (down - target) * Math.exp(-d / WALK); continue }
+    if (target < down) { total = target + (down - target) * Math.exp(-d / walkOf(down - target)); continue }
     // Behind plan: it goes on falling, slower the further it is below what the work still seems to need. The steps to
     // come have not begun: most of their time always stays.
     const least = Math.max(0.35 * target, 0.6 * coming)
