@@ -26,16 +26,19 @@ function app(tasks: unknown[], o: { open?: string[]; refuse?: string; own?: obje
 test('every saved hand-off gets one session, on its model, pinned, detached and recorded', async () => {
   const { $, calls, runs, named } = app([task('a'), task('b', { model: 'claude-haiku-5-5' })])
   const h = await handAll($, '/c')
-  expect(h).toEqual({ started: ['a', 'b'], running: [], unsaved: 0 })
+  expect({ ...h, started: [...h.started].sort() }).toEqual({ started: ['a', 'b'], running: [], unsaved: 0 })
   const start = calls.find(c => c.tool === 'mcp__ccd_session__start_session')
   expect(Object.keys(start).sort()).toEqual(['background', 'context', 'initiation', 'prompt', 'title', 'tool'])
   expect(start.initiation).toBe('user_asked')
-  expect(named().slice(2, 10)).toEqual(['start_session', 'set_session_model', 'set_session_effort', 'set_pinned', 'stop_session', 'send_message', 'detach_session', 'start_session'])
+  // All at once: the second start does not wait for the first one's model, pin or detach.
+  expect(named().slice(2, 4)).toEqual(['start_session', 'start_session'])
+  expect(calls.filter(c => c.session_id === 'local_1').map(c => c.tool.split('__').pop())).toEqual(['set_session_model', 'set_session_effort', 'set_pinned', 'stop_session', 'send_message', 'detach_session'])
+  expect(calls.find(c => c.tool.endsWith('send_message')).message).toContain('Your brief: Continue a')
   // opus and fable are more than the pressed session has, so its own; haiku is less, so as asked, and no restart then
   expect(calls.filter(c => c.tool.endsWith('set_session_model')).map(c => c.model)).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5'])
   expect(named().filter(n => n === 'stop_session').length).toBe(1)
-  expect(runs).toEqual([['list'], ['record', 'a=local_1', 'b=local_2']])
-  expect(handedWords(h)).toEqual({ text: 'handall: 2 sessions started and pinned: a, b.', isBad: false })
+  expect([runs[0], [...runs[1]!].sort()]).toEqual([['list'], ['a=local_1', 'b=local_2', 'record']])
+  expect(handedWords(h).text).toContain('handall: 2 sessions started and pinned')
 })
 test('a hand-off whose session is still there is not started twice', async () => {
   const { $, named } = app([task('a', { startedBefore: { sessionId: 'local_old' } })], { open: ['local_old'] })
@@ -48,10 +51,10 @@ test('the hand-off of the very session that was pressed in is not started a seco
   const { $, named } = app([task('a', { startedBefore: { sessionId: 'local_me' } })], { open: [], own: { sessionId: 'local_me', model: 'claude-sonnet-5-6', effort: 'medium' } })
   expect((await handAll($, '/c')).running).toEqual(['a']); expect(named()).not.toContain('start_session')
 })
-test('a refused start ends the run, records nothing and says why and what to do', async () => {
+test('a refused start is tried once for each hand-off, records nothing and says why and what to do', async () => {
   const { $, runs, named } = app([task('a'), task('b')], { refuse: 'Not started: you are away.' })
   const h = await handAll($, '/c')
-  expect(named().filter(n => n === 'start_session').length).toBe(1)
+  expect(named().filter(n => n === 'start_session').length).toBe(2)
   expect(runs).toEqual([['list']])
   expect(handedWords(h)).toEqual({ text: 'handall: the app would not let the panel start a session (Not started: you are away.). Type /handall in a session, or press this while a session works.', isBad: true })
 })

@@ -3,19 +3,27 @@
 
 export const SPEED = `Work as fast as possible and never sit idle: while a step, test or build runs, work every other open step that does not need its result, and run anything longer than a minute in the background. Send independent reads and commands together in one message. Do not repeat a read, search or test when nothing has changed since. With three or more open steps that do not depend on each other, hand some to sub-agents on the cheapest model that is good enough. Mark as under way only the step you are really on; a standing order that is ticked at the very end goes last in the list and is never the one under way. Tick each step the moment it ends, one at a time: ticks made in bunches make the user's time estimate wrong.`
 
-export type Heed = { seen: Map<string, number>; edits: number; told: Set<string> }
-export const newHeed = (): Heed => ({ seen: new Map(), edits: 0, told: new Set() })
+export type Heed = { seen: Map<string, number>; edits: number; told: Set<string>; waits: number; long: number }
+export const newHeed = (): Heed => ({ seen: new Map(), edits: 0, told: new Set(), waits: 0, long: 0 })
+/** A command of this length in the foreground holds the whole session up. */
+export const LONG = 120_000
+/** How long a call held the session while it did nothing else: a wait, or a long command in the foreground. */
+export const heldUp = (tool: string, input: { command?: unknown; run_in_background?: unknown }, ms: number) =>
+  (tool === 'Bash' || tool === 'PowerShell') && !input.run_in_background && (ms >= 60_000 || (typeof input.command === 'string' && WAITS.test(input.command))) ? ms : 0
 
 const WAITS = /(^|[;&|]\s*)(sleep\s+\d{2,}|Start-Sleep\s+(-s(econds)?\s+)?\d{2,})|\buntil\b[\s\S]*\bsleep\b|\bwhile\b[\s\S]*\bsleep\b/i
 const EDITS = /^(Write|Edit|NotebookEdit)$/
 
 /** One word to add beside this call's result, or nothing. `open`: steps not yet done besides the one under way. */
-export function heed(h: Heed, tool: string, input: { command?: unknown; file_path?: unknown; offset?: unknown; limit?: unknown; pattern?: unknown; path?: unknown; run_in_background?: unknown }, open: number): string | undefined {
+export function heed(h: Heed, tool: string, input: { command?: unknown; file_path?: unknown; offset?: unknown; limit?: unknown; pattern?: unknown; path?: unknown; run_in_background?: unknown }, open: number, ms = 0): string | undefined {
   if (EDITS.test(tool)) h.edits++
   const command = typeof input.command === 'string' ? input.command : ''
   const once = (key: string, text: string) => (h.told.has(key) ? undefined : (h.told.add(key), 'From the Lanterns panel: ' + text))
   if (command && !input.run_in_background && open > 0 && WAITS.test(command))
-    return once('wait', `that call only waited. ${open} other ${open === 1 ? 'step is' : 'steps are'} open: run long jobs in the background and work those meanwhile.`)
+    // Said again at every fifth one: a session that polls forgets the first word.
+    return h.waits++ % 5 === 0 ? `From the Lanterns panel: that call only waited. ${open} other ${open === 1 ? 'step is' : 'steps are'} open: run long jobs in the background and work those meanwhile.` : undefined
+  if (command && !input.run_in_background && open > 0 && ms >= LONG && h.long++ % 3 === 0)
+    return `From the Lanterns panel: that command held this session for ${Math.round(ms / 60_000)} min with ${open} ${open === 1 ? 'step' : 'steps'} open. Start commands like it in the background and work those meanwhile.`
   const key = command ? `${tool}:${command}` : tool === 'Read' || tool === 'Grep' ? `${tool}:${JSON.stringify([input.file_path, input.path, input.pattern, input.offset, input.limit])}` : ''
   if (!key) return undefined
   const before = h.seen.get(key)

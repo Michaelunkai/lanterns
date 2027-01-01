@@ -60,6 +60,8 @@ export type Beat = {
   /** How many steps the list had at first. */
   first: number
   doing?: { what: string; since: number }
+  /** When the step under way was last named as standing still. */
+  nudgedAt?: number
   helpers: number
   /** What it started and what became of it: sub-agents and background jobs. They stand under it on the panel. */
   kids?: Kid[]
@@ -78,6 +80,8 @@ export type Beat = {
   /** For a session without this mod: its countdown runs on the wall clock, less the time it stood still. */
   stood?: { ms: number; at?: number }
   /** What it did in the present step, newest last, and how many such actions there were. */
+  /** Time spent waiting on its own calls: nothing else moved meanwhile. */
+  waited?: number
   acts?: { step: number; n: number; list: Act[] }
   /** It has been asked for a finely cut step list, on this reading of the clock. */
   told?: number
@@ -95,7 +99,7 @@ export type Beat = {
   /** The next steps it adds are old ones cut finer, not new work. */
   isCutting?: boolean
   /** The last messages it wrote in its own chat, oldest first. */
-  says?: { at: number; text: string }[]
+  says?: { at: number; text: string; isLive?: boolean }[]
   ctx?: number
   limits?: { kind: string; pct: number }[]
   /** When its record was last written, where the panel has put a newer time in `at`. */

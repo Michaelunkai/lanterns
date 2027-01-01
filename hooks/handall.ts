@@ -9,7 +9,7 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const MODELS = ['haiku', 'sonnet', 'opus', 'fable']
 
 type Task = { id: string; title: string; model?: string | null; effort?: string | null; startedBefore?: { sessionId: string } | null; start: { title: string; prompt: string; background: string } }
-export type Handed = { started: string[]; running: string[]; unsaved: number; refused?: string; failed?: string }
+export type Handed = { started: string[]; running: string[]; unsaved: number; refused?: string; failed?: string; self?: string }
 
 const textOf = (r: any): string =>
   r == null ? '' : typeof r === 'string' ? r : Array.isArray(r) ? r.map(textOf).join('\n') : typeof r.text === 'string' ? r.text : r.deny !== undefined ? String(r.deny) : r.result !== undefined ? textOf(r.result) : textOf(r.content)
@@ -37,16 +37,24 @@ export async function handAll($: any, root: string): Promise<Handed> {
   const rows = (/no other sessions/i.test(words) ? [] : jsonIn(words, '[')) as { sessionId?: string }[] | undefined
   if (!rows) return { ...out, failed: 'the app did not list the open sessions, so nothing was started: press again.' }
   const own = (jsonIn(await call(APP + 'get_session', { session_id: 'self' }), '{') ?? {}) as { sessionId?: string; model?: string; effort?: string }
+  out.self = own.sessionId
   // The list never holds the session that asks, which may well be the one a hand-off was started as.
   const open = new Set([...rows.map(r => r.sessionId), own.sessionId])
   if (!own.model) return { ...out, failed: 'the app did not say which model this session uses, so nothing was started: press again.' }
   const made: { task: string; id: string }[] = []
-  for (const t of list.tasks) {
-    if (t.startedBefore && open.has(t.startedBefore.sessionId)) { out.running.push(t.title); continue }
+  // Every hand-off at once: none waits for another one's model, pin or detach.
+  await Promise.all(list.tasks.map(async t => {
+    if (t.startedBefore && open.has(t.startedBefore.sessionId)) {
+      // An open hand-off whose session stands still is set going again.
+      const row = (rows as { sessionId?: string; isRunning?: boolean; state?: string }[]).find(r => r.sessionId === t.startedBefore!.sessionId)
+      if (row && row.isRunning === false && row.state !== 'needs_input') await call(APP + 'send_message', { session_id: row.sessionId, message: 'Go on until every step is done. Ask nothing. Your brief: ' + t.start.prompt })
+      out.running.push(t.title)
+      return
+    }
     // These five fields and no other: a start that names a model, mode or folder makes the app ask you.
     const said = await call(START, { initiation: 'user_asked', context: 'fresh', title: t.start.title, prompt: t.start.prompt, background: t.start.background })
     const id = /session_id: (local_[\w-]+)/.exec(said)?.[1]
-    if (!id) { out.refused = said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'no answer'; break }
+    if (!id) { out.refused = said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'no answer'; return }
     const model = capModel(t.model, own.model)
     const effort = capEffort(t.effort, own.effort)
     if (model) await call(APP + 'set_session_model', { session_id: id, model })
@@ -57,14 +65,25 @@ export async function handAll($: any, root: string): Promise<Handed> {
     const on = /runs on (claude-[a-z0-9-]+)/.exec(said)?.[1]
     if (on && model && on !== model) {
       await call(APP + 'stop_session', { session_id: id })
-      await call(APP + 'send_message', { session_id: id, message: 'Your first turn started on the wrong model and was stopped for that reason only. Go on with your brief exactly as written, from its step 1; redo nothing that is done. Ask nothing.' })
+      await call(APP + 'send_message', { session_id: id, message: 'Your first turn started on the wrong model and was stopped for that reason only. Go on with your brief exactly as written, from its step 1; redo nothing that is done. Ask nothing. Your brief: ' + t.start.prompt })
     }
     await call(APP + 'detach_session', { session_id: id })
     made.push({ task: t.id, id })
     out.started.push(t.title)
-  }
+  }))
   if (made.length > 0) await run(['record', ...made.map(m => `${m.task}=${m.id}`)])
   return out
+}
+
+/** A session opened only to press the button: it has no step list and next to no work behind it. */
+export const isLauncher = (b: { toolN?: number; fileN?: number; ms?: number }) => !b.toolN && !b.fileN && (b.ms ?? 0) < 120_000
+
+/** After every hand-off runs, the launcher stops and archives itself. A pinned session is not archived, so it is unpinned first. */
+export async function retire($: any, h: Handed, b: { toolN?: number; fileN?: number; ms?: number }): Promise<boolean> {
+  if (h.failed || h.refused || h.unsaved > 0 || h.started.length + h.running.length === 0 || !isLauncher(b)) return false
+  if (h.self) await $.tool.call({ tool: PIN, session_id: h.self, pinned: false }).catch(() => undefined)
+  const r = await $.tool.call({ tool: APP + 'archive_session', session_id: 'self', reason: 'Every hand-off runs: the launcher is done' }).catch((err: unknown) => ({ deny: String(err) }))
+  return r?.deny === undefined && !r?.isError
 }
 
 /** What the panel says afterwards, and whether it is bad news. */

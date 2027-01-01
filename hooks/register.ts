@@ -10,7 +10,7 @@ import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due, floored } from './due'
 import { again, byAge, demandText, fileSteps, FINE_ALL, ruleSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
 import { moreExact } from './dial'
-import { heed, newHeed, SPEED } from './speed'
+import { heed, heldUp, newHeed, SPEED } from './speed'
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
 import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
@@ -21,13 +21,14 @@ import { asksLeave, missing, putBack, track, untold, wordsOf as missedAs } from 
 import { acted, apiFailed, costs, flip, forgetTerms, go as goNow, idleOver, isIdle, keepGoing, newState, readSwitch, reopened, requestBegins, requestEnds, requestMoves, reviveOthers, stepDone, stopPressed, turnBegins, turnEnds, type Revival, type Seat } from './keeper'
 import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
+import { newStream, streamed } from './stream'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
 import { runOf, topsOf, type Run } from './groups'
 import { kidName } from './kids'
 import { newest, soon } from './linefile'
-import { handAll, handedWords } from './handall'
+import { handAll, handedWords, retire } from './handall'
 import { enter, hasPlace, isRunning, leaves, newState as newLine, press as pressLine, takes, tick as tickLine, type Desk, type LinePress } from './line'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
@@ -49,7 +50,7 @@ import { crewForgets, crewGate, crewUnsaid, crewWord, heardFrom, isCutAgent, mov
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.18'
+const VERSION = '0.12.19'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -789,6 +790,7 @@ let replyNeed: Need | undefined
 async function heard($: any, answer: unknown, usage: unknown) {
   const now = await $.clock.now()
   const text = String(answer ?? '').trim()
+  if (me?.says?.some(x => x.isLive)) { me.says = me.says.filter(x => !x.isLive); dirty = true }
   if (me && text) {
     me.says = [...(me.says ?? []), { at: now, text: text.slice(0, 3000) }].slice(-5)
     dirty = true
@@ -1211,10 +1213,12 @@ async function handHere($: any) {
   await tell($, 'handall: starting your saved hand-offs. If the app asks you to allow a start, answer it here.')
   $.ui.invalidate('ui.render')
   try {
+    const before = { toolN: me.toolN, fileN: me.fileN, ms: me.ms }
     const done = await handAll($, await rootOfConfig($))
     const { text, isBad } = handedWords(done)
     await tell($, text, isBad)
     void prove($, 'handall', done.refused ?? done.failed).catch(() => undefined)
+    await retire($, done, before)
   } catch (err) {
     await tell($, `handall: ${String(err).replace(/^Error: /, '').slice(0, 160)}`, true)
   } finally {
@@ -3535,10 +3539,16 @@ export const register: Register = (on: any) => {
         try {
           const run = next(x)
           let got = await run.next()
+          const seen_ = newStream()
           while (!got.done) {
             isBegun = true
             requestMoves(keeper, beatAt)
             me.moved = Math.max(me.moved, beatAt)
+            const words = streamed(seen_, got.value)
+            if (words && me) {
+              me.says = [...(me.says ?? []).filter(x => !x.isLive), { at: me.moved ?? beatAt, text: words, isLive: true }].slice(-5)
+              dirty = true
+            }
             yield got.value
             got = await run.next()
           }
@@ -3642,19 +3652,25 @@ export const register: Register = (on: any) => {
         const added = await selfNote($).catch(() => '')
         if (added) r = { ...r, context: [...(r.context ?? []), added] }
       }
+      // The time this call held the session up, shown on its card.
+      if (isMain && r && !r.deny) {
+        const held = heldUp(e.tool, e, (await $.clock.now()) - began)
+        if (held > 0) { me.waited = (me.waited ?? 0) + held; dirty = true }
+      }
       // About to wait idle, or going round the same call: one word, once.
       if (isMain && isFine && commandTurn === undefined && !me.handoff && r && !r.deny) {
-        const word = heed(heeded, e.tool, e, me.steps.filter(s => s.status === 'todo').length)
+        const word = heed(heeded, e.tool, e, me.steps.filter(s => s.status === 'todo').length, (await $.clock.now()) - began)
         if (word) r = { ...r, context: [...(r.context ?? []), word] }
       }
       // A step far past its time: asked once to cut it finer, so progress shows and a real block is named.
       const long = me.steps.find(s => s.status === 'now' && !s.isGuess)
-      if (isMain && isFine && long && me.nudged !== long.id && !me.nudges?.includes(long.id) && commandTurn === undefined && !me.handoff && r && !r.deny) {
+      if (isMain && isFine && long && ((me.nudged !== long.id && !me.nudges?.includes(long.id)) || began - (me.nudgedAt ?? began) > 5 * 60_000) && commandTurn === undefined && !me.handoff && r && !r.deny) {
         const ran = working(me, await $.clock.now()) - (long.a ?? me.turn)
         // So also when many calls have gone by and the list has not moved: the user sees no progress.
-        if (ran > Math.max(10 * 60_000, 3 * (long.h ?? 0)) || (me.acts?.step === long.id && me.acts.n >= STILL && ran > 5 * 60_000)) {
+        if (ran > Math.max(5 * 60_000, 2 * (long.h ?? 0)) || (me.acts?.step === long.id && me.acts.n >= STILL && ran > 5 * 60_000)) {
           me.nudged = long.id
           me.nudges = [...(me.nudges ?? []), long.id].slice(-200)
+          me.nudgedAt = began
           r = { ...r, context: [...(r.context ?? []), longStep(long.text, Math.round(ran / 60_000))] }
         }
       }
