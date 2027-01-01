@@ -59,9 +59,9 @@ function evened(id: string, due: Due, t: number, open: number, kept?: Shown): Du
   if (kept && kept.t <= t + BACK && (!was || kept.t > was.t)) was = was && !isMoreThan(kept, was) ? { ...kept, total: Math.min(kept.total, was.total), k: Math.min(kept.k, was.k) } : kept
   // A drawing between two writes may lack the reason for a moment. The session's own record has it in its figure already,
   // so that is where it goes on from: nothing is added a second time.
-  if (kept && was && kept.t <= t + BACK && kept.why === why && kept.adds === adds && (was.why !== why || was.adds !== adds)) was = kept
+  if (kept && was && kept.t <= t + BACK && kept.why === why && kept.adds === adds && (was.why !== why || was.adds !== adds)) was = isMoreThan(kept, was) ? kept : { ...kept, total: Math.min(kept.total, was.total), k: Math.min(kept.k, was.k) }
   const coming = Object.values(due.todo).reduce((s, x) => s + x, 0) + (due.adds ?? []).reduce((s, a) => s + a.ms, 0)
-  const keep = (total: number, k: number, far?: number, up?: Shown['up']) => void shown.set(id, { total, t: was ? Math.max(t, was.t) : t, adds, why, target, k, ...(far === undefined ? {} : { far }), ...(up ? { up } : {}) })
+  const keep = (total: number, k: number, far?: number, up?: Shown['up']) => void shown.set(id, { total, t: was ? Math.max(t, was.t) : t, adds, /* A drawing that lacks the reason for a moment does not forget it: it would count twice. */ why: why || was?.why || '', target, k, ...(far === undefined ? {} : { far }), ...(up ? { up } : {}) })
   if (!was || due.kind === 'reply' || open === 0) { keep(target, 1); return due }
   // The last thing under way has outlasted its time: the card says "about" and stands at the least it may still need.
   let total = left.isAbout && target >= was.total - 1000 ? was.total : walked(was.total, target, Math.max(0, t - was.t), coming)
