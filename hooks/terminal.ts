@@ -20,36 +20,44 @@ export async function toFront($: any, b: Beat, platform: string): Promise<{ text
 
 // Windows Terminal's own start file. Its folder is often not in PATH, and cmd fills in the user's part.
 const WT = '%LOCALAPPDATA%\\Microsoft\\WindowsApps\\wt.exe'
-// What the new tab runs: claude on your task, with nothing of this session in its environment.
+// What the new pane runs: claude on your task, with nothing of this session in its environment.
 const RUN = `import { spawnSync } from 'node:child_process'
 import { readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 const o = JSON.parse(readFileSync(process.argv[2], 'utf8')); rmSync(process.argv[2], { force: true })
 const KEEP = /^(CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_GIT_BASH_PATH)$/
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => KEEP.test(k) || !/^(CLAUDE|LANTERNS|AI_AGENT)/i.test(k)))
-process.exit(spawnSync(homedir() + '/.local/bin/claude.exe', ['--', o.task], { stdio: 'inherit', cwd: o.cwd, env }).status ?? 1)
+spawnSync(homedir() + '/.local/bin/claude.exe', ['--', o.task], { stdio: 'inherit', cwd: o.cwd, env })
+// Ended well in any case, so that the pane closes with its session.
+process.exit(0)
 `
-/** A new tab of Windows Terminal with a session that begins on your task. The words go by a file, so nothing in them is read as a command. Why not, or nothing. */
-export async function newTab($: any, root: string, cwd: string, task: string, name: string, platform: string): Promise<string | undefined> {
-  if (platform !== 'windows') return 'this works on Windows only'
+/** A split pane beside this one, in the same tab, with a session that begins on your task. The words go by a file, so nothing in them is read as a command. Why not, or nothing. */
+export async function newPane($: any, root: string, cwd: string, task: string, name: string, platform: string): Promise<{ no?: string; isTab?: boolean }> {
+  if (platform !== 'windows') return { no: 'this works on Windows only' }
   const dir = `${root}/lanterns/new`
   try {
     await $.fs.write(`${dir}/run.mjs`, RUN)
     await $.fs.write(`${dir}/${name}.json`, JSON.stringify({ task, cwd }))
-    const r = await $.process.run(['C:\\Windows\\System32\\cmd.exe', '/d', '/c', WT, '-w', '0', 'new-tab', 'node', `${dir}/run.mjs`, `${dir}/${name}.json`], { timeoutMs: 15_000 })
-    return r?.exitCode ? String(r.stderr || `Windows Terminal answered ${r.exitCode}`).slice(0, 160) : undefined
+    // The pane takes its file as soon as it runs. One that still lies there found no room: then it gets a tab.
+    for (const how of ['split-pane', 'new-tab']) {
+      const r = await $.process.run(['C:\\Windows\\System32\\cmd.exe', '/d', '/c', WT, '-w', '0', how, 'node', `${dir}/run.mjs`, `${dir}/${name}.json`], { timeoutMs: 15_000 })
+      if (r?.exitCode) return { no: String(r.stderr || `Windows Terminal answered ${r.exitCode}`).slice(0, 160) }
+      for (let i = 0; i < 25; i++) { if (!(await $.fs.exists(`${dir}/${name}.json`))) return { isTab: how === 'new-tab' }; await $.clock.sleep(200) }
+    }
+    return { no: 'Windows Terminal opened neither a pane nor a tab' }
   } catch (err) {
-    return String((err as Error)?.message ?? err).slice(0, 160)
+    return { no: String((err as Error)?.message ?? err).slice(0, 160) }
   }
 }
 
-/** handall here: your saved hand-offs, each in a terminal tab of its own. In words for the panel. */
+/** handall here: your saved hand-offs, each in a split pane of this tab. In words for the panel. */
 export async function tabsForAll($: any, root: string, cwd: string): Promise<{ text: string; isBad: boolean }> {
   const r = (await $.process.run(['node', `${root}/skills/handall/tabs.mjs`, '--cwd', cwd], { timeoutMs: 200_000 }).catch((err: unknown) => ({ stdout: '', stderr: String(err) }))) as { stdout?: string; stderr?: string }
-  let o: { started: string[]; running: string[]; desktop: string[]; unsaved: number; failed?: string }
+  let o: { started: string[]; running: string[]; desktop: string[]; unsaved: number; tabs?: string[]; failed?: string }
   try { o = JSON.parse(String(r.stdout ?? '').trim().split('\n').pop()!) } catch { return { text: `handall: ${(String(r.stderr ?? '').trim() || 'its script gave no answer').split('\n')[0]!.slice(0, 160)}`, isBad: true } }
   const parts = [
-    o.started.length > 0 && `${o.started.length} opened in a terminal tab each: ${o.started.join(', ')}.`,
+    o.started.length > 0 && `${o.started.length} opened beside this one, in split panes: ${o.started.join(', ')}.`,
+    (o.tabs?.length ?? 0) > 0 && `No room for a pane, so in a tab: ${o.tabs!.join(', ')}.`,
     o.running.length > 0 && `${o.running.length} at work in a terminal already.`,
     o.desktop.length > 0 && `${o.desktop.length} left alone, open in the desktop app: ${o.desktop.join(', ')}.`,
     o.unsaved > 0 && `${o.unsaved} still being saved: press again.`,

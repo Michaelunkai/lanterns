@@ -31,7 +31,7 @@ import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { band, ROOMY } from './band'
 import { terminalUi } from './term'
-import { newTab, tabsForAll, toFront, wish2Key, type Wish2 } from './terminal'
+import { newPane, tabsForAll, toFront, wish2Key, type Wish2 } from './terminal'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
 import { runOf, topsOf, type Run } from './groups'
 import { bareCmd, kidName } from './kids'
@@ -59,7 +59,7 @@ import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, hea
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.27'
+const VERSION = '0.12.28'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -1437,7 +1437,7 @@ async function allInTerminals($: any, cmd: string) {
   if (cmd === 'handall') {
     if (isHanding_) return
     isHanding_ = true
-    await tell($, 'handall: opening your saved hand-offs, each in a terminal tab.')
+    await tell($, 'handall: opening your saved hand-offs, each in a split pane of this tab.')
     $.ui.invalidate('ui.render')
     try { const r = await tabsForAll($, await rootOfConfig($), me?.cwd ?? '.'); await tell($, r.text, r.isBad) } finally { isHanding_ = false; armed = undefined; $.ui.invalidate('ui.render') }
     return
@@ -2158,7 +2158,7 @@ const movesDesk = ($: any, isLent = false): MovesDesk => ({
   self: () => me?.id, isDemo: () => demoSince > 0, isLent: () => isLent, cards: () => beats,
   isTerm: () => isTerm,
   wish: (b, w) => wishOf($, b, w),
-  start: async task => newTab($, await rootOfConfig($), me?.cwd ?? '.', task, (await $.clock.now()).toString(36), platform),
+  start: async task => newPane($, await rootOfConfig($), me?.cwd ?? '.', task, (await $.clock.now()).toString(36), platform),
   keep: () => void keep($), redraw: () => $.ui.invalidate('ui.render'),
   app: async (tool, args) => {
     const r = await appCall($, { tool, ...args }).catch((err: unknown) => ({ deny: String(err) }))
