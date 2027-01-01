@@ -2,7 +2,7 @@
 // a request that never came back, or a process that closed. What it decides on stands in going.ts.
 import type { Beat } from './beat'
 import { drop, keysIn, put, take } from './store'
-import { decide, fresh, goText, isGoText, isWanted, leftWork, openOf, type Facts, type Going, type Next } from './going'
+import { decide, fresh, goText, MOST, isGoText, isWanted, leftWork, openOf, type Facts, type Going, type Next } from './going'
 import type { Job } from './pause'
 
 /** The session as register.ts holds it. */
@@ -15,6 +15,8 @@ export type Seat = {
   isOrdered: () => Promise<boolean>
   /** It has its turn in the queue, and goes on until it is finished also while going on is off. */
   isLined?: () => boolean
+  /** The queue is on: one that asks you something gives its place to the next, and waits for you. */
+  isQueueOn?: () => boolean
   /** A command, a demand, a resume or a handoff is about to start a reply of its own. */
   isTaken: () => boolean
   jobs: Map<string, Job>
@@ -184,11 +186,11 @@ export async function keepGoing($: any, seat: Seat) {
   if (!g?.end || seat.turnId() !== undefined || seat.isHeld()) return
   // Ordered to hand off: nothing of this mod sends it on.
   if (await seat.isOrdered()) return tellNext(seat, undefined)
-  const word = decide(me, g, { isOn: mustGo(seat), isAwaited: seat.jobs.size > 0 || seat.helpers.size > 0 || (me.wakes ?? 0) > 0, limits: seat.limits() }, now)
-  if (word.do === 'none') return tellNext(seat, undefined)
+  const word = decide(me, g, { isOn: mustGo(seat), isAwaited: seat.jobs.size > 0 || seat.helpers.size > 0 || (me.wakes ?? 0) > 0, hasJob: seat.jobs.size > 0 || seat.helpers.size > 0, limits: seat.limits() }, now)
+  if (word.do === 'none' || (word.do !== 'stop' && word.kind === 'ask' && seat.isQueueOn?.())) return tellNext(seat, undefined)
   if (word.do === 'stop') {
     const last = me.says?.at(-1)?.text.trim().split('\n').filter(Boolean).pop()
-    g.no = { why: word.why, at: now }
+    g.no = { why: word.why, at: now, ...(word.isRound ? { isRound: true } : {}) }
     g.sent = undefined
     me.state = 'ask'
     me.ask = `${word.why}.${last && g.end.why === 'answer' ? ` It last said: ${last.replace(/[*_`#]/g, '').slice(0, 200)}` : ''}`
@@ -199,6 +201,9 @@ export async function keepGoing($: any, seat: Seat) {
   if (word.do === 'later' || seat.isTaken()) return
   // One that was handed over a minute ago and began nothing is handed over again. The first, should it still come, does nothing.
   if (g.sent !== undefined && now - g.sent < 60_000) return
+  if (word.kind === 'round') { g.no = undefined; g.rounds = (g.rounds ?? 0) + 1; g.idle = MOST - 0.5; me.state = 'rest'; me.ask = undefined }
+  if (word.kind === 'ask') g.asked = (g.asked ?? 0) + 1
+  g.kind = word.kind
   await go($, seat, now, word.isAside === true)
 }
 async function tellNext(seat: Seat, n: Next | undefined) {
@@ -215,6 +220,7 @@ export async function go($: any, seat: Seat, now: number, isAside = false) {
   const end = g.end!
   g.sent = now
   if (isAside) g.aside = (g.aside ?? 0) + 1
+  g.wasAside = isAside || undefined
   const mine = ++k.flying
   // On the disk first: should the process close right here, the next one finds what it was about to do.
   await seat.save()

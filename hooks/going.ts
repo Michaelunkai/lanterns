@@ -34,12 +34,18 @@ export type Going = {
   isTold?: boolean
   /** Sent on while a background job of its own ran, since its last finished step: once, so it never goes in circles. */
   aside?: number
+  /** The last go was one of those beside a running job: a reply that only waits on is then no failure. */
+  wasAside?: boolean
   /** Steps were ticked with no action behind them: asked about once. */
   check?: 'due' | 'asked'
   /** Missing from a finished list: it is sent on once to put them back. */
   miss?: string[]
   /** It stands still until you press the button, and why. */
-  no?: { why: string; at: number }
+  no?: { why: string; at: number; /** Going round without a finished step: tried another way after a long break, by itself. */ isRound?: boolean }
+  rounds?: number
+  /** Its question stood unanswered and it was sent on with what needs no answer. */
+  asked?: number
+  kind?: 'ask' | 'round'
 }
 /** What it does next, for the card. */
 export type Next = { at: number; why: string }
@@ -81,13 +87,19 @@ export type Facts = {
   isOn: boolean
   /** Background jobs, helpers and wake-ups of its own: these bring it back without help. */
   isAwaited: boolean
+  /** One of them is a job or a helper, not only a wake-up it has set. */
+  hasJob?: boolean
   limits: { kind: string; pct: number; resets?: number }[]
 }
-export type Word = { do: 'none' } | { do: 'go' | 'later'; at: number; why: string; /** A job of its own still runs: it works on the rest meanwhile. */ isAside?: boolean } | { do: 'stop'; why: string }
+export type Word = { do: 'none' } | { do: 'go' | 'later'; at: number; why: string; /** A job of its own still runs: it works on the rest meanwhile. */ isAside?: boolean; kind?: 'ask' | 'round' } | { do: 'stop'; why: string; isRound?: boolean }
 
 /** What follows from how the last reply ended. The same facts always give the same word, in whichever copy asks. */
 export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: Going | undefined, f: Facts, now: number): Word {
   const end = g?.end
+  if (f.isOn && g?.no?.isRound && !b.handoff && openOf(b.steps) > 0) {
+    const t = g.no.at + later((g.rounds ?? 0), ROUNDS) * MIN
+    return { do: now >= t ? 'go' : 'later', at: t, why: 'It made no progress. It tries another way', kind: 'round' }
+  }
   if (!f.isOn || !g || !end || g.no || end.why === 'stopped' || b.handoff) return { do: 'none' }
   const open = openOf(b.steps)
   if (end.why === 'refusal') return { do: 'stop', why: 'Claude declined to go on with this. Its last message says why' }
@@ -104,23 +116,34 @@ export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: G
     if (e === 'rate_limit') return at(later(g.tried - 1, [1, 2, 5, 10, 15, 30]) * MIN + spread(b.id), 'The server asked for a break. It tries again')
     return at(later(g.tried - 1, [0.5, 1, 2, 5, 10, 15]) * MIN + spread(b.id), 'The server had an error. It tries again')
   }
-  if (g.idle >= MOST) return { do: 'stop', why: 'It went on several times without finishing a step' }
+  if (g.idle >= MOST) return { do: 'stop', why: 'It went on several times without finishing a step', isRound: true }
   if (end.why === 'cut' || end.why === 'quiet') return at(PAUSE + 1500, 'Going on where it left off')
   if (g.check === 'due') return at(PAUSE, 'Checking the steps it ticked')
   if (g.miss?.length && b.state !== 'ask') return at(PAUSE, 'Putting dropped steps back')
   if (open === 0) return { do: 'none' }
   if (end.denied) return { do: 'stop', why: `It was not allowed to do this, and did nothing after it: ${end.denied}` }
   // A question is yours, and so is anything held for your word. A job or a wake-up brings it back by itself.
-  if (b.state === 'ask') return { do: 'none' }
+  // Not answered for a while, it goes on with all that needs no answer, and where a sound default exists it takes that.
+  // Once for each question: what truly needs your word keeps waiting for it.
+  if (b.state === 'ask') return open > 0 && !(g.asked ?? 0) ? { ...at(ASKED, 'It asked you something. Without an answer it goes on with what needs none'), kind: 'ask' } as Word : { do: 'none' }
   if (f.isAwaited && !end.lost?.length) {
     // The owner's rule: no session sits idle on a background job while other steps are open. It is sent on once to
-    // work on those; if it answers that all of them need the job, it waits, and is not asked again.
-    if (open < 2 || (g.aside ?? 0) > 0) return { do: 'none' }
-    const w = at(PAUSE, 'A job runs in the background: working on the other steps meanwhile')
+    // work on those. If all of them need the job it waits, and looks at the job itself every now and then: one that
+    // hangs or has failed quietly would otherwise hold it for ever, and its time left would be a guess.
+    const n = g.aside ?? 0
+    if ((n > 0 || open < 2) && !f.hasJob) return { do: 'none' }
+    const w = n > 0 || open < 2 ? at(later(n - 1, LOOKS) * MIN + spread(b.id), 'Waiting for its background job. It looks at it again') : at(PAUSE, 'A job runs in the background: working on the other steps meanwhile')
     return w.do === 'none' || w.do === 'stop' ? w : { ...w, isAside: true }
   }
   return at(PAUSE, 'Going on')
 }
+
+/** Minutes until a session that waits for its own job looks at it, the first time and after that. */
+const LOOKS = [10, 15, 20, 30]
+/** Minutes until one that went in circles tries another way: seldom enough to cost next to nothing. */
+const ROUNDS = [20, 60, 120, 240]
+/** So long a question is left to you alone. */
+export const ASKED = 2 * MIN
 
 // ---- what it says ----
 
@@ -138,11 +161,14 @@ export function goText(b: Pick<Beat, 'steps'>, g: Going, isAside = false): strin
   const end = g.end!
   const place = next ? `${open} of ${live.length} steps are open. Next is step ${live.indexOf(next) + 1}: ${cut(next.text, 120)}.` : 'Go on where you left off.'
   const out: string[] = []
-  if (g.check === 'due') out.push(`You ticked steps in your last reply without doing anything in it. Check that each one is really done, open again what is not, and go on. ${open ? place : ''}`.trim())
+  if (g.kind === 'ask') out.push(`Your question stands on the user's card and may be answered at any time. Nobody has answered it yet, and this is no answer and no approval. Do not wait: where a sound, reversible default exists, take it, say which one, and go on; then do every open step that does not depend on the answer. Leave only what truly needs the user's word: money, accounts, messages to others, or anything that cannot be undone; repeat that question in your last line. ${place}`)
+  else if (g.kind === 'round') out.push(`You went on several times without finishing a step. Do not repeat what failed: find out in a minute or two why it failed, then take another way, or cut the step into parts and finish the first. A step that cannot be done now: note why in its text, leave it open and do the next ones. ${place}`)
+  else if (g.check === 'due') out.push(`You ticked steps in your last reply without doing anything in it. Check that each one is really done, open again what is not, and go on. ${open ? place : ''}`.trim())
   else if (g.miss?.length) out.push(putBack(g.miss))
   else if (end.why === 'cut') out.push(`Go on: this session was cut off when its process ended. ${place} Check what was already changed before you repeat anything.${end.lost?.length ? '' : ' Anything that ran in the background then has ended.'}`)
   else if (end.why === 'quiet') out.push(`Go on: the last request got no answer. ${place}`)
   else if (end.why === 'error') out.push(`Go on: the last reply broke off on ${end.error === 'rate_limit' ? 'a usage limit' : end.error === 'max_output_tokens' ? 'the length limit for one answer, so work in smaller parts' : 'a server error'}. ${place}`)
+  else if (isAside && (g.aside ?? 0) + (open < 2 ? 1 : 0) > 1) out.push(`Look at the background job you wait for, now: read the end of its output and check that it still moves. Hung, failed or ended: fix it or start it again, and go on. Still moving: work out from its own progress how long it has left, set that as the minutes of its step in your step list, and work on every open step that does not need it. Nothing free: one line with the job, its progress and its minutes left, then end the reply. ${place}`)
   else if (isAside) out.push(`Go on now, do not wait: a background job of yours is still running, and the user wants no session to sit idle on one. Work on every open step that does not need its result: prepare, write and test the other parts. Only if every open step truly needs it, say in one line which job you wait for and how long it has left, and end the reply. ${place}`)
   else out.push(`Go on until every step is done. ${place}`)
   if (end.lost?.length) out.push(`These background jobs ended and nothing told you so. Read their output, and start again only what is still needed:\n${end.lost.slice(0, 6).map(j => '- ' + cut(j, 120)).join('\n')}`)
@@ -151,7 +177,7 @@ export function goText(b: Pick<Beat, 'steps'>, g: Going, isAside = false): strin
 }
 /** Whether a message of this kind still has something to do here. One that comes late starts nothing. */
 export const isWanted = (b: Pick<Beat, 'steps' | 'state'>, g: Going | undefined): boolean =>
-  !g || (!g.no && g.end?.why !== 'stopped' && (g.sent !== undefined || (g.end !== undefined && b.state !== 'ask' && (g.end.why !== 'answer' || openOf(b.steps) > 0 || !!g.miss?.length))))
+  !g || (!g.no && g.end?.why !== 'stopped' && (g.sent !== undefined || (g.end !== undefined && (b.state !== 'ask' || g.kind === 'ask' || g.kind === 'round') && (g.end.why !== 'answer' || openOf(b.steps) > 0 || !!g.miss?.length))))
 export const isGoText = (text: unknown) => typeof text === 'string' && text.includes(MARK)
 
 // ---- what a reply leaves ----
@@ -171,10 +197,10 @@ export function counted(g: Going, steps: Step[], acts: number): Going {
   const done = doneOf(steps)
   const open = openOf(steps)
   const next: Going = { ...g, isOn: undefined, done, open }
-  if (done > g.done) next.aside = undefined
+  if (done > g.done) { next.aside = undefined; next.asked = undefined; next.rounds = undefined }
   if (!g.isOn || done > g.done) next.idle = 0
   // A go that did nothing at all counts whole: two of those and it stops. One that worked on a long step counts a third.
-  else next.idle = g.idle + (acts > 0 ? 0.34 : 1)
+  else if (!g.wasAside) next.idle = g.idle + (acts > 0 ? 0.34 : 1)
   // Steps closed by a reply that did nothing else: real, or ticked to be done with it? The session looks once.
   if (g.isOn && acts === 0 && g.open - open >= 2 && !g.check) next.check = 'due'
   return next

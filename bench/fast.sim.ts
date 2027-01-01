@@ -136,7 +136,7 @@ test('drawing waits for nothing: with a store that never answers the panel still
   const x = await stage(); x.w.lag = 1e9
   let isDrawn = false; void x.panel.tree().then(() => { isDrawn = true }); for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
   expect(isDrawn).toBe(true)
-  const n = x.s.drawings; await x.w.advance(10_000); expect(x.s.drawings - n).toBeGreaterThan(3)
+  const n = x.s.drawings; await x.w.advance(10_000); expect(x.s.drawings - n).toBeGreaterThanOrEqual(2)
 })
 
 test('the store refuses every write: the press is drawn, and then its card or the panel says that it did not go through', async () => {

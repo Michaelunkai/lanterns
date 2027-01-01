@@ -54,7 +54,8 @@ test('28: a question, an open permission, a plan and words that wait for you are
   for (const words of ['Shall I delete the old backup?', 'I will not erase the disk without your approval.', 'Please confirm which drive to use.', 'The old files stay until you say so.']) {
     const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 9, words }); await w.advance(60_000)
     const n = a.prompts.length; expect([words, n]).toEqual([words, 1]); await w.advance(3_600_000)
-    expect([words, a.prompts.length, w.val('s:a').state]).toEqual([words, 1, 'ask'])
+    // After two minutes it is sent on once with what needs no answer. That message answers and approves nothing.
+    expect([words, a.prompts.length, w.val('s:a').state]).toEqual([words, 2, 'ask']); expect(a.prompts[1]).toContain('this is no answer and no approval')
     // The card asks you, takes the answer itself and offers the session. "Answer it" is only for what the app alone can answer.
     expect(await has(panel, 'Asks you')).toBe(true); expect(JSON.stringify(await panel.tree())).toContain('"own-'); expect(await panel.has('go-a')).toBe(true)
     void a.say('Yes', 1e9, undefined, true); await w.advance(1000); expect(w.val('s:a').state).toBe('work')
@@ -96,19 +97,24 @@ test('28: a background job is left alone, and the session goes on when it ends',
   const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 8, needsJob: true }); await w.advance(3000); await a.shell('s1', 'cargo run --bin full_run'); await w.advance(120_000)
   // Sent on once to work on the steps that do not need the job. It finds none, and from then on it waits.
   expect(a.turn).toBeUndefined(); expect(a.done).toBeLessThan(8); const n = a.prompts.length; expect(n).toBe(2); expect(a.prompts[1]).toContain('a background job of yours is still running')
-  await w.advance(70 * 60_000); expect(a.prompts.length).toBe(n); expect(await has(panel, 'Waits for its background job')).toBe(true)
+  await w.advance(8 * 60_000); expect(a.prompts.length).toBe(n); expect(await has(panel, 'Waits for its background job')).toBe(true)
+  // Then it looks at the job itself, seldom: after 10, 15, 20 and 30 minutes. Waiting on is no failure, so it never gives up.
+  await w.advance(180 * 60_000); const looks = a.prompts.slice(n); expect(looks.length).toBeGreaterThanOrEqual(5); expect(looks.length).toBeLessThanOrEqual(8)
+  expect(looks.every((t: string) => t.includes('check that it still moves'))).toBe(true); expect(await has(panel, 'Waits for its background job')).toBe(true); expect(await has(panel, 'without finishing a step')).toBe(false)
   // The app tells the session itself.
   a.bg.clear(); void a.say('<task-notification>done</task-notification>'); await w.advance(200_000); expect(a.done).toBe(8)
 })
 test('28: with a background job and one open step it is not sent on; with other steps that can be done it does them', async () => {
-  const w = on(new World()); await w.boot('panel'); const a = await w.boot('a'); void a.say('Do it'); await w.advance(2000); await list(a, 4, 3); await a.shell('s1', 'cargo run --bin full_run'); await a.finish('The last one waits for the job.'); await w.advance(3_600_000); expect(a.prompts.length).toBe(1)
+  const w = on(new World()); await w.boot('panel'); const a = await w.boot('a'); void a.say('Do it'); await w.advance(2000); await list(a, 4, 3); await a.shell('s1', 'cargo run --bin full_run'); await a.finish('The last one waits for the job.'); await w.advance(500_000); expect(a.prompts.length).toBe(1); await w.advance(3_600_000); expect(a.prompts.length).toBeGreaterThan(1); expect(a.prompts[1]).toContain('check that it still moves')
   const x = on(new World()); await x.boot('panel'); const b = await start(x, 'b', { steps: 8 }); await x.advance(3000); await b.shell('s1', 'cargo run --bin full_run'); await x.advance(600_000); expect(b.bg.size).toBe(1); expect(b.done).toBe(7); expect(b.turn).toBeUndefined()
 })
 test('28: after three goes that finish nothing it stops, says why, and one button sets it going again', async () => {
   const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 5, isLazy: true, words: 'The server at the other end does not answer.' }); await w.advance(900_000)
-  expect(a.prompts.length).toBeLessThanOrEqual(8); expect(a.prompts.length).toBeGreaterThan(3); const n = a.requests; await w.advance(3_600_000); expect(a.requests).toBe(n)
+  expect(a.prompts.length).toBeLessThanOrEqual(8); expect(a.prompts.length).toBeGreaterThan(3); const n = a.requests; await w.advance(600_000); expect(a.requests).toBe(n)
   const t = await panel.text(); expect(t).toContain('went on several times without finishing a step'); expect(t).toContain('The server at the other end does not answer.')
-  works(a, { steps: 5 }); await panel.press('more-a'); await w.advance(200_000); expect(a.done).toBe(5)
+  // Nobody presses: it tries another way by itself, seldom, and works again once that is possible.
+  const p = a.prompts.length; await w.advance(6 * 3_600_000); expect(a.prompts.length).toBeGreaterThan(p); expect(a.prompts.length - p).toBeLessThanOrEqual(8); expect(a.prompts[p]).toContain('take another way')
+  works(a, { steps: 5 }); await panel.press('more-a').catch(() => 0); await w.advance(5 * 3_600_000); expect(a.done).toBe(5)
 })
 test('28: steps ticked with nothing done behind them are looked at once', async () => {
   const w = on(new World()); await w.boot('panel'); const a = await w.boot('a'); void a.say('Do it', 1e9, undefined, true); await w.advance(2000); await list(a, 6, 1); await a.finish('One is done.')
@@ -160,8 +166,10 @@ test('29: a request that never gets an answer is given up after fifteen minutes;
 test('29: a job whose process has gone without a word wakes its session; one that only is quiet does not', async () => {
   const w = on(new World()); w.processes = []; await w.boot('panel'); const a = await start(w, 'a', { steps: 8, needsJob: true }); await w.advance(3000); await a.shell('s1', 'cargo run --bin full_run'); await w.advance(120_000)
   // The one time it is sent on to work beside the job is behind it now.
-  const n = a.prompts.length; expect(n).toBe(2); expect(a.turn).toBeUndefined(); await w.advance(3 * 3_600_000); expect(a.prompts.length).toBe(n)
-  const c = a.bg.get('s1'); a.bg.delete('s1'); await w.advance(480_000); expect(a.prompts.length).toBeGreaterThan(n); expect(a.prompts[n]).toContain('ended and nothing told you so'); expect(a.prompts[n]).toContain(c); expect(a.done).toBe(8)
+  const n = a.prompts.length; expect(n).toBe(2); expect(a.turn).toBeUndefined(); await w.advance(8 * 60_000); expect(a.prompts.length).toBe(n); await w.advance(3 * 3_600_000)
+  // A quiet one is only looked at now and then; nothing says it has ended.
+  expect(a.prompts.slice(n).every((t: string) => t.includes('check that it still moves'))).toBe(true); const n2 = a.prompts.length
+  const c = a.bg.get('s1'); a.bg.delete('s1'); await w.advance(480_000); expect(a.prompts.length).toBeGreaterThan(n2); expect(a.prompts[n2]).toContain('ended and nothing told you so'); expect(a.prompts[n2]).toContain(c); expect(a.done).toBe(8)
 })
 test('29: an ending that nobody told of is noticed by what the app says, not by silence', async () => {
   const w = on(new World()); await w.boot('panel'); const a = await start(w, 'a', { steps: 6 }); await w.advance(6000); a.isUntold = true; a.turn.isAborted = true; a.turn.stop?.(); a.turn = undefined; await w.advance(1000); a.isUntold = false; await w.advance(30_000); expect(a.prompts.length).toBeGreaterThan(1)

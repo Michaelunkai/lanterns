@@ -79,6 +79,8 @@ export type Beat = {
   jobs?: string[]
   /** The countdown: made once, moved only by new facts or added work. */
   due?: Due
+  /** The time left as it stands on the card, which walks towards `due`. */
+  shown?: { total: number; t: number; adds: string; why: string; target: number }
   /** For a session without this mod: its countdown runs on the wall clock, less the time it stood still. */
   stood?: { ms: number; at?: number }
   /** What it did in the present step, newest last, and how many such actions there were. */

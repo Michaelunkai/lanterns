@@ -79,7 +79,8 @@ test('every way a reply can end with steps open', () => {
   for (const e of ['authentication_failed', 'billing_error', 'invalid_request', 'model_not_found', 'account_on_hold']) expect([e, word(ended('error', {}, e)).do]).toEqual([e, 'stop'])
   expect(word(ended('refusal')).do).toBe('stop')
   expect(word(ended('stopped')).do).toBe('none')
-  expect(word(ended('answer'), card(open, 'ask')).do).toBe('none')
+  // A question is left to you for two minutes; then it goes on once with what needs no answer.
+  expect(word(ended('answer'), card(open, 'ask'))).toMatchObject({ kind: 'ask' }); expect(word(ended('answer', { asked: 1 }), card(open, 'ask')).do).toBe('none')
   // Never in circles.
   expect(word(ended('answer', { idle: MOST })).do).toBe('stop')
   let g: Going = { ...fresh(), isOn: true, open: 2 }

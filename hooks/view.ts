@@ -490,6 +490,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : hand?.state === 'done' && !isHeld ? sumLine(hand.sum) ?? (s.total > s.done ? `Handed off with ${s.total - s.done} steps left` : 'Handed off')
       : s.press === 'pausing' && !isHeld ? (askedFor > 15_000 ? 'It does not answer. Open it and press Stop.' : 'Asking it to stop')
       : isAsk ? (b.ask ?? 'Waiting for your answer')
+      : b.next && b.state === 'rest' && isWaiting(b) && b.next.at - m.now >= 10_000 ? `${aside}. It looks at it again at ${clock(b.next.at)}`
       : b.next && b.state === 'rest' ? (b.next.at - m.now < 10_000 ? `${b.next.why}${now ? ` with step ${where.n} of ${s.total}: ${now.text}` : ''}` : `${b.next.why}, at ${clock(b.next.at)}`)
       : mood === 'plain' && !now ? aside
       : isBusy && b.ver === undefined && b.steps.length === 0 ? 'Its steps show here once the panel has loaded in it'

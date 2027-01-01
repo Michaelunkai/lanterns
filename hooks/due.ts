@@ -239,9 +239,10 @@ export function paceOf(steps: Step[]): number {
  * No open step is shown under the session's own guess for it, at the session's measured pace. Steps ticked several
  * at once look instant and would shrink every other one; and since a countdown only falls, it would stay that way.
  */
-export function floored(d: Due, steps: Step[], t: number): Due {
+export function floored(d: Due, steps: Step[], t: number, truth: (guess: number) => number = g => g): Due {
   if (d.kind !== 'list') return d
-  const pace = paceOf(steps)
+  // Guesses run long: what one of that length has really meant here counts, and then how this session compares to it.
+  const pace = paceOf(steps.map(s => (s.h ? { ...s, h: truth(s.h) } : s)))
   const left = leftOf(d, t)
   const todo = { ...d.todo }
   let now = d.now
@@ -249,14 +250,14 @@ export function floored(d: Due, steps: Step[], t: number): Due {
   let under = 0
   for (const s of steps) {
     if (!s.h) continue
-    const want = s.h * pace
+    const want = truth(s.h) * pace
     if (s.status === 'todo' && todo[s.id] !== undefined && todo[s.id]! < want) {
       add += want - todo[s.id]!
       todo[s.id] = want
     } else if (s.status === 'now' && now?.id === s.id) {
       // Past its guess, a step's own overrun says more than the guess did: a quarter of what has gone by is kept.
       const ran = Math.max(0, t - (s.a ?? t))
-      const least = Math.max(want - ran, 0.15 * s.h, ran > want ? 0.25 * ran : 0)
+      const least = Math.max(want - ran, 0.15 * want, ran > want ? 0.25 * ran : 0)
       const has = left.steps[s.id] ?? 0
       if (has < least) {
         add += least - has

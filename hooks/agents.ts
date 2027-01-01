@@ -103,6 +103,8 @@ export type Crewing = {
   notBefore: number
   tries: number
   writing: Promise<unknown>
+  /** The reply in which it was last told, until that reply has ended well. */
+  toldIn?: string
 }
 export const newCrew = (): Crewing => ({ own: new Map(), cut: new Set(), halted: new Set(), rows: new Map(), heard: new Map(), sig: '', readAt: 0, listAt: 0, many: 0, wroteAt: 0, isListed: false, isBusy: false, notBefore: 0, tries: 0, writing: Promise.resolve() })
 export type CrewSeat = {
@@ -257,11 +259,15 @@ export async function tickCrew($: any, seat: CrewSeat) {
     }
     await listKids($, seat, now)
     // It stood waiting for them: only a message sets it going again. In the middle of a reply it reads this beside its next result.
-    if (dueNow(seat) !== 'stop' || !k.mine!.ended?.length || seat.turnId() !== undefined || seat.isShut() || k.tries >= 5 || now < k.notBefore) return
+    // A number reaches one that works beside its next result. One that stands still, with steps open, has no next result:
+    // it is told outright, also while it waits for a job of its own.
+    const due = dueNow(seat)
+    const isNumber = due === 'number' && (mineOrder(seat)?.n ?? 0) > 0 && seat.me()!.go?.end?.why !== 'stopped' && seat.me()!.steps.some(s => s.status === 'now' || s.status === 'todo')
+    if (!(isNumber || (due === 'stop' && k.mine!.ended?.length)) || seat.turnId() !== undefined || seat.isShut() || k.tries >= 5 || now < k.notBefore) return
     if (k.notBefore === 0) return void (k.notBefore = now + 1000)
     const text = await crewWord($, seat)
     if (text === '') return
-    void $.prompt.submit({ text, asUser: true, consent: 'Stopped the sub-agents in the Lanterns panel' }).then(
+    void $.prompt.submit({ text, asUser: true, consent: isNumber ? 'Set a number of sub-agents in the Lanterns panel' : 'Stopped the sub-agents in the Lanterns panel' }).then(
       (r: any) => { if (r?.drop !== undefined) return crewUnsaid($, seat, String(r.drop)); k.tries = 0; k.notBefore = 0 },
       (err: unknown) => crewUnsaid($, seat, String(err)),
     ).catch((err: unknown) => seat.say('agents: ' + String(err)))
@@ -310,6 +316,11 @@ export async function crewUnsaid($: any, seat: CrewSeat, why: string) {
   k.notBefore = (await $.clock.now()) + 10_000
   seat.say('agents: not taken: ' + why.slice(0, 120))
   await put($, toldKey(seat.me()!.id), k.mine)
+}
+/** You stopped the reply in which it was told: what stood beside a result then never reached it, so it is said again. */
+export async function crewLost($: any, seat: CrewSeat) {
+  crewForgets(seat.k)
+  if (seat.k.mine) await put($, toldKey(seat.me()!.id), seat.k.mine)
 }
 /** A summary of the conversation leaves the number out, so it is said once more. */
 export function crewForgets(k: Crewing) { if (k.mine?.n) k.mine = { ...k.mine, n: undefined } }

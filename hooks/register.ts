@@ -25,6 +25,7 @@ import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
 import { newStream, streamed } from './stream'
 import { sigOf } from './sig'
+import { even, shownOf, truthOf } from './even'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
@@ -49,7 +50,7 @@ import { answerable, heldFor, questionsIn, TOOL as QUESTION_TOOL } from './asked
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { still, type Held } from './still'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
-import { crewForgets, crewGate, crewUnsaid, crewWord, heardFrom, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
+import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardFrom, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
@@ -288,6 +289,8 @@ async function save($: any, isUrgent = true) {
   me.app = `${VERSION}@${loadedAt}`
   me.jobs = jobs.size > 0 ? [...jobs.values()].slice(0, 3).map(j => (j.name ?? j.what).replace(/\s+/g, ' ').slice(0, 60)) : undefined
   me.trail = trackJobs(me.trail, jobs, now)
+  const timed = withDemands(me.due, demands.get(me.id) ?? [], reading(me, now))
+  if (timed) { evenFor(me, timed, now); me.shown = shownOf(me.id) } else me.shown = undefined
   try {
     await putOwn($, 's:' + me.id, me)
     await keep($)
@@ -888,7 +891,7 @@ const seatOf = ($: any): Seat => ({
   k: keeper,
   me: () => me, turnId: () => turnId, isHeld: () => isHeld, jobs, helpers, waits, limits: () => limits, wokeAt: () => wokeAt, loadedAt: () => loadedAt,
   isTaken: () => commandTurn !== undefined || errand !== undefined || isExpected || carry !== '' || me?.isCut === true || (demands.get(me?.id ?? '') ?? []).some(d => d.state === 'waiting' || d.state === 'sending'),
-  save: () => save($), close: now => closeUnseen($, now), say: text => log($, text), isLined: () => isRunning(queue, me?.id),
+  save: () => save($), close: now => closeUnseen($, now), say: text => log($, text), isLined: () => isRunning(queue, me?.id), isQueueOn: () => queue.line?.isOn === true,
   isOrdered: async () => me?.lid !== undefined && (await orderedOff($)).has(me.lid),
 })
 /** This session, as agents.ts sees it. */
@@ -3194,6 +3197,17 @@ function cardsNow(now: number): Beat[] {
 }
 /** Every record read from the store, shown or not. */
 const beatsAll = () => allBeats
+let truthFrom: unknown
+let truthIs: (guess: number) => number = g => g
+/** What the guesses of sessions have really meant on this computer, worked out anew when something was learned. */
+function truth() {
+  if (truthFrom !== learned) { truthFrom = learned; truthIs = truthOf(learned.steps.slice(-120)) }
+  return truthIs
+}
+function evenFor(b: Beat, timed: Due, now: number): Due {
+  const t = reading(b, now)
+  return even(b.id, floored(timed, b.steps, t, truth()), t, b.steps.filter(isOpen).length + (timed.adds?.length ?? 0), b.shown)
+}
 function modelNow(now: number): Model {
   drawnAt = now
   const choices = (b: { model?: string }) => offer(said, [...new Set([...used, ...(b.model ? [b.model] : [])])], refused)
@@ -3209,7 +3223,7 @@ function modelNow(now: number): Model {
     const b = c ? { ...b0, due: c.due, stood: c.stood } : b0
     // One just added counts from this very moment, before its session has read of it.
     const timed = unraised(b, withDemands(b.due, demands.get(b.id) ?? [], reading(b, now)), now)
-    const due = timed && floored(timed, b.steps, reading(b, now))
+    const due = timed && evenFor(b, timed, now)
     return due === b.due ? b : { ...b, due }
   })
   // Demands for a session that has left the panel are shown until you have seen them.
@@ -3452,7 +3466,7 @@ async function begin($: any, g: number) {
     tickAt = t
     feelSleep(t)
     // The seconds go on by themselves also while something below waits for the store.
-    if (isShown && t - drawnAt > 1500) $.ui.invalidate('ui.render')
+    if (isShown && t - drawnAt > 1500) void refresh($, t).catch((err: unknown) => log($, 'draw: ' + String(err)))
     if (isShown && demoSince === 0 && seenAt === 1) void readOwn($).catch((err: unknown) => log($, 'records: ' + String(err)))
     // The earlier copy may still write once while it finishes: this one has the last word.
     if (dirty || (isTakenOver && t - loadedAt < 30_000)) await save($, !dirty)
@@ -3570,7 +3584,7 @@ function actsFor($: any, n: Nav = nav, isLent = false): Acts {
     updates: () => { isUpdating = !isUpdating; void put($, 'updates', isUpdating).catch(failed); redraw() },
     seen: () => { newsSeen = VERSION; void put($, 'newsSeen', VERSION).catch(failed); redraw() },
     go: b => void pressGo($, b).then(redraw).catch(failed),
-    keepOn: () => void flip($, keeper).then(redraw).catch(failed),
+    keepOn: () => { void flip($, keeper).then(redraw).catch(failed); redraw() },
     fine: () => { isFine = !isFine; void put($, 'fine', isFine).catch(failed); redraw() },
     look: () => { look = look === 'dark' ? 'light' : 'dark'; void put($, 'look', look).catch(failed); redraw() },
     line: p => void pressQueue($, p).then(redraw).catch(failed),
@@ -3894,6 +3908,7 @@ export const register: Register = (on: any) => {
       // The number of sub-agents you set, or your Stop of them: once, the same way.
       if (isMain && commandTurn === undefined && !me.handoff && r && !r.deny) {
         const word = await crewWord($, crewSeat($))
+        if (word !== '') crew.toldIn = turnId
         if (word !== '') r = { ...r, context: [...(r.context ?? []), word] }
       }
       // Your /alloff has this session read the handoff command's file: the same goes beside it.
@@ -4024,6 +4039,7 @@ export const register: Register = (on: any) => {
       return next(e)
     }
     if (idleOver(keeper, e.turnId)) return next(e)
+    if (crew.toldIn !== undefined) { if (e.reason !== 'answer') await crewLost($, crewSeat($)).catch(() => undefined); crew.toldIn = undefined }
     if (e.turnId === turnId || turnId === HERE) turnId = undefined
     // Begun after an update was put in place, and ended: by now the new code should be here.
     if (progress.state === 'trying' && beganAt > progress.at! + 5000) missedAt = await $.clock.now()
