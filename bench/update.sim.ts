@@ -3,7 +3,6 @@
 import { expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { World } from './world'
@@ -165,9 +164,8 @@ test('long replies that go on for half an hour do not make a good release look b
   await w.advance(1_800_000)
   expect(swaps).toEqual(['1.0.1']); expect(on('a')).toBe('1.0.0'); expect(a.turn).toBeDefined()
   expect(await a.text()).toContain('It does so by itself when the present reply ends')
-  // The one at rest is sent nothing for it (no reload command is run any more): here it takes it with your next message.
-  expect(on('c')).toBe('1.0.0'); expect(c.prompts).toEqual([])
-  void c.say('Hello'); await w.advance(8000); expect(on('c')).toBe('1.0.1')
+  // The one at rest took it by itself, with no message.
+  expect(on('c')).toBe('1.0.1'); expect(c.prompts).toEqual([])
   await a.finish('Done.'); await w.advance(8000); expect(on('a')).toBe('1.0.1')
   await b.finish('Done too.'); await w.advance(8000); expect(on('b')).toBe('1.0.1'); expect(swaps).toEqual(['1.0.1'])
 })
@@ -213,8 +211,6 @@ test('the line about the last update never names a version that is not the runni
 test('a session in a long reply shows the panel of the newest version, and its presses work', async () => {
   const { w, a, b, c, on } = await start('1.0.0', { isLate: true })
   w.web = release(build('1.0.1'), '1.0.1'); await w.advance(120_000)
-  // The one at rest takes it with its next message, and is at rest again after it.
-  void c.say('Hello'); await w.advance(8000); await c.finish('Hi.'); await w.advance(8000)
   for (let i = 0; i < 20; i++) { await a.tree(); await w.advance(1000) }
   expect([on('a'), on('c')]).toEqual(['1.0.0', '1.0.1']); expect(a.turn).toBeDefined()
   expect(await a.text()).toContain('Lanterns 1.0.1, in 0 of 2 running sessions')
