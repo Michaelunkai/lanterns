@@ -1163,7 +1163,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const agents = seen.length > 0 && (isTerm ? crew() : m.crew && acts.crew && appLane('Sub-agents', [crew()]))
     if (isTerm) return [...forAll, engines, agents, tools]
     // Side by side where there is room: what acts on the sessions on the left, what they run on on the right.
-    const isPaired = columns >= 120
+    const isPaired = columns >= 150
     const left = col(forAll, { rowGap: 'xs', ...(isPaired ? { width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0 } : {}) }), right = col([engines, agents], { rowGap: 'xs', ...(isPaired ? { width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0 } : {}) })
     return [isPaired ? Box({ flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-start', children: [left, right] }) : col([left, right], { rowGap: 'xs' }), tools]
   }

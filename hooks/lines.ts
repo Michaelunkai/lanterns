@@ -35,8 +35,10 @@ const SIGNS: Partial<Record<Mood, string>> = { work: '▶', plain: '◔', ask: '
 
 const STATES: Partial<Record<Mood, string>> = { ask: 'needs you', hold: 'paused', done: 'done', rest: 'at rest' }
 type Kit = { Box: any; Button?: any; T: (text: string, p?: Record<string, unknown>) => any; c: Record<string, string>; look: Look; columns: number; now: number; red: string; gold: string; /** How much wider a letter is than a cell: the app's letters grow with the panel. */ scale?: number }
-export function runLines(list: RunLine[], { Box, Button, T, c, look, columns, now, red, gold, scale = 1 }: Kit): any {
+export function runLines(list: RunLine[], { Box, Button, T, c, look, columns: cells, now, red, gold, scale = 1 }: Kit): any {
   if (list.length === 0) return undefined
+  // Counted in letters: where they are wider than a cell, fewer of them fit.
+  const columns = Math.floor(cells / scale)
   // In a narrow panel the figures keep their places and the words give way.
   const isTiny = columns < 48, isNarrow = columns < 64, isBroad = columns >= 100, isWide = columns >= 128
   const fixed = (x: any, width?: number, isEnd = false) => Box({ flexShrink: 0, ...(width ? { width: Math.ceil(width * scale) } : {}), ...(isEnd ? { flexDirection: 'row', justifyContent: 'flex-end' } : {}), children: [x] })

@@ -1478,7 +1478,8 @@ const nameSeat = ($: any): NameSeat => ({
   n: naming, isLater: () => isTerm, whose: () => whoseName($), say: text => log($, text),
   id: () => (me && me.under === undefined && me.away === undefined && !isRetired ? me.id : undefined),
   steps: () => me?.steps.filter(s => s.status !== 'skip').map(s => s.text) ?? [],
-  others: () => beats.filter(b => b.id !== me?.id && isShort(b.title)).map(b => b.title),
+  others: () => beats.filter(b => b.id !== me?.id && b.title !== '').map(b => b.title),
+  before: () => beats.filter(b => me !== undefined && b.id !== me.id && b.under === undefined && (b.startedAt < me.startedAt || (b.startedAt === me.startedAt && b.id < me.id))).map(b => b.title),
   give: async name => {
     if (!me) return 'no session'
     if (!isTerm) {

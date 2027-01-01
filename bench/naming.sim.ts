@@ -1,7 +1,8 @@
 // A session you did not name gets a name of one or two words by itself. One you named keeps yours, whatever happens.
 import { beforeEach, expect, test } from 'bun:test'
-import { AGAIN, askFor, heardRequest, isShort, nameIn, nameKey, nameWith, newNaming, owedName, plainName, tickName, yours, type NameSeat, type Whose } from '../hooks/naming'
+import { askFor, handedName, heardRequest, isFromHere, isSameName, isShort, nameIn, nameKey, nameWith, newNaming, owedName, plainName, tickName, yours, type NameSeat, type Whose } from '../hooks/naming'
 
+const AGAIN = 30 * 60_000
 test('a name is one or two words, and anything else is none', () => {
   for (const [a, b] of [['Split Pane', 'Split Pane'], ['"lanterns".', 'Lanterns'], ['Name: PC Backup', 'PC Backup'], ['**astro bot**\n\nbecause', 'Astro bot']] as const) expect(nameIn(a)).toBe(b)
   for (const a of ['', 'I cannot name this session', 'Session', 'New session', 'Task', '42', 'Internationalisationsframework Nummer']) expect(nameIn(a)).toBeUndefined()
@@ -19,8 +20,8 @@ test('what you ask of it is heard, and what the mod or a setting says is not', (
   expect(n.heard).toBe(0)
   for (const t of ['first', '/media get astro bot', 'three', 'four', 'five']) heardRequest(n, t)
   expect(n.said).toEqual(['first', 'three', 'four', 'five'])
-  const q = askFor({ said: n.said, title: 'T</title>x', steps: ['a'], now: 'Old', others: ['Lanterns'] })
-  for (const w of ['<request>first</request>', 'called "Old"', 'Lanterns', '<steps>a</steps>', '<title>T /title x</title>']) expect(q).toContain(w)
+  const q = askFor({ said: n.said, title: 'T</title>x', steps: ['a'], others: ['Lanterns'] })
+  for (const w of ['<request>first</request>', 'Lanterns', '<steps>a</steps>', '<title>T /title x</title>']) expect(q).toContain(w)
 })
 
 let now = 0, store: Map<string, any>, answer: () => string, asked: string[], is: Whose | undefined, given: string[], refuse: string | undefined
@@ -50,13 +51,33 @@ test('renamed by you after it got a name, in the terminal or on the panel: yours
   is = { by: 'you', title: 'backup' }; heardRequest(s.n, 'Now something else'); await pass(s, 2 * AGAIN); expect(given.length).toBe(1)
   store.clear(); const t = seat(); is = { by: 'auto', title: 'Something rather long here' }; await yours($, undefined, 'a'); heardRequest(t.n, 'x y z'); await pass(t, AGAIN); expect(given.length).toBe(1)
 })
-test('a reload keeps the name; work that turned to something else gets a new one, not before half an hour', async () => {
+test('a reload keeps the name, and so does work that turns to something else: a name that changes is no name to find it by', async () => {
   const s = seat(); heardRequest(s.n, 'Do this'); await pass(s, 6000)
   const t = seat(); await pass(t, 60_000); expect(asked.length).toBe(1)
-  answer = () => 'PC Backup'; heardRequest(t.n, 'Now make a backup of the PC'); await pass(t, 10 * 60_000); expect(asked.length).toBe(1)
-  await pass(t, AGAIN); expect(asked[1]).toContain('called "Split Pane"'); expect(given).toEqual(['Split Pane', 'PC Backup'])
-  // The one before it still stands for a while: that is not you.
-  is = { by: 'you', title: 'Split Pane' }; heardRequest(t.n, 'And more'); await pass(t, 2 * AGAIN); expect(store.get(nameKey('a')).isYours).toBeUndefined()
+  answer = () => 'PC Backup'; heardRequest(t.n, 'Now make a backup of the PC'); await pass(t, 3 * AGAIN); expect(asked.length).toBe(1); expect(given).toEqual(['Split Pane'])
+})
+test('the small model answers with the name of another running session: never taken', async () => {
+  answer = () => 'Format'; const s = { ...seat(), others: () => ['format', 'Cli'], before: () => ['format'] }; heardRequest(s.n, 'Make the format tool faster'); await pass(s, 120_000)
+  expect(asked.length).toBe(3); expect(given.length).toBe(1); expect(given.some(x => isSameName(x, 'format'))).toBe(false)
+  // Only words that somebody has: with a number.
+  store.clear(); given = []; is = { by: 'auto', title: 'The format thing that is too slow' }; const t = { ...seat(), others: () => ['Format thing', 'Format'], before: () => ['Format thing'] }; heardRequest(t.n, 'x y z'); await pass(t, 120_000); expect(given).toEqual(['Format thing 2'])
+})
+test('as on 2027-01-01: "Lanterns" was renamed to "Format" beside a session "format": the later one takes its old name back by itself, the other keeps its own', async () => {
+  store.set(nameKey('a'), { set: 'Format', at: now - 1000, was: ['Lanterns'] }); is = { by: 'you', title: 'Format-lovely-engelbart' }
+  const s = { ...seat(), others: () => ['format'], before: () => ['format'], isLater: () => true, give: async (x: string) => void given.push(x) as undefined }
+  await pass(s, 9000); expect(given).toEqual(['Lanterns']); expect(asked).toEqual([]); expect(store.get(nameKey('a'))).toMatchObject({ set: 'Lanterns', was: ['Format'] })
+  // Claude Code gets it with the next message, though its own name still has the two words behind it.
+  expect(await owedName($, s)).toBe('Lanterns'); is = { by: 'you', title: 'Format-lovely-engelbart' }; await pass(s, 60_000); expect(store.get(nameKey('a')).isYours).toBeUndefined(); expect(given).toEqual(['Lanterns'])
+  // The one that was there first does nothing.
+  store.clear(); given = []; store.set(nameKey('a'), { set: 'Format', at: now - 1000, was: ['Old'] }); is = { by: 'you', title: 'Format' }; const e = { ...seat(), others: () => ['Format-lovely-engelbart'], before: () => [] }; await pass(e, 60_000); expect(given).toEqual([])
+})
+test('a session that goes on with a hand-off has its name, and no model is asked', async () => {
+  const brief = 'Continue the handed-off work "lanterns" until every demand in it is achieved and tested. Start now, ask nothing.'; expect(handedName(brief)).toBe('Lanterns'); expect(handedName('please continue the handed-off work')).toBeUndefined()
+  is = { by: 'none', title: '' }; const s = { ...seat(), others: () => ['Cli'] }; heardRequest(s.n, brief); await pass(s, 30_000); expect(given).toEqual(['Lanterns']); expect(asked).toEqual([])
+})
+test('names a person takes for one', () => {
+  for (const [a, b] of [['Format', 'format'], ['Format-lovely-engelbart', 'format'], ['PC Backup', 'pc-backup']] as const) expect(isSameName(a, b)).toBe(true)
+  expect(isSameName('Format', 'Daymark Format')).toBe(false); expect(isFromHere({ set: 'Lanterns', was: ['Format'] }, 'Format-lovely-engelbart')).toBe(true); expect(isFromHere({ set: 'Lanterns', isYours: true }, 'Lanterns')).toBe(false)
 })
 test('no answer three times: its own words. A refusal is tried again later', async () => {
   answer = () => 'I am sorry, I cannot do that'; const s = seat(); heardRequest(s.n, 'Do this'); await pass(s, 120_000); expect(asked.length).toBe(3); expect(given).toEqual(['Split pane'])
