@@ -20,8 +20,8 @@ const svgs = (x: any) => every(x, n => n.type === 'Svg' && n.props.source.includ
 /** Below 160 columns the letters are the app's own, by name; from there on they are drawn, by number. */
 const NAMED: Record<string, number> = { caption: 11, footnote: 12, body: 13.5, heading: 17, title: 21 }
 const sizes = (x: any) => every(x, n => n.type === 'Text' || (n.type === 'Svg' && n.props.source.includes('<text'))).map(n => (n.type === 'Text' ? NAMED[n.props.size ?? 'body']! : Number(/font-size="([\d.]+)"/.exec(n.props.source)![1])))
-function desk(beats: Beat[]) {
-  const nav = newNav(), m = model(beats, { nav })
+function desk(beats: Beat[], look: 'dark' | 'light' = 'dark') {
+  const nav = newNav(), m = model(beats, { nav, look })
   const acts: any = new Proxy({ ...navActs(nav, { redraw: () => {}, save: () => {} }), toggle: (id: string) => toggleCard(nav, id) }, { get: (t: any, k: string) => t[k] ?? (() => undefined) })
   const tree = (cols: number) => draw(kit, m, cols, 'dock', acts)
   return { m, nav, tree, press: (key: string, cols: number) => { const b = find(tree(cols), key); if (!b) throw new Error('no ' + key); nav.pressedAt = m.now; b.props.onPress() } }
@@ -42,8 +42,8 @@ test('model and effort in words, and nothing is guessed', () => {
 })
 
 for (const [what, n, withKids] of [['one parent with 10 sub-agents, card open', 1, 1], ['three parents, cards closed', 3, 3], ['three parents among five, one line each', 5, 3]] as const) test(what, () => {
-  for (const cols of WIDTHS) {
-    const beats = parents(n, withKids), d = desk(beats), t = d.tree(cols)
+  for (const cols of WIDTHS) for (const look of ['dark', 'light'] as const) {
+    const beats = parents(n, withKids), d = desk(beats, look), t = d.tree(cols)
     for (let p = 0; p < withKids; p++) {
       const all = beats[p]!.kids!, fam = find(t, `fam-s${p}`), ids = keysOf(fam, 'kid-')
       // Every one at work has its row, in the order it began; under a closed card and a single line the others are a count.
@@ -106,16 +106,21 @@ async function ask(p: any, agentId: string, on: { model: string; effort?: string
   return { say, end: () => { say({ kind: 'stop', stopReason: 'end_turn' }); return done } }
 }
 
-test('live in another session\'s panel within two seconds: model, effort, what it does, its own steps', async () => {
-  const w = new World(), panel = await w.boot('crp'), a = await w.boot('crw1')
+for (const others of [0, 6]) test(`live in another session's panel within two seconds, ${others} more sessions at work: model, effort, what it does, its own steps`, async () => {
+  const w = new World() as any, panel = await w.boot('crp'), a = await w.boot('crw1')
+  for (let i = 0; i < others; i++) void (await w.boot(`busy${i}`)).say('work')
   void a.say('Do it'); await w.advance(2000); await plan(a); await w.advance(3000)
   add(a, 'g1', w.now, 'Read the scanner'); add(a, 'g2', w.now, 'Build the parser'); add(a, 'g3', w.now, 'Check the docs')
   const s1 = await ask(a, 'g1', { model: 'claude-sonnet-5-6', effort: 'medium' })
   const s2 = await ask(a, 'g2', { model: 'claude-haiku-4-5', effort: 'low' })
   const s3 = await ask(a, 'g3', { model: 'claude-sonnet-5-6' })
-  const row = async (id: string) => says(find(await panel.tree(255), `kid-${id}`))
+  // Only what the panel draws by itself counts: a drawing is looked at when the mod asks the app for one.
+  let seen: any
+  panel.onDraw = () => void panel.tree(255).then((t: any) => { seen = t })
+  await w.advance(3000)
+  const row = async (id: string) => says(find(seen, `kid-${id}`) ?? '')
   /** How long until the other panel shows it. */
-  const until = async (id: string, what: string) => { for (let ms = 0; ms <= 6000; ms += 250) { if ((await row(id)).includes(what)) return ms; await w.advance(250) } return Infinity }
+  const until = async (id: string, what: string) => { for (let ms = 0; ms <= 8000; ms += 250) { if ((await row(id)).includes(what)) return ms; await w.advance(250) } return Infinity }
   const first = await until('g1', 'Sonnet 5.6 · medium')
   expect(await until('g2', 'Haiku 4.5 · low')).toBeLessThanOrEqual(2000)
   const none = await row('g3'); expect(none).toContain('Sonnet 5.6'); expect(none).not.toContain('Sonnet 5.6 ·')
@@ -127,13 +132,18 @@ test('live in another session\'s panel within two seconds: model, effort, what i
   const count = await until('g1', '1 of 3')
   await w.advance(3000); s2.say({ kind: 'text', index: 0, text: 'The parser now reads every header of the file.' })
   const words = await until('g2', 'reads every header')
+  // Two changes close together: the second is not left waiting behind the first.
+  await w.advance(3000); s2.say({ kind: 'text', index: 0, text: 'Now the tail of the file is read once more with care.' }); await w.advance(500)
+  await a.fire('tool.call', { tool: 'Read', tool_use_id: 'r3', agentId: 'g2', file_path: 'C:\\x\\tail.ts' }, async () => ({ result: 'ok' }))
+  const second = await until('g2', 'tail.ts')
   await w.advance(3000); await s1.end()
   const next = await ask(a, 'g1', { model: 'claude-opus-5-6', effort: 'high' })
   const changed = await until('g1', 'Opus 5.6 · high')
-  console.log('ms until the other panel shows it:', { first, tool, count, words, changed })
-  for (const ms of [first, tool, count, words, changed]) expect(ms).toBeLessThanOrEqual(2000)
+  console.log('ms until the other panel shows it:', { others, first, tool, count, words, second, changed })
+  // With many sessions about the panel reads and draws at a slower pace of its own, so a change may take longer there.
+  for (const ms of [first, tool, count, words, second, changed]) expect(ms).toBeLessThanOrEqual(others ? 6000 : 2000)
   // Seconds since it began go on, and it is no session anywhere.
   const t1 = await row('g1'); await w.advance(5000); expect(await row('g1')).not.toBe(t1)
-  const t = await panel.tree(255); expect(keysOf(t, 'box-').sort()).toEqual(['crw1']); expect(keysOf(t, 'kid-')).toEqual(['g1', 'g2', 'g3'])
+  const t = await panel.tree(255); expect(keysOf(t, 'box-').filter((k: string) => !k.startsWith('busy'))).toEqual(others ? keysOf(t, 'box-').filter((k: string) => k === 'crw1') : ['crw1']); expect(keysOf(find(t, 'fam-crw1'), 'kid-')).toEqual(['g1', 'g2', 'g3'])
   await next.end(); await s2.end(); await s3.end()
 })

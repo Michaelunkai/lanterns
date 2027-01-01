@@ -67,6 +67,8 @@ export function stopText(ended: string[], n: number): string {
 const KEPT = 180_000
 const MOST = 30
 export const isLiveKid = (k: Kid) => k.state === 'work' || k.state === 'wait'
+/** Somewhere a sub-agent is at work: then the panel reads the others at its quick pace, also with many sessions about. */
+export const isCrewAtWork = (beats: Beat[]) => beats.some(b => b.kids?.some(k => k.kind === 'agent' && k.state === 'work'))
 /** What it is for, in a few clear words: whole words only, and never an id. */
 export function nameOf(description: unknown, type?: unknown): string {
   const t = String(description ?? '').replace(/[`*_#]/g, '').replace(/\s+/g, ' ').trim()
@@ -101,6 +103,8 @@ export type Crewing = {
   sig: string
   readAt: number
   listAt: number
+  /** When the sub-agents' rows last changed, until that stands in the store. */
+  owed?: number
   /** How many ran when the list was last read: a change is looked at once. */
   many: number
   wroteAt: number
@@ -238,13 +242,13 @@ async function listKids($: any, seat: CrewSeat, now: number) {
   // What each does changes all the time: on its own that is worth a write only now and then.
   const bare = (l: Kid[] | undefined) => JSON.stringify(l?.map(({ doing: _, ...x }) => x))
   // Left as it was, it is looked at again at the next tick.
-  if (bare(next) === bare(me.kids) && now - k.wroteAt < 1000) return
+  if (bare(next) === bare(me.kids) && now - k.wroteAt < 1000) return void (k.listAt = 0)
   const isCrew = [...(next ?? []), ...(me.kids ?? [])].some(x => x.kind === 'agent')
   me.kids = next
   k.wroteAt = now
   seat.touch()
   // Other panels read it from the store: what a sub-agent does goes there at once.
-  if (isCrew) await seat.save()
+  if (isCrew) { k.owed = now; await seat.save() }
 }
 const heardOf = (k: Crewing, id: string): Heard => k.heard.get(id) ?? { doing: '', steps: [] }
 /** A request of a sub-agent: the model and the effort it goes out with. */
@@ -298,6 +302,10 @@ export async function tickCrew($: any, seat: CrewSeat) {
       if (k.mine!.handled !== was) { await listKids($, seat, now); await seat.save() }
     }
     await listKids($, seat, now)
+    // A write the store's pace turned down is tried again at the next tick, not when the slow one comes round.
+    const owed = k.owed
+    if (owed !== undefined && (seat.me()!.at ?? 0) < owed) await seat.save()
+    if (owed !== undefined && (seat.me()!.at ?? 0) >= owed) k.owed = undefined
     // It stood waiting for them: only a message sets it going again. In the middle of a reply it reads this beside its next result.
     // A number reaches one that works beside its next result. One that stands still, with steps open, has no next result:
     // it is told outright, also while it waits for a job of its own.

@@ -261,7 +261,7 @@ test('a started session is a row under its parent, with its step and its own sma
 })
 test('helpers, runs and jobs are rows too, also where a record only counts them', () => {
   const base = { id: 'p', helpers: 2, jobs: ['npm run dev'] }
-  expect(kidsOf(base).map(k => [k.kind, k.name])).toEqual([['agent', 'Helper 1'], ['agent', 'Helper 2'], ['job', 'npm run dev']])
+  expect(kidsOf(base).map(k => [k.kind, k.name])).toEqual([['agent', 'Sub-agent 1'], ['agent', 'Sub-agent 2'], ['job', 'npm run dev']])
   expect(kidsOf({ ...base, kids: agents(3) }, [{ id: 'r', under: 'p', name: 'Sum up', state: 'work', at: 1, since: 1 }, { id: 'q', under: 'other', name: 'No', state: 'work', at: 1, since: 1 }]).map(k => k.kind)).toEqual(['agent', 'agent', 'agent', 'run', 'job'])
 })
 test('a session whose reply is over while its job runs waits, and is not called stopped', () => {

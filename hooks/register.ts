@@ -50,7 +50,7 @@ import { answerable, heldFor, questionsIn, TOOL as QUESTION_TOOL } from './asked
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { still, type Held } from './still'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
-import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, heardChunk, heardFrom, heardStep, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
+import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, heardChunk, heardFrom, heardStep, isCrewAtWork, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
@@ -523,7 +523,7 @@ async function paint($: any, now: number) {
         continue
       }
       if (now - w.at > LOOKED || !isNewer(VERSION, w.ver)) continue
-      if (!isShown && now - readAt >= (isSlow ? 4000 : 900)) await readBeats($)
+      if (!isShown && now - readAt >= (isSlow && !isCrewAtWork(beats) ? 4000 : 900)) await readBeats($)
       if (!isShown && now - askedAt > 4000) void readApp($).catch((err: unknown) => log($, String(err)))
       const had = eased.get(sid)
       let isPressed = false
@@ -3489,7 +3489,7 @@ async function begin($: any, g: number) {
     const isSeen = seenAt === 1
     seenAt = 0
     if (isSeen) lookAt = t
-    const isDueNow = t - readAt >= (t < quickUntil || !isSlow ? 900 : t - lookAt < 9000 ? 4000 : 20_000)
+    const isDueNow = t - readAt >= (t < quickUntil || !isSlow ? 900 : t - lookAt < 9000 ? (isCrewAtWork(beats) ? 900 : 4000) : 20_000)
     if (demoSince === 0 && (isDueNow || ((await keysIn($)) as string[]).some(k => k.startsWith('s:') && !known.has(k)))) await readBeats($)
     if (demoSince === 0 && t - limitsAt >= (isSlow ? 5000 : 0)) void ((limitsAt = t), askLimits($, t)).catch((err: unknown) => log($, 'limits: ' + String(err)))
     if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))
