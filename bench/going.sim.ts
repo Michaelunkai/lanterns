@@ -1,6 +1,6 @@
 // Sessions that go on by themselves until every step is done, and are brought back when they broke off.
 import { expect, setDefaultTimeout, test } from 'bun:test'
-import { decide, fresh, waitsForYou } from '../hooks/going'
+import { decide, fresh, goText, waitsForYou } from '../hooks/going'
 import { World } from './world'
 // Going on is off until you turn it on: these tests turn it on, as your press does.
 const on = (w: World): World => { w.store.set("goon", { v: true, n: 1 }); return w }
@@ -70,11 +70,12 @@ test('28: words that only sound like it do not stop a session', () => {
   for (const t of ['Three of nine parts are done. Next comes the scanner.', 'Once the build is over I go on.', 'I am waiting for the tests.', 'Let me know if you want anything changed.', 'It works on your machine now.', 'When you open it, the list is sorted.']) expect([t, waitsForYou(t)]).toEqual([t, undefined])
   for (const t of ['I am waiting for your go-ahead.', 'Done so far.\n\nI need your password for the server.', "I won't push this before you have read it.", 'Tell me which of the two you want.']) expect(waitsForYou(t)).toBeTruthy()
 })
-test('28: a turned-down action, a refusal and errors only you can mend are not pushed past', async () => {
+test('28: a turned-down action stays turned down while the other steps go on; a refusal and errors only you can mend are not pushed past', async () => {
   const w = on(new World()); const panel = await w.boot('panel'), a = await w.boot('a'); void a.say('Do it', 1e9, undefined, true); await w.advance(2000); await list(a, 6, 1)
   await a.fire('tool.call', { tool: 'Bash', command: 'rm -r x', tool_use_id: 'no' }, async () => ({ deny: 'Not allowed by the rules' })); a.isEnding = true; a.saying = 'That was turned down.'; await w.advance(4100); a.brain = undefined
   // The action the stand-in runs by itself after a request comes first, so the refusal is set again right at the end.
-  expect(decide({ id: 'a', steps: [{ id: 1, text: 'x', status: 'todo' }], state: 'rest' } as any, { ...fresh(), end: { at: 0, why: 'answer', denied: 'no' } }, { isOn: true, isAwaited: false, limits: [] }, 1e6).do).toBe('stop')
+  expect(decide({ id: 'a', steps: [{ id: 1, text: 'x', status: 'todo' }], state: 'rest' } as any, { ...fresh(), end: { at: 0, why: 'answer', denied: 'no' } }, { isOn: true, isAwaited: false, limits: [] }, 1e6).do).toBe('go')
+  expect(goText({ steps: [{ id: 1, text: 'x', status: 'todo' }] } as any, { ...fresh(), end: { at: 0, why: 'answer', denied: 'not by the rules' } })).toContain('do not try it again or work around it')
   for (const error of ['refusal', 'billing_error', 'authentication_failed']) {
     const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 30 }); await w.advance(30_000); a.failure = { error, times: 1 }; await w.advance(20_000)
     const n = a.requests; await w.advance(3_600_000); expect([error, a.requests]).toEqual([error, n]); expect(w.val('s:a').state).toBe('ask'); expect(await has(panel, 'Go on')).toBe(true)

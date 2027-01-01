@@ -117,7 +117,7 @@ export function apiFailed(k: State, me: Beat | undefined, error: unknown, now: n
 }
 
 /** A reply begins. Returns true when it is a late message of ours that has nothing left to do. */
-export function turnBegins(seat: Seat, text: unknown, turnId: string): boolean {
+export function turnBegins(seat: Seat, text: unknown, turnId: string, /** When you wrote this yourself, and it is no hand-off. */ yoursAt?: number): boolean {
   const k = seat.k
   const me = seat.me()
   if (!me) return false
@@ -132,11 +132,13 @@ export function turnBegins(seat: Seat, text: unknown, turnId: string): boolean {
   k.failed = undefined
   k.stoppedAt = 0
   k.isQuietCut = false
-  const handed = g.handed || isHandOff(me) || undefined
+  // What you write after a hand-off is your word that the work goes on: from then on it is sent on again like any other.
+  const isLifted = yoursAt !== undefined && me.handoff?.state !== 'running' && me.handoff?.state !== 'waiting'
+  const handed = isLifted ? undefined : g.handed || isHandOff(me) || undefined
   me.go = isOurs
     ? { ...g, n: g.n + 1, isOn: true, isTold: true, end: undefined, sent: undefined, no: undefined, check: g.check === 'due' ? 'asked' : g.check, miss: undefined }
     // You wrote, or something it waited for came in: it starts afresh.
-    : { ...fresh(), done: g.done, open: openOf(me.steps), isTold: g.isTold, handed, lifted: g.lifted }
+    : { ...fresh(), done: g.done, open: openOf(me.steps), isTold: g.isTold, handed, lifted: isLifted ? yoursAt : g.lifted }
   return false
 }
 export const isIdle = (k: State, turnId: string) => k.isIdleTurn === turnId

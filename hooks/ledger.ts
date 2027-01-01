@@ -153,6 +153,12 @@ export async function sumOf($: any, root: string, id: string, since: number): Pr
     return { is: 'none' }
   }
 }
+/** When you last wrote to this session, in it or on its card, by its ledger. */
+export async function lastWordAt($: any, root: string, id: string): Promise<number> {
+  if (root === '' || !isSession(id)) return 0
+  const text = String(await $.fs.read(ledgerPath(root, id)).catch(() => ''))
+  return Math.max(0, ...[...text.matchAll(/^## \d+ \| (\S+) \| (?:typed|panel)(?!.*earlier session)/gm)].map(m => Date.parse(m[1]!) || 0))
+}
 const ASKED = /hand[\s-]?off|all[\s-]?off/i
 /** Whether a hand-off of this session was saved after `since` because you asked for one, by whatever way it was carried out. */
 export async function hasHandedOff($: any, root: string, id: string, since: number): Promise<boolean> {
@@ -160,7 +166,7 @@ export async function hasHandedOff($: any, root: string, id: string, since: numb
   try {
     const j = JSON.parse(String(await $.fs.read(`${root}/lanterns/ledger/${id}.check.json`)))
     const at = Number(j.savedAt ?? j.at)
-    if (j.saved !== true || j.sid !== id || !(at > since)) return false
+    if (j.saved !== true || j.sid !== id || !(at > since) || (await lastWordAt($, root, id)) > at) return false
     // One that the session made on its own account is no reason to stop.
     return String(await $.fs.read(ledgerPath(root, id))).split(/\n(?=## \d+ \| )/).some(part => {
       const h = /^## \d+ \| (\S+) \| (.+)/.exec(part)

@@ -85,7 +85,7 @@ test('F6: a demand or a reply that arrives in the same moment, and your typing, 
   await c.send(c.copy()); expect([c.sent.length, c.me.go.asked ?? 0]).toEqual([1, 0])
 })
 
-test('F9b: a session that has handed off is never sent on, also when you wrote in it during the hand-off', async () => {
+test('F9b: a session that has handed off is never sent on, also when you wrote in it during the hand-off; what you write after it sets it going again', async () => {
   for (const when of ['during', 'after']) {
     const w = on(new World()); w.files = ['/c/skills/handoff/SKILL.md']; const panel = await w.boot('panel'), a = await w.boot('a')
     void a.say('Do it', 1e9, undefined, true); await w.advance(2000); await list(a, 6, 1); await a.finish('One part done.')
@@ -95,7 +95,8 @@ test('F9b: a session that has handed off is never sent on, also when you wrote i
     else { a.turn.isAborted = true; a.turn.stop?.(); a.turn = undefined; await w.advance(100) }
     void a.say('one more thing', 1e9, undefined, true); await w.advance(2000); await list(a, 6, 2); await a.finish('Did that.')
     const n = goes(a); await w.advance(3 * 3_600_000)
-    expect([when, goes(a) - n, w.val('s:a').go.handed]).toEqual([when, 0, true])
+    if (when === 'during') expect([when, goes(a) - n, w.val('s:a').go.handed]).toEqual([when, 0, true])
+    else { expect(goes(a) - n).toBeGreaterThan(0); expect(w.val('s:a').go.handed).toBeUndefined() }
   }
 })
 

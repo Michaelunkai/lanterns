@@ -44,3 +44,13 @@ for (const [name, word, more, most] of [
   if (how === 'a new version loads') { await a.finish('Saved.'); await a.update('../hooks'); await w.advance(600_000); expect(Math.min(1, sent(a))).toBe(most) }
   else { a.alive = false; await w.advance(5000); const b = await w.boot('a'); await w.advance(600_000); expect(Math.min(1, sent(a) + sent(b))).toBe(most) }
 })
+test('handed off under an older version, and you wrote here since: a new version sets it going again', async () => {
+  for (const isWritten of [true, false]) {
+    const w = new World() as any; w.store.set('goon', { v: true, n: 1 }); await w.boot('panel'); const a = await w.boot('a'); void a.say('Do it', 1e9, undefined, true); await w.advance(2000)
+    await a.tool('TodoWrite', { todos: [{ content: 'One', status: 'in_progress' }, { content: 'Two', status: 'pending' }] }); await w.advance(4000)
+    saved(w, 'make the handoff'); await a.finish('Saved.'); await w.advance(60_000); expect(a.prompts.filter((t: string) => /lanterns-go/.test(t)).length).toBe(0)
+    if (isWritten) { const k = '/c/lanterns/ledger/a.md'; w.owns.set(k, { v: w.owns.get(k).v + `\n## 2 | ${new Date(w.now).toISOString()} | typed\n> go on, never stop\n`, n: ++w.writes }) }
+    await w.advance(2000); await a.update('../hooks'); await w.advance(60_000)
+    expect([isWritten, a.prompts.filter((t: string) => /cut off|lanterns-go/.test(t)).length > 0]).toEqual([isWritten, isWritten])
+  }
+})

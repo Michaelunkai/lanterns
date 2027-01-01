@@ -28,7 +28,7 @@ test('pause all, resume all, one button by state', async () => {
   await w.advance(4000); expect(await panel.text()).toContain('Pause all 3')
   await panel.press('all'); await w.advance(4000)
   const used = s.map(p => p.requests)
-  expect(await panel.text()).toContain('Resume all 3 sessions')
+  expect(await panel.text()).toContain('Resume all 3')
   await w.advance(3_600_000); expect(s.map(p => p.requests)).toEqual(used)
   await panel.press('all'); await w.advance(9000)
   s.forEach((p, i) => { expect(p.requests).toBeGreaterThan(used[i]!); expect(p.prompts.length).toBe(2) })
@@ -39,7 +39,7 @@ test('a restart in between: paused stays paused, resume all reopens every one ex
   await w.advance(4000); await panel.press('all'); await w.advance(3000)
   await a.quit(); b.kill(); panel.kill(); await w.advance(3_600_000 * 30)
   panel = await w.boot('panel'); await w.advance(4000)
-  expect(await panel.text()).toContain('Resume all 2 sessions')
+  expect(await panel.text()).toContain('Resume all 2')
   await panel.press('all'); await w.advance(12_000)
   expect(w.revived.sort()).toEqual(['a', 'b'])
   for (const id of ['a', 'b']) { const p = w.procs.get(id); expect(p.requests).toBeGreaterThan(0); expect(p.prompts.length).toBe(2); expect(p.prompts[1]).toContain('Claude was closed in between'); expect(w.val('s:' + id).steps.length).toBe(3) }

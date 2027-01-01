@@ -41,6 +41,7 @@ import { heardRequest, isFromHere, isShort, nameWith, newNaming, owedName, tickN
 import { CLOSED, endedIn, outputOf } from './bg'
 import { newest, soon } from './linefile'
 import { handAll, handedWords, retire } from './handall'
+import { listedOnes, liveOnes, many, setListed, type Listed } from './desk'
 import { enter, hasPlace, isRunning, leaves, newState as newLine, press as pressLine, pressed as pressedLine, empty as emptyLine, takes, tick as tickLine, type Desk, type Line, type LinePress } from './line'
 import { EVERY, isNewer, place, readManifest, FILES, headIn, REFS, takeBack, tidy, wholeBundle, type Progress } from './update'
 import { groupOf, replayer, type Standing } from './history'
@@ -59,7 +60,7 @@ import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply
 import { still, type Held } from './still'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, heardChunk, heardFrom, heardStep, isCrewAtWork, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
-import { hasHandedOff, hearPrompt, ledgerNote, noteWords, sumLine, sumOf, wordsOf as typedWords } from './ledger'
+import { hasHandedOff, hearPrompt, lastWordAt, ledgerNote, noteWords, sumLine, sumOf, wordsOf as typedWords } from './ledger'
 import { isNotice, plain as forReader, plainStep, spoken, typedIn } from './plain'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
@@ -281,9 +282,11 @@ let demoDemands = new Map<string, Demand[]>()
 let handingAt = 0
 /** The handoff a new turn put aside, and whether that turn did any work. */
 let wasHanded: Beat['handoff']
+/** The start of what you typed last, until the reply to it begins. */
+let yourText = ''
 let didWork = false
 
-type Undo = { at: number; list: { lid: string; title: string; recs?: [string, unknown][] }[] }
+type Undo = { at: number; list: { lid: string; title: string; recs?: [string, unknown][]; /** Archived in the app's list, by the mark beside its transcript. */ desk?: Pick<Listed, 'sid' | 'dir' | 'remote'> }[] }
 const main = (e: unknown) => (e as { agentId?: string }).agentId === undefined
 const log = ($: any, text: string) => $.ui.log('Lanterns: ' + text, { to: 'debug' })
 
@@ -1384,10 +1387,24 @@ function feelSleep(now: number) {
   if (beatAt > 0 && now - beatAt > 30_000) { wokeAt = now; slept = now - beatAt }
   beatAt = now
 }
+let stopFiled: boolean | undefined
+/** While you have stopped, paused or handed off this session, a file says so: a guard that lets no reply end with steps open lets this one rest. */
+async function fileStop($: any) {
+  if (!me || me.under !== undefined) return
+  const is = me.hold !== undefined || me.handoff !== undefined && me.handoff.state !== 'failed' && me.handoff.state !== 'missing' || me.go?.handed === true || me.go?.end?.why === 'stopped'
+  if (is === stopFiled) return
+  const root = await rootOfConfig($).catch(() => '')
+  if (root === '') return
+  stopFiled = is
+  const path = `${root}/lanterns/stop/${me.id}`
+  if (is) await $.fs.write(path, new Date(await $.clock.now()).toISOString()).catch(() => { stopFiled = undefined })
+  else await $.fs.remove(path).catch(() => undefined)
+}
 /** Looks twice a second at what you last asked of this session. */
 async function obey($: any) {
   if (!me || isRetired) return
   feelSleep(await $.clock.now())
+  await fileStop($)
   if (isTakenOver) await steady($)
   const c = await take($, 'c:' + me.id, { isVersioned: true })
   const ask = c?.value as Ask | undefined
@@ -1590,17 +1607,71 @@ async function putAll($: any, list: Beat[]) {
     if (old && awayHere.has(b.id)) await put($, 's:' + b.id, { ...old, away: at, state: 'rest', ask: undefined, next: undefined, helpers: 0, jobs: undefined })
   })).then(() => { readAt = 0 }).catch((err: unknown) => log($, 'away: ' + String(err)))
 }
+/** Where the desktop app keeps its own sessions on this computer. */
+async function appFolder($: any): Promise<string | undefined> {
+  const at = platform === 'windows' ? await $.env.get('APPDATA').catch(() => '') : await $.env.get('HOME').catch(() => '')
+  return at ? `${String(at).replace(/\\/g, '/')}${platform === 'windows' ? '' : '/Library/Application Support'}/Claude/claude-code-sessions` : undefined
+}
+/**
+ * Whether one in the app's list stays there: it runs, waits for you or is paused, or it was cut off in the middle of its
+ * work, for which its card offers Resume for a day. An open terminal counts by its card alone.
+ */
+async function staysListed($: any, root: string, x: Listed, live: { isBusy: boolean } | undefined, idle: Set<string>, now: number): Promise<boolean> {
+  if (x.sid === me?.id) return !idle.has(x.sid)
+  if (orders.get(x.sid)?.want === 'pause') return true
+  const b = await $.fs.read(`${root}/lanterns/${x.kind === 'cli' ? 'beats-cli' : 'beats'}/s-${x.sid}.json`).then((s: unknown) => JSON.parse(String(s)).value as Beat, () => undefined)
+  if (b && !idle.has(x.sid) && (b.hold !== undefined || b.state === 'ask' || isLive(b, now) || ((b.isCut || b.isMid) && !b.handoff && !b.go?.handed && b.away === undefined && now - b.moved < 24 * 3_600_000))) return true
+  return live !== undefined && (x.kind === 'cli' ? !idle.has(x.sid) : live.isBusy)
+}
+/** Archives in the desktop app's list whatever does not run: what ran in a terminal, with its entry in Remote Control, and `isOwnToo` the app's own sessions. */
+async function sweepList($: any, isOwnToo: boolean, idle: Set<string>, only?: string[]): Promise<{ gone: Undo['list']; kept: number; why?: string }> {
+  const root = await rootOfConfig($), base = isOwnToo ? await appFolder($) : undefined
+  const [all, live] = await Promise.all([listedOnes($, root, base), liveOnes($, root, platform)])
+  const todo: Listed[] = [], gone: Undo['list'] = [], now = await $.clock.now()
+  let kept = 0, why: string | undefined
+  await many(only ? all.filter(x => only.includes(x.sid)) : all, 16, async x => { if (!only && (await staysListed($, root, x, live.get(x.sid), idle, now))) kept++; else todo.push(x) })
+  if (todo.length === 0) return { gone, kept }
+  if (!only) sweeping = { done: 0, of: todo.length }
+  $.ui.invalidate('ui.render')
+  const sign = todo.some(x => x.remote.length > 0) ? await $.session.authorize().catch(() => undefined) : undefined
+  todo.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  await many(todo, 16, async x => {
+    const no = await setListed($, root, x, true, sign)
+    if (no) why = no
+    gone.push({ lid: x.sid, title: x.title, desk: { sid: x.sid, dir: x.dir, remote: x.remote } })
+    if (sweeping && !only && ++sweeping.done % 8 === 0) $.ui.invalidate('ui.render')
+  })
+  return { gone, kept, ...(why ? { why } : {}) }
+}
+/** What was archived in one press, so that Undo brings all of it back. */
+async function undoAll($: any, at: number, list: Undo['list']) {
+  const cards = undo && undo.at >= at - 3000 ? undo.list.filter(x => !list.some(y => y.lid === x.lid)) : []
+  undo = { at: await $.clock.now(), list: [...list, ...cards] }
+  await put($, 'undo', undo)
+}
 async function sweepTerms($: any) {
-  const list = idleTerms(await $.clock.now())
-  if (list.length === 0) return tell($, 'Every terminal session is at work, paused or waits for you, so none was archived.')
-  await tell($, `Archived ${list.length} idle terminal ${list.length === 1 ? 'session' : 'sessions'}. The terminals stay open: your next message there brings a card back.`)
-  await putAll($, list)
+  const at = await $.clock.now(), list = idleTerms(at), idle = new Set(list.map(b => b.id))
+  if (list.length > 0) await putAll($, list)
+  try {
+    sweeping = { done: 0, of: 0 }
+    await tell($, list.length > 0 ? `Archived ${list.length} here. Now the list of the desktop app…` : 'Looking through the list of the desktop app…')
+    const { gone, kept, why } = await sweepList($, true, idle)
+    const far = gone.filter(x => !idle.has(x.lid)).length
+    if (gone.length > 0) { await undoAll($, at, gone); await prove($, 'sweep') }
+    const said = [list.length > 0 ? `${list.length} here` : '', far > 0 ? `${far} in the desktop app's list` : ''].filter(Boolean).join(' and ')
+    await tell($, `${said ? `Archived ${said}.` : 'Nothing to archive.'}${kept > 0 ? ` Kept ${kept} that ${kept === 1 ? 'runs, waits for you or is' : 'run, wait for you or are'} paused.` : ''}${why ? ` One thing did not work: ${why}.` : ''}${far > 0 ? ' The app shows it when you turn to it, or within half a minute.' : ''}`, why !== undefined)
+  } finally {
+    sweeping = undefined
+    $.ui.invalidate('ui.render')
+  }
 }
 /** Archive on one terminal session: what runs in it is stopped and its card goes. It comes back with your next message there. */
 async function putAway($: any, b: Beat) {
-  const isClosed = (await $.clock.now()) - b.at > staleOf(b)
+  const at = await $.clock.now(), isClosed = at - b.at > staleOf(b)
   await tell($, isClosed ? `"${b.title}" is off the panel.` : `"${b.title}" is stopped and off the panel. Its terminal stays open, and your next message there brings the card back.`)
   await putAll($, [b])
+  // In the app's list as well, once what it still wrote has landed: a mark counts only while nothing was written since.
+  $.clock.after(isClosed ? 50 : 4000, () => void sweepList($, false, new Set(), [b.id]).then(r => (r.gone.length > 0 ? undoAll($, at, r.gone) : undefined)).catch((err: unknown) => log($, 'archive in the list: ' + String(err))))
 }
 
 // ---------- archive ----------
@@ -1824,6 +1895,11 @@ async function pressUndo($: any) {
     undo = undefined
     for (const x of u.list) awayHere.delete(x.lid)
     $.ui.invalidate('ui.render')
+    const desk = u.list.filter(x => x.desk)
+    if (desk.length > 0) {
+      const root = await rootOfConfig($), sign = desk.some(x => x.desk!.remote.length > 0) ? await $.session.authorize().catch(() => undefined) : undefined
+      void many(desk, 16, x => setListed($, root, x.desk!, false, sign)).catch((err: unknown) => log($, 'undo: ' + String(err)))
+    }
     // An archived one is no longer among the cards: its record is read and put back at once, then its session is told.
     await Promise.all(u.list.map(async x => {
       if (x.lid === me?.id) return void (await wishOf($, me!, { away: false }))
@@ -1835,7 +1911,8 @@ async function pressUndo($: any) {
     readAt = 0
     await readBeats($)
     $.ui.invalidate('ui.render')
-    return tell($, u.list.length === 1 ? `"${u.list[0]!.title}" is on the panel again.` : `${u.list.length} sessions are on the panel again.`)
+    const n = u.list.length, isList = desk.length > 0
+    return tell($, n === 1 ? `"${u.list[0]!.title}" is ${isList ? 'back' : 'on the panel again'}.` : `${n} sessions are ${isList ? 'back, here and in the list of the desktop app' : 'on the panel again'}.`)
   }
   isUndoing = true
   if (undo) await tell($, `Bringing back ${undo.list.length === 1 ? `"${undo.list[0]!.title}"` : `${undo.list.length} sessions`}.`)
@@ -3844,6 +3921,12 @@ async function begin($: any, g: number) {
     ? { ...old, ver: TAKES, since: undefined, helpers: 0, doing: undefined, state: old.state === 'done' || old.hold ? old.state : 'rest', isCut: old.isCut || (old.isMid && !old.hold && !old.handoff) || undefined, handoff: old.handoff && { ...old.handoff, state: old.handoff.state === 'running' ? 'done' : old.handoff.state }, ask: undefined, at: now }
     : { v: 1, ver: TAKES, id, title: folder || 'New session', folder, state: 'rest', at: now, moved: now, startedAt: now, ms: 0, turn: 0, steps: [], first: 0, helpers: 0 }
   me.cwd = cwd
+  // You wrote here after the hand-off, and the version before this one left it marked as handed off: your word counts.
+  if (me.go?.handed && me.handoff?.state !== 'running' && me.handoff?.state !== 'waiting') {
+    const root = await rootOfConfig($).catch(() => ''), word = await lastWordAt($, root, id)
+    const saved = await $.fs.read(`${root}/lanterns/ledger/${id}.check.json`).then((s: unknown) => Number(JSON.parse(String(s)).savedAt) || 0, () => 0)
+    if (word > Math.max(saved, me.handoff?.at ?? 0) && (saved > 0 || me.handoff !== undefined)) { me.go = { ...me.go, handed: undefined, lifted: word }; me.handoff = undefined }
+  }
   // A hand-off that was asked for and taken, and whose command never began: a copy of the mod went away in between. It is
   // still your order, and no work goes before it.
   const due_ = (await take($, 'c:' + id)) as Ask | undefined
@@ -4179,7 +4262,9 @@ export const register: Register = (on: any) => {
       nudge.turnId = e.turnId
       return next(e)
     }
-    if (turnBegins(seatOf($), e.text, e.turnId)) return next(e)
+    const isYourWord = yourText !== '' && String(e.text ?? '').includes(yourText) && !/^\s*(?:<command-(?:message|name)>\s*\/?|\/)(?:handoff|alloff)\b/i.test(yourText)
+    yourText = ''
+    if (turnBegins(seatOf($), e.text, e.turnId, isYourWord ? now : undefined)) return next(e)
     if (me) { me.isNew = undefined; me.away = undefined }
     await enter($, deskOf($), String(e.text ?? '')).catch((err: unknown) => log($, 'queue: ' + String(err)))
     if (me?.go?.isOn) await prove($, 'goon')
@@ -4223,7 +4308,7 @@ export const register: Register = (on: any) => {
       if (isHeld && isLet) return next(e)
     } else if (me && !isHeld && !(commandTurn !== undefined && me.handoff?.state === 'running')) {
       // (What you type into the reply that is handing off leaves it a hand-off.)
-      wasHanded = me.handoff?.state === 'done' ? me.handoff : undefined
+      wasHanded = me.handoff?.state === 'done' && !isYourWord ? me.handoff : undefined
       didWork = false
       me.handoff = undefined
     }
@@ -4527,6 +4612,7 @@ export const register: Register = (on: any) => {
     const isYours = e.origin?.kind !== 'plugin' && !e.isMeta && !e.command && !AUTOMATIC.has(String(e.origin?.kind)) && !isNotice(e.text)
     // Only what you typed yourself can be a demand: never the end of a job, another session's words or a notice of the app.
     const ownWords = isYours ? typedWords(e) : ''
+    if (ownWords.trim() !== '') yourText = ownWords.trim().slice(0, 200)
     const isFirst = isYours && isFine && me !== undefined && (me.told === undefined || me.toldFile === undefined) && !isHeld
     const text = isFirst ? await askText($) : ''
     const word = isYours && !isHeld ? await crewWord($, crewSeat($), true).catch(() => '') : ''

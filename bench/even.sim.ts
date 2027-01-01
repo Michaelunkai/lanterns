@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test'
 import { even, forgetShown, truthOf, walked } from '../hooks/even'
 import { floored, leftOf, type Due } from '../hooks/due'
-import type { Step } from '../hooks/estimate'
+import { paceOf, type Step } from '../hooks/estimate'
 import { World } from './world'
 const MIN = 60_000
 /** Draws every five seconds and keeps what stood there. */
@@ -51,3 +51,11 @@ test('as on 2027-01-01: 608 open steps read 1 h 39 min while they needed 6 h 35 
   expect(out.slice(1).filter((x, i) => x > out[i]! + 1000).length).toBe(1); expect(Math.min(...out.slice(18))).toBeGreaterThan(0.79 * 6.6 * H)
 })
 test('a short swing of the estimate lifts nothing', () => { const l = play(t => (t > 5 * MIN && t < 5 * MIN + 15_000 ? 60 * MIN : 20 * MIN - t), 12); for (let i = 1; i < l.length; i++) expect(l[i]!).toBeLessThanOrEqual(l[i - 1]! + 1) })
+test('a peak of the estimate while it is being put right is not taken: the least of that time is', () => {
+  const H = 60 * MIN, l = play(t => (t < 60_000 ? 2 * H : t > 70_000 && t < 90_000 ? 11 * H : 5 * H), 4); expect(Math.max(...l) / H).toBeLessThan(5.1); expect(l.at(-1)! / H).toBeGreaterThan(4.5)
+})
+test('600 steps ahead: three long ones among the last eight do not double the pace', () => {
+  const S = (i: number, ms: number): Step => ({ id: i, text: 'Step ' + i, status: 'done', a: i * 1e7, b: i * 1e7 + ms }), ahead = Array.from({ length: 600 }, (_, i) => ({ id: 1000 + i, text: 'Later ' + i, status: 'todo' }) as Step)
+  const calm = Array.from({ length: 40 }, (_, i) => S(i, 30_000)), loud = calm.map((s, i) => (i > 34 ? S(i, 600_000) : s)); const of = (l: Step[]) => paceOf([...l, ...ahead])!.of(ahead[0]!)
+  expect(of(loud) / of(calm)).toBeLessThan(1.3)
+})

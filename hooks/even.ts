@@ -7,7 +7,7 @@ import { leftOf, type Due } from './due'
 const MIN = 60_000
 
 /** What stood there, and when by the session's own clock. The session keeps it in its record, so every panel walks the same way. */
-export type Shown = { total: number; t: number; adds: string; why: string; target: number; /** What is left of the figures of the coming steps. */ k: number; /** Since when it has stood far under what the work needs. */ far?: number; /** When it was last put right, and by how much. */ up?: { at: number; ms: number } }
+export type Shown = { total: number; t: number; adds: string; why: string; target: number; /** What is left of the figures of the coming steps. */ k: number; /** Since when it has stood far under what the work needs. */ far?: number; /** The least that was needed in that time: a figure is put right to that, not to a peak. */ least?: number; /** When it was last put right, and by how much. */ up?: { at: number; ms: number } }
 /**
  * Under this share of what the open steps need, and for this long, the figure is wrong and not just early: it is put
  * right at once. Over 111 real lists this brought the sum shown from 0.65 to 0.87 of the truth at three quarters.
@@ -61,7 +61,7 @@ function evened(id: string, due: Due, t: number, open: number, kept?: Shown): Du
   // so that is where it goes on from: nothing is added a second time.
   if (kept && was && kept.t <= t + BACK && kept.why === why && kept.adds === adds && (was.why !== why || was.adds !== adds)) was = isMoreThan(kept, was) ? kept : { ...kept, total: Math.min(kept.total, was.total), k: Math.min(kept.k, was.k) }
   const coming = Object.values(due.todo).reduce((s, x) => s + x, 0) + (due.adds ?? []).reduce((s, a) => s + a.ms, 0)
-  const keep = (total: number, k: number, far?: number, up?: Shown['up']) => void shown.set(id, { total, t: was ? Math.max(t, was.t) : t, adds, /* A drawing that lacks the reason for a moment does not forget it: it would count twice. */ why: why || was?.why || '', target, k, ...(far === undefined ? {} : { far }), ...(up ? { up } : {}) })
+  const keep = (total: number, k: number, far?: number, up?: Shown['up'], least?: number) => void shown.set(id, { total, t: was ? Math.max(t, was.t) : t, adds, /* A drawing that lacks the reason for a moment does not forget it: it would count twice. */ why: why || was?.why || '', target, k, ...(far === undefined ? {} : { far, least }), ...(up ? { up } : {}) })
   if (!was || due.kind === 'reply' || open === 0) { keep(target, 1); return due }
   // The last thing under way has outlasted its time: the card says "about" and stands at the least it may still need.
   let total = left.isAbout && target >= was.total - 1000 ? was.total : walked(was.total, target, Math.max(0, t - was.t), coming)
@@ -70,11 +70,12 @@ function evened(id: string, due: Due, t: number, open: number, kept?: Shown): Du
   if (isMore) total = Math.min(Math.max(total, target), total + Math.max(0, target - was.target))
   // A list that grew without a word, or steps that take longer than the first ones looked: left alone it would stay hours short.
   let far = !left.isAbout && total < SHORT * target && target - total > 2 * MIN ? was.far ?? t : undefined, up = was.up && t - was.up.at < 5 * MIN ? was.up : undefined
-  const isPut = far !== undefined && t - far >= FAR
-  if (isPut) { up = { at: t, ms: target - total }; total = target; far = undefined }
+  const least = far === undefined ? undefined : Math.min(target, was.far === undefined ? target : was.least ?? target)
+  const isPut = far !== undefined && t - far >= FAR && least! > total
+  if (isPut) { up = { at: t, ms: least! - total }; total = least!; far = undefined }
   // The coming steps keep their figures as long as the total has room for them, and never get more again by themselves.
   const k = Math.min(isMore || isPut ? 1 : was.k, coming > 0 ? Math.max(0, total - (left.isHeld ? 0 : Math.min(30_000, total * 0.1))) / coming : 1)
-  keep(total, k, far, up)
+  keep(total, k, far, up, least)
   if ((Math.abs(total - target) < 1 && k === 1) || target <= 0) return due
   if (left.isAbout && total > 0) return { ...due, end: Math.min(due.end, t), keep: total, now: due.now && { ...due.now, end: Math.min(due.now.end, t) } }
   const end = t + total

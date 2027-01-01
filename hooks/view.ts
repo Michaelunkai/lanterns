@@ -411,13 +411,16 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [isTerm && N(SIGN.box!, { color: press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint }), canSvg && Svg({ source: glyph('box', press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint), alt: '', width: mark, height: mark }), press_(text, press ? c.text : c.faint, 'semibold')].filter(Boolean) }),
     ] })
 
-  // Your own commands for every session. The first press only arms them.
+  /** What ends work takes two presses on the same button: a stray click, or a row that moved under the pointer, stops nothing. */
+  const isSure = (key: string) => nav.sure?.key === key && m.now - nav.sure.at < 8000
+  const surely = (key: string, act: () => unknown) => () => { if (isSure(key)) { acts.sure(undefined, 0); return act() } acts.sure(key, m.now) }
+  // Your own commands for every session. handall runs at once; alloff, which stops them all, is asked for twice.
   const wide = (cmd: string, kind: 'hand' | 'off', color: string) => {
-    const isArmed = m.armed === cmd
+    const isArmed = m.armed === cmd, isAsked = cmd === 'alloff' && !isArmed && isSure('all-alloff')
     const ink = isArmed ? '#2B1A00' : color
     return Box({ ...(isTerm ? { flexShrink: 0 } : { flexGrow: 1, flexShrink: 1, minWidth: 0 }), flexDirection: 'column', children: [Button({
-      key: 'all-' + cmd, label: isArmed ? `Your /${cmd} command is running` : cmd === 'handall' ? 'handall: runs your /handall command, the app may ask you to allow its starts' : `${cmd}: runs your /${cmd} command`, plain: true, onPress: () => acts.all(cmd),
-      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [isTerm && N(SIGN[kind]!, { color: ink }), canSvg && Svg({ source: glyph(kind, ink), alt: '', width: mark, height: mark }), press_(isArmed ? (isNarrow ? 'Running' : `${cmd}: running`) : cmd, isArmed ? ink : c.text, 'semibold')].filter(Boolean) })],
+      key: 'all-' + cmd, label: isArmed ? `Your /${cmd} command is running` : cmd === 'handall' ? 'handall: runs your /handall command, the app may ask you to allow its starts' : `${cmd}: runs your /${cmd} command`, plain: true, onPress: cmd === 'alloff' ? surely('all-alloff', () => acts.all(cmd)) : () => acts.all(cmd),
+      children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: isArmed ? '#FFC24D' : c.lift, borderStyle: 'round', borderColor: isArmed ? '#FFD98C' : c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [isTerm && N(SIGN[kind]!, { color: ink }), canSvg && Svg({ source: glyph(kind, ink), alt: '', width: mark, height: mark }), press_(isArmed ? (isNarrow ? 'Running' : `${cmd}: running`) : isAsked ? (isNarrow ? 'Sure?' : 'Stop all? Press again') : cmd, isArmed ? ink : c.text, 'semibold')].filter(Boolean) })],
     })] })
   }
   // ---- model and effort ----
@@ -654,10 +657,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : s.press === 'run' && isLined(b) ? action(`hold-${b.id}`, `Put ${b.title} first in the queue`, 'run', 'Next', () => acts.line({ do: 'first', id: b.id }))
       : s.press === 'run' ? action(`hold-${b.id}`, `Resume ${b.title}`, 'run', 'Resume', () => acts.run([b]))
       : action(`hold-${b.id}`, `Pause ${b.title}`, 'pause', 'Pause', () => acts.hold([b]))
-    const handoff = isHanding ? action(`hand-${b.id}`, `Handing off ${b.title}`, 'hand', 'Handing off…', undefined) : action(`hand-${b.id}`, `handoff ${b.title}`, 'hand', 'handoff', () => acts.handoff(b))
+    const handoff = isHanding ? action(`hand-${b.id}`, `Handing off ${b.title}`, 'hand', 'Handing off…', undefined) : action(`hand-${b.id}`, `handoff ${b.title}`, 'hand', isSure(`hand-${b.id}`) ? 'Stop it? Press again' : 'handoff', surely(`hand-${b.id}`, () => acts.handoff(b)))
 
     // One press archives it, whatever its state. It stands apart from Pause, with handoff in between.
-    const archive = m.archiving.has(b.id) ? action(`arch-${b.id}`, `Archiving ${b.title}`, 'box', 'Archiving…', undefined) : action(`arch-${b.id}`, `Archive ${b.title}`, 'box', 'Archive', () => acts.archive(b))
+    const archive = m.archiving.has(b.id) ? action(`arch-${b.id}`, `Archiving ${b.title}`, 'box', 'Archiving…', undefined) : action(`arch-${b.id}`, `Archive ${b.title}`, 'box', isBusy && isSure(`arch-${b.id}`) ? 'Stop it? Press again' : 'Archive', isBusy ? surely(`arch-${b.id}`, () => acts.archive(b)) : () => acts.archive(b))
     const w = working(b, m.now)
     const sign = { done: '✓', now: '●', todo: '○', skip: '–' }
     // Opened, every step stands there: done, under way and open. One press leaves the ones around the present one.

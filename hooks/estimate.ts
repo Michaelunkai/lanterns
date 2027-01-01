@@ -290,7 +290,9 @@ const OWN = (n: number) => OWN_MOST * (n / (n + 1))
 const OWN_MOST = 0.9, TAIL = 1.1, SELF = 0.6
 /** How long the next steps take by how this session's own last ones went. Unknown before three of them are done. */
 export function paceOf(steps: Step[]): { n: number; of: (s: Step) => number } | undefined {
-  const done = steps.filter(isMeasured).slice(-8), log = (s: Step) => Math.log(s.b! - s.a!)
+  // For hundreds of steps to come, eight that are done say too little: a few long ones would double the whole. One in ten of those ahead, forty at most.
+  const ahead = steps.reduce((n, s) => n + (s.status === 'todo' ? 1 : 0), 0)
+  const done = steps.filter(isMeasured).slice(-Math.max(8, Math.min(40, Math.ceil(ahead / 10)))), log = (s: Step) => Math.log(s.b! - s.a!)
   if (done.length < 3) return undefined
   const usual = at(up(done.map(log)), 0.5)
   const guessed = done.filter(s => s.h), off = guessed.length < 3 ? undefined : at(up(guessed.map(s => log(s) - Math.log(s.h!))), 0.5)

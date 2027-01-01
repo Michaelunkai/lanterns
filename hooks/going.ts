@@ -132,7 +132,8 @@ export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: G
   if (g.check === 'due') return at(PAUSE, 'Checking the steps it ticked')
   if (g.miss?.length && b.state !== 'ask') return at(PAUSE, 'Putting dropped steps back')
   if (open === 0) return { do: 'none' }
-  if (end.denied) return { do: 'stop', why: `It was not allowed to do this, and did nothing after it: ${end.denied}` }
+  // One thing was refused, by you or by a guard: that one stays undone, and the other steps go on.
+  if (end.denied) return at(PAUSE, 'One thing was refused: going on with the rest')
   // A question is yours, and so is anything held for your word. A job or a wake-up brings it back by itself.
   // Not answered for a while, it goes on with all that needs no answer, and where a sound default exists it takes that.
   // Once for each question: what truly needs your word keeps waiting for it.
@@ -190,6 +191,7 @@ export function goText(b: Pick<Beat, 'steps'>, g: Going, isAside = false): strin
   else if (isAside && (g.aside ?? 0) + (open < 2 ? 1 : 0) > 1) out.push(`Look at the background job you wait for, now: read the end of its output and check that it still moves. Hung, failed or ended: fix it or start it again, and go on. Still moving: work out from its own progress how long it has left, set that as the minutes of its step in your step list, and work on every open step that does not need it. Nothing free: one line with the job, its progress and its minutes left, then end the reply. ${place}`)
   else if (isAside) out.push(`Go on now, do not wait: a background job of yours is still running, and the user wants no session to sit idle on one. Work on every open step that does not need its result: prepare, write and test the other parts. Only if every open step truly needs it, say in one line which job you wait for and how long it has left, and end the reply. ${place}`)
   else out.push(`Go on until every step is done. ${place}`)
+  if (end.denied) out.push(`The last thing you tried was refused (${cut(end.denied, 120)}). That answer stands: do not try it again or work around it. If a step needs it, note that in the step, leave it open, and do the others.`)
   if (end.lost?.length) out.push(`These background jobs ended and nothing told you so. Read their output, and start again only what is still needed:\n${end.lost.slice(0, 6).map(j => '- ' + cut(j, 120)).join('\n')}`)
   out.push(g.isTold ? 'The same terms as before: automatic, no answer and no approval; tick only what is done.' : TERMS)
   return `${out.join('\n')} ${MARK}`
