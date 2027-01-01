@@ -31,8 +31,8 @@ export type Desk = {
   isTerm?: () => boolean
   /** Asks a terminal session for what the app does for its own. Why not, or nothing. */
   wish?: (b: Beat, w: { title?: string; pin?: boolean }) => Promise<string | undefined>
-  /** Opens a terminal with a new session on this task. Why not, or nothing. */
-  start?: (task: string) => Promise<string | undefined>
+  /** Opens a split pane with a new session on this task. Why not, or nothing. */
+  start?: (task: string) => Promise<{ no?: string; isTab?: boolean }>
   /** The press came from a panel that another session draws for an older one. */
   isLent: () => boolean
   keep: () => void
@@ -109,9 +109,9 @@ export async function move($: any, m: State, d: Desk, p: Move): Promise<void> {
     if (p.text.trim() === '') return
     if (d.isTerm?.() && d.start) {
       const task = p.do === 'start' ? p.text.trim() : `/hand handoff ${p.text.trim()}`
-      say('start', 'Opening a terminal tab for it', { kept: task })
-      const no = await d.start(task)
-      return no === undefined ? say('start', 'A new terminal tab is open with the session at work on it. Its card shows here in a few seconds.') : wrong('start', `No terminal could be opened: ${plain(no)}. Your words are kept here.`, { kept: task })
+      say('start', 'Opening a split pane for it', { kept: task })
+      const { no, isTab } = await d.start(task)
+      return no === undefined ? say('start', `${isTab ? 'There was no room for one more pane, so a new tab' : 'A new pane beside this one'} is open with the session at work on it. Its card shows here in a few seconds.`) : wrong('start', `No terminal could be opened: ${plain(no)}. Your words are kept here.`, { kept: task })
     }
     const text = p.do === 'start' ? startText(p.text) : savedText(p.text)
     if (d.isLent()) return wrong('start', 'Another session draws this panel until the reply here ends, so your task could not go into the message box. Copy it, or try again then.', { kept: text })

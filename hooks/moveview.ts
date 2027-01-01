@@ -51,7 +51,7 @@ export function topRow(k: Kit, m: Moves, list: { b: Beat; mood: Mood }[], hidden
     m.box === 'start' && boxed(k, [
       T('Start a new session', { size: 'footnote', weight: 'semibold', color: c.text }),
       field(k, `mv-new-${m.n}`, 'What should it do?', 'Prepare', text => act({ do: 'start', text }), { rows: 3 }),
-      T(k.ui.isTerminal ? 'It opens in a new terminal tab, in this folder, and begins at once.' : 'The app starts a session only from a message you send. This puts your task into the message box of this session, and you press Enter there.', { size: 'caption', color: c.faint }),
+      T(k.ui.isTerminal ? 'It opens beside this session, in a split pane of the same tab, and begins at once.' : 'The app starts a session only from a message you send. This puts your task into the message box of this session, and you press Enter there.', { size: 'caption', color: c.faint }),
       m.saved.length > 0 && row([T('From a handoff of:', { size: 'caption' }), ...m.saved.map((name, i) => pill(`mv-saved-${i}`, name.slice(0, 40), () => act({ do: 'saved', text: name })))], wrap),
       field(k, `mv-name-${m.n}`, 'Or the name of a saved handoff', 'Prepare', text => act({ do: 'saved', text })),
     ], 'mv-box-start'),
