@@ -26,6 +26,7 @@ import type { Ask, Order } from './pause'
 import type { Need, Reply } from './needs'
 import { STALE } from './roster'
 import { oldWords, staleFor, trustBox } from './trust'
+import { ROW, spare, tall } from './tall'
 import { spentCard, spentTop } from './spent'
 import { trailBox } from './trail'
 import { dayBox, type Done } from './daylog'
@@ -247,6 +248,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const mark = isDrawn ? Math.round(letter * 0.85) : 15
     const row = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', ...p, children: children.filter(Boolean) })
   const col = (children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'column', ...p, children: children.filter(Boolean) })
+  const empty = (h: number) => canSvg && h > 0 && Svg({ source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 ${h}" width="8" height="${h}"></svg>`, alt: '', width: 8, height: h })
+  /** A part that keeps the room it once had, so nothing below it ever moves by itself. */
+  const roomy = (key: string, x: any, ahead = 0) => {
+    const h = x ? tall(x) : 0, { left, cut } = spare(nav.rooms, `${key}|${columns}`, h, m.now, ahead)
+    if (cut === 0) return false
+    return (x || left > 0) && Box({ key: 'room-' + key, flexDirection: 'column', ...(cut ? { height: cut / ROW, overflow: 'hidden' } : {}), children: [x, empty(left)].filter(Boolean) })
+  }
   const pill = (key: string, label: string, onPress: () => void, isMain = false, more: Record<string, unknown> = {}) =>
     Button({
       key, label, plain: true, onPress, ...more,
@@ -672,29 +680,32 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const doing = b.doing && (isBusy || mood === 'plain') ? b.doing.what : ''
       const a = b.acts, x = b.steps.find(y => y.status === 'now')
       const has = isOpen && a && x && a.step === x.id && a.n > 0
-      if (says.length === 0 && !has && doing === '') return undefined
+      if (says.length === 0 && !has && doing === '' && !isBusy) return undefined
       const room = (isBeside ? half : inner) - 32, side = 4 * letter
       const lh = Math.round(letter * 1.35)
       let used = 0
       const text = (t: string, width: number, most: number, p: Record<string, unknown>) => { if (isDrawn) used += lined(t, letter, width, most, 400).length * lh + 4; return L(t, { room: width, size: 'caption', maxLines: most, ...p }) }
       const now = text(doing ? `Now: ${doing}` : isBusy && !isAsk ? 'Now: thinking' : 'Nothing runs in it right now', room, 1, { color: tint(s.kind, m.look), weight: 'semibold', wrap: 'truncate-end' })
       // Closed, the newest message has two or three lines and the others one, so the card keeps its height as they come.
-      const most = (i: number) => (isOpen ? (view === 'all' ? 60 : i === 0 ? 12 : 4) : i === 0 ? (isSplit ? 3 : 2) : 1)
+      const first = isOpen ? 6 : isSplit ? 3 : 2, other = isOpen ? 2 : 1, acts_ = isOpen ? 4 : 0
+      const most = (i: number) => (i === 0 ? first : other)
       const rows = says.map((y, i) => row([
         Box({ flexShrink: 0, children: [L(clock(y.at), { size: 'caption', color: c.faint, tabular: true })] }),
         Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [text(isOpen ? y.text : y.text.replace(/\s+/g, ' ').slice(0, 600), room - side, most(i), { color: i === 0 ? c.text : c.soft })] }),
       ], { key: `say-${b.id}-${y.at}-${i}`, alignItems: 'flex-start' } as any))
       const did = has ? [
-        text(`Done in this step so far: ${a.n} ${a.n === 1 ? 'action' : 'actions'}${a.n > a.list.length ? `, the last ${a.list.length} here` : ''}. These are actions, not planned steps.`, room, 2, { color: c.faint }),
-        ...a.list.map((y, i) => row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [text(`· ${y.what}${y.isNo ? ' (did not work)' : ''}`, room - 5 * letter, 2, { color: y.isNo ? c.slow : c.soft })] }), Box({ flexShrink: 0, children: [L(y.ms === undefined ? 'now' : ticking(y.ms), { end: true, size: 'caption', color: c.faint, tabular: true })] })], { key: `act-${i}`, alignItems: 'flex-start' } as any)),
+        text(`Done in this step so far: ${a.n} ${a.n === 1 ? 'action' : 'actions'}${a.n > a.list.length ? `, the last ${a.list.length} here` : ''}. These are actions, not planned steps.`, room, 1, { color: c.faint, wrap: 'truncate-end' }),
+        ...a.list.slice(-acts_).map((y, i) => row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [text(`· ${y.what}${y.isNo ? ' (did not work)' : ''}`, room - 5 * letter, 1, { color: y.isNo ? c.slow : c.soft, wrap: 'truncate-end' })] }), Box({ flexShrink: 0, children: [L(y.ms === undefined ? 'now' : ticking(y.ms), { end: true, size: 'caption', color: c.faint, tabular: true })] })], { key: `act-${i}`, alignItems: 'flex-start' } as any)),
       ] : []
-      const blank = isDrawn && isBeside ? (isOpen ? 10 : 8) * (lh + 4) - used : 0
-      return col([now, ...rows, ...did, blank > 8 && Svg({ source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 ${blank}" width="8" height="${blank}"></svg>`, alt: '', width: 8, height: blank })], { key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
+      // Its height is that of all it may ever hold: words come in all the time, and nothing under it may move with them.
+      const lines = 1 + first + 4 * other + (acts_ > 0 ? 1 + acts_ : 0), parts = 1 + 5 + (acts_ > 0 ? 1 + acts_ : 0)
+      const blank = (isDrawn ? lines * lh + parts * 4 - used : 0) + 2
+      return col([now, ...rows, ...did, empty(blank)], { key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
     }
     /** The steps on the left, what it writes and does on the right. On a narrow panel one above the other. */
     const work = () => {
       const hasList = added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.length > 0)
-      const l = hasList ? col([isOpen && tools(), ...list()], { key: `steps-${b.id}`, rowGap: 'xs' }) : undefined
+      const l = hasList ? roomy(`steps-${b.id}-${isOpen}-${view}-${nav.pressedAt}`, col([isOpen && tools(), ...list()], { key: `steps-${b.id}`, rowGap: 'xs' }), 2 * (letter + 8)) : undefined
       const r = live(isSplit && hasList)
       if (!isSplit || !l || !r) return [r, l]
       return [Box({ key: `work-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-start', children: [l, r].map(x => Box({ width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })]
@@ -845,13 +856,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       key: `box-${b.id}`,
       flexDirection: 'column', backgroundColor: isAsk ? c.askCard : isHeld ? c.holdCard : c.card, borderStyle: 'round', borderColor: isAsk ? c.askLine : isHeld ? c.holdLine : c.line, paddingX: 'md', paddingY: 'sm', rowGap: 'sm',
       children: [
-        head,
+        roomy(`head-${b.id}-${isOpen}`, head),
         // Opened, each mark says its step under the pointer.
         isOpen && marks.length > 0 && canSvg && Box({ key: `strip-${b.id}`, flexDirection: 'column', children: [Svg({ source: strip(marks, color, m.look, inner - 8, isDrawn ? 22 : 14, [...b.steps.filter(x => x.status !== 'skip').map(x => x.text), ...added.map(x => x.text)]), alt: `${s.done} of ${s.total + added.length} steps done`, height: isDrawn ? 22 : 14, isInteractive: true })] }),
         ...wanting.map(ask),
         ...told,
         ...work(),
-        kidsUnder(s, cols),
+        roomy(`kids-${b.id}-${isOpen}`, kidsUnder(s, cols), 3 * (letter + 12)),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
         Box({ flexDirection: 'row', columnGap: 'sm', children: isNarrow ? [handoff, toggle] : [archive, handoff, toggle] }),
         isNarrow && Box({ flexDirection: 'row', children: [archive] }),
@@ -860,9 +871,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         crew(b),
         ...(isDrawn && isSplit ? [Box({ key: `foot-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-end', children: [engine(), demands()].map((x, i) => Box({ width: i ? '45%' : '55%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })] : [engine(), demands()]),
         again,
-        isOpen && trustBox({ T, col, c }, b, due, m.limits, m.now),
-        isOpen && spentCard({ T, c }, b),
-        isOpen && trailBox({ T, col, c }, b.id, b.trail, s.isGone),
+        isOpen && roomy(`tail-${b.id}`, col([trustBox({ T, col, c }, b, due, m.limits, m.now), spentCard({ T, c }, b), trailBox({ T, col, c }, b.id, b.trail, s.isGone)], { rowGap: 'sm' }), 6 * (letter + 10)),
         isSelf ? isOpen && row([T('You are in this session.', { room: inner - 10 * letter, size: 'caption', color: c.faint }), (isMany || under) && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]) : isOpen && (isMany || under) && row([pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
       ].filter(Boolean),
     })
@@ -901,7 +910,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const share = shareOf(seen.map(s => s.b.title), columns, letter)
   const one = (s: Seen) => {
     const isLow = isMany && !nav.cards.has(s.b.id)
-    return Box({ key: `fam-${s.b.id}`, flexDirection: 'column', rowGap: 'xs', children: [card(s), isLow && kidsUnder(s, columns, true)].filter(Boolean) })
+    return Box({ key: `fam-${s.b.id}`, flexDirection: 'column', rowGap: 'xs', children: [isLow ? roomy(`low-${s.b.id}`, card(s)) : card(s), isLow && roomy(`lowkids-${s.b.id}`, kidsUnder(s, columns, true), 2 * (letter + 12))].filter(Boolean) })
   }
 
   // ---- groups ----
@@ -1043,10 +1052,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       sec('demo', [m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' })]),
       sec('news', [m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] })]),
       sec('top', [top, total, spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
-      sec('quick', [quick]),
-      sec('said', [said]),
-      sec('lost', [lost]),
-      sec('race', [sky]),
+      sec('quick', [roomy('quick', quick)]),
+      sec('said', [roomy('said', said)]),
+      sec('lost', [roomy('lost', lost)]),
+      sec('race', [roomy('race', sky)]),
       sec('find', [finder]),
       sec('moves', [seen.length > 0 && topRow(kit, m.moves, seen, placed.hidden, acts.move)]),
       seen.length === 0 && col([canSvg && Svg({ source: unlit(m.look), alt: 'An unlit lantern', width: 120, height: 120 }), T('Sessions show here by themselves while they run.', { size: 'footnote' })], { key: 'sec-empty', alignItems: 'center', rowGap: 'sm', paddingY: 'lg' }),

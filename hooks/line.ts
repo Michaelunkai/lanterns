@@ -380,7 +380,9 @@ async function finishing($: any, d: Desk, me: Beat, p: Place, now: number) {
     return d.hold()
   }
   if (!isOpen && me.isCut) return d.hold()
-  const word = isOpen ? undefined : decide(me, me.go, { isOn: true, isAwaited: d.awaited() > 0, limits: d.limits() }, now)
+  const said = isOpen ? undefined : decide(me, me.go, { isOn: true, isAwaited: d.awaited() > 0, limits: d.limits() }, now)
+  // A question gives its place to the next one; here it is left to you.
+  const word: typeof said = said && said.do !== 'stop' && said.do !== 'none' && said.kind === 'ask' ? { do: 'none' } : said
   if (word && (word.do === 'go' || word.do === 'later')) {
     d.k.idleAt = 0
     // Its message was due a while ago: whatever sends it is stuck behind the store.

@@ -3162,7 +3162,12 @@ const plainTitle = (text: string) => { const m = /<command-name>\s*\/?([^<\s]+)\
 let cleaned = new Map<string, Set<string>>()
 /** When this panel last changed that: until the store has it, what stands here is newer. */
 let cleanedAt = 0
-const cleanKey = (s: Step) => `${s.id}|${s.text.slice(0, 48)}`
+/** By its words alone: a session that writes its list anew gives its steps new numbers, and a finished one stays finished. */
+const cleanKey = (s: Step) => s.text.replace(/\s+/g, ' ').trim().slice(0, 120)
+/** Hidden by a press here and not yet seen in the store, by session. */
+const unheard = new Map<string, Set<string>>()
+/** Since when a session with hidden steps has had no record. */
+const missed = new Map<string, number>()
 function pressClean($: any): { n: number; back: () => Promise<unknown> } {
   const was = new Map<string, Set<string>>()
   let n = 0
@@ -3177,9 +3182,10 @@ function pressClean($: any): { n: number; back: () => Promise<unknown> } {
     was.set(b.id, had)
     n += set.size - had.size
     cleaned.set(b.id, set)
-    void put($, 'cl:' + b.id, [...set].slice(-400)).catch((err: unknown) => log($, 'clean: ' + String(err)))
+    unheard.set(b.id, set)
+    void put($, 'cl:' + b.id, [...set].slice(-1500)).catch((err: unknown) => log($, 'clean: ' + String(err)))
   }
-  return { n, back: async () => { cleanedAt = beatAt; for (const [id, had] of was) cleaned.set(id, had); await Promise.all([...was].map(([id, had]) => put($, 'cl:' + id, [...had]))) } }
+  return { n, back: async () => { cleanedAt = beatAt; for (const [id, had] of was) { cleaned.set(id, had); unheard.delete(id) } await Promise.all([...was].map(([id, had]) => put($, 'cl:' + id, [...had]))) } }
 }
 const tidy2 = (b: Beat): Beat => {
   const set = cleaned.get(b.id)
@@ -3190,10 +3196,27 @@ const tidy2 = (b: Beat): Beat => {
 async function readCleaned($: any, all: Beat[]) {
   for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('cl:'))) {
     const id = k.slice(3)
-    if (!all.some(b => b.id === id)) { await drop($, k); cleaned.delete(id); continue }
+    if (!all.some(b => b.id === id)) {
+      // A record may be missing for a moment: what you hid in it goes only once it is really gone.
+      const since = missed.get(id) ?? beatAt
+      missed.set(id, since)
+      if (beatAt - since > 600_000) { await drop($, k); cleaned.delete(id); unheard.delete(id); missed.delete(id) }
+      continue
+    }
+    missed.delete(id)
     const list = (await take($, k)) as string[] | undefined
     // Another panel may have taken it back, so the store's word counts, but for a press of a moment ago.
-    if (Array.isArray(list) && beatAt - cleanedAt > 5000) cleaned.set(id, new Set(list))
+    // (Versions before this one wrote a step's number in front of its words.)
+    if (!Array.isArray(list)) continue
+    const said = new Set(list.map(x => String(x).replace(/^\d+\|/, '')))
+    const mine = unheard.get(id)
+    if (mine && ![...mine].every(x => said.has(x))) {
+      // A press here that is not in the store yet stands, however long the store takes, and is written again.
+      if (beatAt - cleanedAt > 5000) { cleanedAt = beatAt; void put($, k, [...mine].slice(-1500)).catch((err: unknown) => log($, 'clean: ' + String(err))) }
+      continue
+    }
+    unheard.delete(id)
+    if (beatAt - cleanedAt > 5000) cleaned.set(id, said)
   }
 }
 async function show($: any) {
@@ -3555,8 +3578,12 @@ async function begin($: any, g: number) {
 let site: { ui: any; cols: number; placement: any } | undefined
 let drawnSig = ''
 let hookAt = 0
+/** How many rows you have scrolled down. */
+let offset = 0
 function compose($: any, now: number): any {
   const { ui, cols, placement } = site!
+  // Scrolled down, with nothing pressed just now: what stands above keeps its height.
+  nav.rooms.isDown = offset > 1 && now - nav.pressedAt > 2500
   // Its clock goes in steps of five seconds: bars and seconds that creep would make every drawing a new one.
   const at = now < quickUntil || isQuick() ? now : Math.floor(now / 5000) * 5000
   let tree: any = draw(ui, modelNow(at), cols, placement, actsFor($))
@@ -4328,6 +4355,7 @@ export const register: Register = (on: any) => {
     const cols = e.props.bodyColumns ?? 50
     void askFace($, now, cols, String(e.props.placement)).catch((err: unknown) => log($, 'relay: ' + String(err)))
     site = { ui: $.ui.resolve(e), cols, placement: e.props.placement }
+    offset = Number(e.props.scroll?.offset ?? 0)
     drawn = compose($, now)
     drawnSig = sigOf(drawn)
     hookAt = now
