@@ -4021,7 +4021,7 @@ async function refresh($: any, now: number) {
       await askFace($, now, site.cols, String(site.placement))
       if (sigOf(compose($, now)) === drawnSig) return
       // Several sessions writing at once change it all the time: one drawing for what came within two seconds.
-      if (askSig() === drawnAsks && drawnSig !== '' && now - hookAt < 1900) return
+      if (askSig() === drawnAsks && drawnSig !== '' && now - hookAt < (isCrewAtWork(beats) ? 800 : 1900)) return
     } catch {
       // drawn by the app's own call then
     }
@@ -4290,7 +4290,6 @@ export const register: Register = (on: any) => {
         let isBegun = false
         let r: any
         requestBegins(keeper, me.moved)
-        $.ui.log('DBG step next', { to: 'debug' })
         try {
           const run = next(x)
           let got = await run.next()
@@ -4597,7 +4596,6 @@ export const register: Register = (on: any) => {
     if (me) {
       const now = await $.clock.now()
       // A helper that goes on in the background may still wait for you; a Stop ends that too.
-      $.ui.log('DBG turnend', { to: 'debug' })
       dropAsks(by => by === '' || e.isAborted === true)
       clockOff(now)
       me.moved = now
@@ -4615,7 +4613,6 @@ export const register: Register = (on: any) => {
       const isAsk = me.handoff?.state !== 'done' && !e.isAborted && (QUESTION.test(lastLine) || held !== undefined) && !(!isOver && asksLeave(String(e.answer ?? '')))
       me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver && jobs.size === 0 ? 'done' : 'rest'
       me.ask = isAsk ? (held ?? lastLine.replace(/[*_`#]/g, '').slice(0, 140)) : undefined
-      $.ui.log('DBG turnEnds', { to: 'debug' })
       await turnEnds($, seatOf($), e, countReply)
       // At every end: demands from the panel that never got a step. A finished list: also what left it undone.
       let lost: string[] = []

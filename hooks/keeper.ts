@@ -270,7 +270,6 @@ export async function go($: any, seat: Seat, now: number, isAside = false, by?: 
   const g = me.go!
   const end = g.end!
   g.sent = now
-  $.ui.log('DBG go ' + (now - end.at), { to: 'debug' })
   if (isAside) { g.aside = (g.aside ?? 0) + 1; g.asideAt = now; g.asideJobs = [...seat.jobs.keys(), ...seat.helpers] }
   g.wasAside = isAside || by?.isPlain || undefined
   const mine = ++k.flying
@@ -288,7 +287,6 @@ export async function go($: any, seat: Seat, now: number, isAside = false, by?: 
     return
   }
   k.pending = { end, at: now }
-  $.ui.log('DBG submit ' + ((await $.clock.now()) - end.at), { to: 'debug' })
   // Its own words, under the panel's name. They are not yours, so they approve nothing.
   void $.prompt.submit({ text: goText(me, g, isAside) }).then((r: any) => (r?.drop === undefined ? undefined : String(r.drop)), (err: unknown) => String(err)).then(async (no: string | undefined) => {
     const h = seat.me()?.go

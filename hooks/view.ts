@@ -775,7 +775,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const lh = Math.round(letter * 1.35)
       let used = 0, rowsUsed = 0
       const text = (t: string, width: number, most: number, p: Record<string, unknown>) => { if (isDrawn) { const n = lined(t, letter, width, most, p.weight ? 600 : 400).length; used += n * lh + 4; rowsUsed += n } return L(t, { room: width, size: 'caption', maxLines: most, ...p }) }
-      if (isTerm && says.length === 0 && !has) return undefined
       const now = isTerm ? false : text(doing ? `Now: ${doing}` : isBusy && !isAsk ? 'Now: thinking' : 'Nothing runs in it right now', room, 1, { color: tint(s.kind, m.look), weight: 'semibold', wrap: 'truncate-end' })
       // Closed, the newest message has two or three lines and the others one, so the card keeps its height as they come.
       const first = isOpen ? 6 : isSplit ? 3 : 2, other = isOpen ? 2 : 1, acts_ = isOpen ? 4 : 0
