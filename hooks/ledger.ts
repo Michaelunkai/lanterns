@@ -4,7 +4,7 @@
 import type { Step } from './estimate'
 
 /** What the handoff's own check found, as the card shows it. `none`: it ended without one. */
-export type Sum = { is: 'none' } | { is: 'pass' | 'fail'; entries: number; steps: number; open: number; missing: number[]; isSaved: boolean }
+export type Sum = { is: 'none' } | { is: 'pass' | 'fail'; entries: number; steps: number; open: number; missing: number[]; isSaved: boolean; at?: number; lost?: number; stateless?: number[]; added?: string[] }
 export type Item = { at: number; kind: string; text: string }
 
 const HEAD = '# Ledger: every message the user typed, word for word. Entries are only added, never changed or removed.'
@@ -34,6 +34,12 @@ export function wordsOf(e: { text?: unknown; isMeta?: unknown; origin?: { kind?:
 }
 /** The ledger a session's brief tells it to carry on, on a line of its own. */
 export const carriedIn = (text: unknown): string | undefined => /^LEDGER:[ \t]*`?([^\n`|]+?\.ledger\.md)`?[ \t]*(?:\|[^\n]*)?$/m.exec(String(text ?? ''))?.[1]?.replace(/\\/g, '/')
+
+/** The brief a hand-off's session is started with, when its prompt only names the file: the ledger stands in there. */
+export const briefIn = (text: unknown): string | undefined => {
+  const t = String(text ?? '')
+  return BRIEF.test(t) ? /brief is the file `([^`\n]+\.brief\.md)`/.exec(t)?.[1]?.replace(/\\/g, '/') : undefined
+}
 
 // ---- the file ----
 
@@ -96,7 +102,8 @@ export async function carryOn($: any, root: string, id: string, path: string): P
 }
 /** A prompt as it was submitted: a ledger it hands on, then the words that are yours. */
 export async function hearPrompt($: any, root: string, id: string, e: any, at: number): Promise<void> {
-  const from = carriedIn(e.text)
+  const brief = briefIn(e.text)
+  const from = carriedIn(e.text) ?? (brief === undefined ? undefined : carriedIn(await $.fs.read(brief).then(String, () => '')))
   if (from !== undefined) await carryOn($, root, id, from)
   const text = wordsOf(e)
   const n = Array.isArray(e.attachments) ? e.attachments.length : 0
@@ -112,34 +119,58 @@ export const stepsText = (steps: Step[]) => `# Step list of the session, with it
 export const ledgerWord = (path: string, n: number, steps: string | undefined) =>
   `${n > 0 ? `Your ledger of everything the user asked is ${path}, ${n} ${n === 1 ? 'entry' : 'entries'}${steps ? `; your full step list is ${steps}` : ''}. The handoff must carry every entry.` : steps ? `Your full step list is ${steps}.` : ''} What the user typed before the ledger began stands in this session's transcript: add it from there, never from memory.`.trim()
 /** The same, looked up. A session that keeps its list in a tool gets it written down here, before the handoff's own list takes its place. */
-export async function ledgerNote($: any, root: string, id: string, steps: Step[] | undefined): Promise<string> {
+export async function ledgerNote($: any, root: string, id: string, all: Step[] | undefined): Promise<string> {
+  // The hand-off's own three items are not the session's steps: on a second hand-off the list written before stays.
+  const steps = all?.filter(s => !/\(GATE [123]\)/.test(s.text))
   if (root === '' || !isSession(id)) return ''
   const path = ledgerPath(root, id)
   const n = countIn(await $.fs.read(path).then(String, () => '')).n
   let list: string | undefined = `${root}/lanterns/steps/${id}.md`
-  if (!/^\s*[-*] \[/m.test(await $.fs.read(list).then(String, () => ''))) {
+  const isList = async (f: string) => /^\s*(?:[-*+]|\d+[.)])\s*\[[ xX~>\/-]\]/m.test(await $.fs.read(f).then(String, () => ''))
+  if (!(await isList(list))) {
     list = undefined
     const own = `${root}/lanterns/ledger/${id}.steps.md`
     if (steps && steps.length > 0) list = await $.fs.write(own, stepsText(steps)).then(() => own, () => undefined)
+    else if (await isList(own)) list = own
   }
   return ledgerWord(path, n, list)
+}
+/** The first line of every message of yours in a session's ledger that is newer than `at`. */
+export function newerThan(text: string, at: number): string[] {
+  return text.split(/\n(?=## \d+ \| )/).flatMap(part => {
+    const h = /^## \d+ \| (\S+) \| (.+)/.exec(part)
+    const first = /^> ?(.*\S.*)$/m.exec(part)?.[1]
+    return h && first && Date.parse(h[1]!) > at && h[2] !== 'withdrawn' ? [first] : []
+  })
 }
 /** What the save's own check wrote down for this session, if it is of this handoff and not of an earlier one. */
 export async function sumOf($: any, root: string, id: string, since: number): Promise<Sum> {
   try {
     const j = JSON.parse(String(await $.fs.read(`${root}/lanterns/ledger/${id}.check.json`)))
     if (!(Number(j.at) >= since) || typeof j.pass !== 'boolean') return { is: 'none' }
-    return { is: j.pass ? 'pass' : 'fail', entries: Number(j.entries) || 0, steps: Number(j.steps) || 0, open: Number(j.open) || 0, missing: (Array.isArray(j.missing) ? j.missing : []).map(Number).slice(0, 50), isSaved: j.saved === true }
+    return { is: j.pass ? 'pass' : 'fail', entries: Number(j.entries) || 0, steps: Number(j.steps) || 0, open: Number(j.open) || 0, missing: (Array.isArray(j.missing) ? j.missing : []).map(Number).slice(0, 50), isSaved: j.saved === true, at: Number(j.at), lost: Number(j.lost) || 0, stateless: (Array.isArray(j.stateless) ? j.stateless : []).map(Number).slice(0, 50), added: newerThan(await $.fs.read(ledgerPath(root, id)).then(String, () => ''), Number(j.at)).slice(0, 50) }
   } catch {
     return { is: 'none' }
   }
 }
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
-/** The card's line after a handoff. */
-export function sumLine(s: Sum | undefined): string | undefined {
+const numbers = (l: number[]) => `${l.slice(0, 8).join(', ')}${l.length > 8 ? ' and more' : ''}`
+/** What came after the check is named: the check cannot have seen it. */
+const after = (l: string[]) => (l.length === 0 ? '' : `. Added after the check, not in it: ${l.slice(0, 3).map(t => `“${t.length > 60 ? t.slice(0, 60) + '…' : t}”`).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}`)
+/** The card's line after a handoff. `since`: demands on the card, which may have been added after it. */
+export function sumLine(s: Sum | undefined, since: string[] = []): string | undefined {
   if (!s) return undefined
   if (s.is === 'none') return 'Handed off, but not checked against your messages'
-  if (s.is === 'fail') return s.missing.length > 0 ? `The handoff misses ${s.missing.length} of your ${many(s.entries, 'message')}: ${s.missing.slice(0, 8).join(', ')}${s.missing.length > 8 ? ' and more' : ''}` : 'The handoff did not pass its check. Open it.'
-  if (!s.isSaved) return `The handoff holds all ${many(s.entries, 'message')} but was not saved. Open it.`
-  return `Saved with all ${many(s.entries, 'message')} and ${many(s.steps, 'step')}, none missing`
+  const more = after([...new Set([...(s.added ?? []), ...since.map(t => t.split('\n').find(l => l.trim() !== '') ?? '')])])
+  if (s.is === 'fail') {
+    const gaps = [
+      s.missing.length > 0 && `${s.missing.length} of your ${many(s.entries, 'message')}: ${numbers(s.missing)}`,
+      (s.lost ?? 0) > 0 && many(s.lost!, 'open step'),
+    ].filter(Boolean)
+    if (gaps.length > 0) return `The handoff misses ${gaps.join(' and ')}${more}`
+    if ((s.stateless?.length ?? 0) > 0) return `The handoff gives no state for your messages ${numbers(s.stateless!)}${more}`
+    return `The handoff did not pass its check. Open it.${more}`
+  }
+  if (!s.isSaved) return `The handoff holds all ${many(s.entries, 'message')} but was not saved. Open it.${more}`
+  return `Saved with all ${many(s.entries, 'message')} and ${many(s.steps, 'step')}${more || ', none missing'}`
 }
