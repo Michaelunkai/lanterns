@@ -1141,7 +1141,7 @@ let isHanding_ = false
 async function handHere($: any) {
   if (isHanding_) return
   isHanding_ = true
-  await tell($, 'handall: starting your saved hand-offs.')
+  await tell($, 'handall: starting your saved hand-offs. If the app asks you to allow a start, answer it here.')
   $.ui.invalidate('ui.render')
   try {
     const done = await handAll($, await rootOfConfig($))

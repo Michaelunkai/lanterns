@@ -43,6 +43,11 @@ test('a hand-off whose session is still there is not started twice', async () =>
   expect(h.running).toEqual(['a']); expect(named()).not.toContain('start_session')
   expect(handedWords(h).text).toBe('handall: 1 hand-off has its session already.')
 })
+test('the hand-off of the very session that was pressed in is not started a second time', async () => {
+  // The app never lists the session that asks.
+  const { $, named } = app([task('a', { startedBefore: { sessionId: 'local_me' } })], { open: [], own: { sessionId: 'local_me', model: 'claude-sonnet-5-6', effort: 'medium' } })
+  expect((await handAll($, '/c')).running).toEqual(['a']); expect(named()).not.toContain('start_session')
+})
 test('a refused start ends the run, records nothing and says why and what to do', async () => {
   const { $, runs, named } = app([task('a'), task('b')], { refuse: 'Not started: you are away.' })
   const h = await handAll($, '/c')
@@ -74,4 +79,6 @@ test('pressed in a session at rest with Remote Control on, no reply is begun and
   await panel.press('all-handall'); await w.advance(20_000)
   expect(panel.submits).toEqual([]); expect(panel.ranCommands).toEqual([])
   expect(await panel.text()).not.toContain('the app starts sessions only after a message you type')
+  // The panel's own run was reached: this stand-in has no handall.mjs to answer, and the panel says exactly that.
+  expect(await panel.text()).toContain('handall: the list of hand-offs gave no answer')
 })

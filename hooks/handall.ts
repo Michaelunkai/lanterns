@@ -36,8 +36,9 @@ export async function handAll($: any, root: string): Promise<Handed> {
   const words = await call(APP + 'list_sessions', { limit: 200 })
   const rows = (/no other sessions/i.test(words) ? [] : jsonIn(words, '[')) as { sessionId?: string }[] | undefined
   if (!rows) return { ...out, failed: 'the app did not list the open sessions, so nothing was started: press again.' }
-  const open = new Set(rows.map(r => r.sessionId))
-  const own = (jsonIn(await call(APP + 'get_session', { session_id: 'self' }), '{') ?? {}) as { model?: string; effort?: string }
+  const own = (jsonIn(await call(APP + 'get_session', { session_id: 'self' }), '{') ?? {}) as { sessionId?: string; model?: string; effort?: string }
+  // The list never holds the session that asks, which may well be the one a hand-off was started as.
+  const open = new Set([...rows.map(r => r.sessionId), own.sessionId])
   if (!own.model) return { ...out, failed: 'the app did not say which model this session uses, so nothing was started: press again.' }
   const made: { task: string; id: string }[] = []
   for (const t of list.tasks) {
