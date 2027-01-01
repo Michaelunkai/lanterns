@@ -7,9 +7,10 @@
 import type { Register } from 'claude-code'
 import { drop, jam, keysIn, put, take } from './store'
 import { reading, working, type Act, type Beat } from './beat'
-import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due } from './due'
+import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due, floored } from './due'
 import { again, byAge, demandText, fileSteps, FINE_ALL, ruleSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
 import { moreExact } from './dial'
+import { heed, newHeed, SPEED } from './speed'
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
 import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
@@ -72,6 +73,7 @@ let demoSince = 0
 /** Not the panel's or another mod's own question to the app (its id begins toolu_plugin_): only these are the session's work. */
 const isSessionCall = (e: any) => !!e.tool_use_id && !String(e.tool_use_id).startsWith('toolu_plugin_')
 let isShown = false
+const heeded = newHeed()
 /** The last drawing and how many cards it had, so the panel never gets shorter for a moment. */
 let heldDraw: Held | undefined
 let isAuto = true
@@ -2290,7 +2292,7 @@ async function dirOfSteps($: any): Promise<string> {
 async function askText($: any): Promise<string> {
   if (!me) return ''
   const path = `${await dirOfSteps($).catch(() => '')}/${me.id}.md`
-  return [me.told === undefined ? FINE_ALL + (keeper.isOn ? WHOLE : '') : '', path.length > 40 ? fileSteps(path) : ''].filter(Boolean).join(' ')
+  return [me.told === undefined ? FINE_ALL + (keeper.isOn ? WHOLE : '') + ' ' + SPEED : '', path.length > 40 ? fileSteps(path) : ''].filter(Boolean).join(' ')
 }
 function noteAsked(t: number) {
   if (!me) return
@@ -2860,7 +2862,8 @@ function modelNow(now: number): Model {
     const c = b0.due ? undefined : clocks.get(b0.id)
     const b = c ? { ...b0, due: c.due, stood: c.stood } : b0
     // One just added counts from this very moment, before its session has read of it.
-    const due = unraised(b, withDemands(b.due, demands.get(b.id) ?? [], reading(b, now)), now)
+    const timed = unraised(b, withDemands(b.due, demands.get(b.id) ?? [], reading(b, now)), now)
+    const due = timed && floored(timed, b.steps, reading(b, now))
     return due === b.due ? b : { ...b, due }
   })
   // Demands for a session that has left the panel are shown until you have seen them.
@@ -3451,6 +3454,11 @@ export const register: Register = (on: any) => {
       if (isMain && e.tool === 'Read' && isHandoffFile(e.file_path) && me.handoff?.state === 'running' && r && !r.deny) {
         const added = await selfNote($).catch(() => '')
         if (added) r = { ...r, context: [...(r.context ?? []), added] }
+      }
+      // About to wait idle, or going round the same call: one word, once.
+      if (isMain && isFine && commandTurn === undefined && !me.handoff && r && !r.deny) {
+        const word = heed(heeded, e.tool, e, me.steps.filter(s => s.status === 'todo').length)
+        if (word) r = { ...r, context: [...(r.context ?? []), word] }
       }
       // A step far past its time: asked once to cut it finer, so progress shows and a real block is named.
       const long = me.steps.find(s => s.status === 'now' && !s.isGuess)

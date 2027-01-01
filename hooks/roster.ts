@@ -78,8 +78,12 @@ export const isUnder = (b: Beat, all: Beat[], now: number) => b.under !== undefi
  * life, and the app does not know it. Such a record is deleted wherever it is met, paused or not.
  */
 export const isDead = (b: Beat, now: number, self: string) => b.id !== self && now - b.at > 2 * STALE && !b.lid
-/** At work, waiting for you, or with helpers or background work. One that has handed off is over. */
-const isBusy = (b: Beat) => b.state === 'work' || (b.handoff?.state !== 'done' && (b.state === 'ask' || b.next !== undefined || b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running'))
+/** Something of its own still runs or is about to: a helper, a background job, a hand-off under way. */
+const hasWork = (b: Beat) => b.helpers > 0 || (b.jobs?.length ?? 0) > 0 || b.handoff?.state === 'waiting' || b.handoff?.state === 'running'
+/** A go-on that is still to come: never for a finished list, and one that did not happen within a minute is not one. */
+const isToGo = (b: Beat, now: number) => b.next !== undefined && !isThrough(b) && now < b.next.at + 60_000
+/** At work, waiting for you, or with helpers or background work. One that has handed off or finished is over. */
+const isBusy = (b: Beat, now: number) => b.state === 'work' || (b.handoff?.state !== 'done' && (b.state === 'ask' || isToGo(b, now) || hasWork(b)))
 /** What its check found in a handoff is told on the card for a minute; one that misses something of yours, for ten. */
 const isNews = (b: Beat, now: number) => (b.handoff?.state === 'failed' || b.handoff?.state === 'missing' || (b.handoff?.state === 'done' && b.handoff.sum !== undefined && b.handoff.sum.is !== 'none')) && now - b.moved < (b.handoff.sum?.is === 'fail' ? 600_000 : 60_000)
 
@@ -95,7 +99,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     if (b.lid) return rows.get(b.lid)
     if (b.id === w.self || w.now - b.at > STALE || !b.cwd) return undefined
     const near = [...rows.values()].filter(r => !lids.has(r.lid) && !taken.has(r.lid) && flat(r.cwd) === flat(b.cwd!))
-    return near.length === 1 ? near[0] : near.find(r => isAtWork(r) === isBusy(b))
+    return near.length === 1 ? near[0] : near.find(r => isAtWork(r) === isBusy(b, w.now))
   }
   for (const b0 of w.beats) {
     const isSelf = b0.id === w.self
@@ -115,7 +119,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     else if (order?.want === 'pause' && !b.hold && row && !app && w.now - order.at > 8000 && w.now - (w.idle.get(row.lid) ?? w.now) > 1000) b = { ...b, state: 'hold', helpers: 0, doing: undefined, since: undefined, hold: { at: order.at, isStopped: true, isMidway: true, jobs: [], held: 0 } }
     const isCut = b.isCut === true || (isGone && (b.isMid === true || w.stuck?.has(b.id) === true))
     const isAwaited = w.wants?.has(b.id) === true
-    const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b)) || (!isGone && isNews(b, w.now)) || app || (!isGone && isAwaited)
+    const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b, w.now)) || (!isGone && isNews(b, w.now)) || app || (!isGone && isAwaited)
     if (!isWanted) continue
     if (b.lid && word !== 'open' && !isSelf && w.rows) ask.push(b.lid)
     if (word === 'gone' || word === 'asking') continue
@@ -127,9 +131,9 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
       // Cut off by a crash or a restart: Resume still works, as long as the app has the session.
       // One that had finished its list has nothing to resume: it is over, and not shown.
       if (word === 'open' && !b.handoff && w.now - b.at < KEEP && !isThrough(b)) show.push(isSelf || !isGone ? b : { ...b, isCut: true })
-    } else if (!isGone && isBusy(b)) {
+    } else if (!isGone && isBusy(b, w.now)) {
       // The app has called it idle for a while and nothing in it moves: it has finished.
-      const isOver = row && !app && b.state === 'work' && b.helpers === 0 && !b.jobs?.length && w.now - b.moved > 45_000 && w.now - (w.idle.get(row.lid) ?? w.now) > 10_000
+      const isOver = row && !app && b.state === 'work' && b.helpers === 0 && !b.jobs?.length && w.now - b.moved > 12_000 && w.now - (w.idle.get(row.lid) ?? w.now) > 4_000
       if (!isOver || isAwaited) show.push(b)
     } else if (!isGone && isNews(b, w.now)) show.push(b)
     else if (app && (isGone || w.now - b.moved > 8000)) show.push({ ...b, at: w.now, moved: Math.max(b.moved, row!.at), state: row!.state === 'needs_input' ? 'ask' : 'work', ask: row!.state === 'needs_input' ? 'It asked you something. Open it to answer.' : undefined, handoff: undefined, isCut: undefined, ...(isGone ? { ver: undefined } : {}) })

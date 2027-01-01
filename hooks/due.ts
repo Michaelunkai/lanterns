@@ -230,6 +230,42 @@ export function nextList(d: Due | undefined, before: Step[], steps: Step[], e: E
 /** New work's own time, on top of what the clock held. Parts of an old step bring none. */
 const addedTime = (added: Step[], time: Map<number, number>, isCut: boolean) => (isCut ? 0 : added.reduce((s, x) => s + time.get(x.id)!, 0))
 
+/** How this session's measured steps compare with its own guesses: the middle one, kept between half and twice. */
+export function paceOf(steps: Step[]): number {
+  const r = steps.filter(s => s.status === 'done' && !s.isBatch && s.h && s.a !== undefined && s.b !== undefined && s.b - s.a >= 30_000).map(s => (s.b! - s.a!) / s.h!).sort((a, b) => a - b)
+  return r.length < 3 ? 1 : Math.max(0.5, Math.min(2, r[r.length >> 1]!))
+}
+/**
+ * No open step is shown under the session's own guess for it, at the session's measured pace. Steps ticked several
+ * at once look instant and would shrink every other one; and since a countdown only falls, it would stay that way.
+ */
+export function floored(d: Due, steps: Step[], t: number): Due {
+  if (d.kind !== 'list') return d
+  const pace = paceOf(steps)
+  const left = leftOf(d, t)
+  const todo = { ...d.todo }
+  let now = d.now
+  let add = 0
+  for (const s of steps) {
+    if (!s.h) continue
+    const want = s.h * pace
+    if (s.status === 'todo' && todo[s.id] !== undefined && todo[s.id]! < want) {
+      add += want - todo[s.id]!
+      todo[s.id] = want
+    } else if (s.status === 'now' && now?.id === s.id) {
+      const least = Math.max(want - Math.max(0, t - (s.a ?? t)), 0.15 * s.h)
+      const has = left.steps[s.id] ?? 0
+      if (has < least) {
+        add += least - has
+        now = { id: s.id, end: t + least }
+      }
+    }
+  }
+  if (add === 0) return d
+  const end = d.end + add
+  return { ...d, todo, now, end, hi: Math.max(d.hi, end), lo: Math.min(end, d.lo + add) }
+}
+
 /** The same clock read from another zero, as when a session's file corrects how long it has run. */
 export const shifted = (d: Due, by: number): Due => ({ ...d, end: d.end + by, lo: d.lo + by, hi: d.hi + by, now: d.now && { ...d.now, end: d.now.end + by }, plus: d.plus && { ...d.plus, at: d.plus.at + by } })
 
