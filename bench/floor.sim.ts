@@ -14,6 +14,11 @@ test('each open step shows at least the session’s own guess', () => {
 test('a clock that is already long enough is left as it is; the pace comes from measured steps, within bounds', () => {
   const good = floored(due, steps, 1000); expect(floored(good, steps, 1000)).toBe(good)
   expect(paceOf(steps)).toBe(1)
-  const slow = [1, 2, 3].map(i => step(i, 'done', MIN, { a: 0, b: 9 * MIN }))
+  const slow = [1, 2, 3, 4, 5, 6, 7, 8].map(i => step(i, 'done', MIN, { a: 0, b: 9 * MIN }))
   expect(paceOf(slow)).toBe(2)
+})
+test('a step far past its guess shows a figure that grows with its overrun', () => {
+  const at = (ran: number) => leftOf(floored({ ...due, now: { id: 2, end: 2000 } }, steps, 1000 + ran), 1000 + ran).steps[2]!
+  expect(at(60 * MIN)).toBeGreaterThanOrEqual(15 * MIN)
+  expect(at(60 * MIN)).toBeGreaterThan(at(10 * MIN))
 })

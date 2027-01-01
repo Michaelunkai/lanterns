@@ -1,7 +1,7 @@
 // What a session is told so no time is lost: the rules once, and a word beside a result when it is about to wait
 // idle or to repeat itself. Nothing is refused and nothing is run for it.
 
-export const SPEED = `Work as fast as possible and never sit idle: while a step, test or build runs, work every other open step that does not need its result, and run anything longer than a minute in the background. Send independent reads and commands together in one message. Do not repeat a read, search or test when nothing has changed since. With three or more open steps that do not depend on each other, hand some to sub-agents on the cheapest model that is good enough. Mark as under way only the step you are really on; a standing order that is ticked at the very end goes last in the list and is never the one under way.`
+export const SPEED = `Work as fast as possible and never sit idle: while a step, test or build runs, work every other open step that does not need its result, and run anything longer than a minute in the background. Send independent reads and commands together in one message. Do not repeat a read, search or test when nothing has changed since. With three or more open steps that do not depend on each other, hand some to sub-agents on the cheapest model that is good enough. Mark as under way only the step you are really on; a standing order that is ticked at the very end goes last in the list and is never the one under way. Tick each step the moment it ends, one at a time: ticks made in bunches make the user's time estimate wrong.`
 
 export type Heed = { seen: Map<string, number>; edits: number; told: Set<string> }
 export const newHeed = (): Heed => ({ seen: new Map(), edits: 0, told: new Set() })

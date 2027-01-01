@@ -233,7 +233,7 @@ const addedTime = (added: Step[], time: Map<number, number>, isCut: boolean) => 
 /** How this session's measured steps compare with its own guesses: the middle one, kept between half and twice. */
 export function paceOf(steps: Step[]): number {
   const r = steps.filter(s => s.status === 'done' && !s.isBatch && s.h && s.a !== undefined && s.b !== undefined && s.b - s.a >= 30_000).map(s => (s.b! - s.a!) / s.h!).sort((a, b) => a - b)
-  return r.length < 3 ? 1 : Math.max(0.5, Math.min(2, r[r.length >> 1]!))
+  return r.length < 8 ? 1 : Math.max(0.5, Math.min(2, r[r.length >> 1]!))
 }
 /**
  * No open step is shown under the session's own guess for it, at the session's measured pace. Steps ticked several
@@ -246,6 +246,7 @@ export function floored(d: Due, steps: Step[], t: number): Due {
   const todo = { ...d.todo }
   let now = d.now
   let add = 0
+  let under = 0
   for (const s of steps) {
     if (!s.h) continue
     const want = s.h * pace
@@ -253,16 +254,20 @@ export function floored(d: Due, steps: Step[], t: number): Due {
       add += want - todo[s.id]!
       todo[s.id] = want
     } else if (s.status === 'now' && now?.id === s.id) {
-      const least = Math.max(want - Math.max(0, t - (s.a ?? t)), 0.15 * s.h)
+      // Past its guess, a step's own overrun says more than the guess did: a quarter of what has gone by is kept.
+      const ran = Math.max(0, t - (s.a ?? t))
+      const least = Math.max(want - ran, 0.15 * s.h, ran > want ? 0.25 * ran : 0)
       const has = left.steps[s.id] ?? 0
       if (has < least) {
         add += least - has
         now = { id: s.id, end: t + least }
+        under = least
       }
     }
   }
   if (add === 0) return d
-  const end = d.end + add
+  // A clock that had already run out is set from now, so the raised figures show in full.
+  const end = Math.max(d.end + add, under ? t + under + sum(todo) + addsOf(d) : 0)
   return { ...d, todo, now, end, hi: Math.max(d.hi, end), lo: Math.min(end, d.lo + add) }
 }
 

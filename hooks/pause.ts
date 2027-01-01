@@ -11,6 +11,10 @@ export type Hold = {
   by?: 'line'
   /** Everything has really stopped. Until then the panel says "Pausing". */
   isStopped: boolean
+  /** Automatic messages set aside while paused. */
+  aside?: number
+  /** Jobs that had ended by themselves when the pause came to them. */
+  over?: Job[]
   /** What has not stopped yet, after several tries. */
   stuck?: string
   /** It was in the middle of something, so a resume has to set it going again. */
@@ -42,8 +46,10 @@ export function resumeText(b: Beat, wasClosed: boolean): string {
     ? [`${h.isMidway ? 'Carry on exactly where you left off. ' : ''}It is this session's turn now in the queue I set in the Lanterns panel; it had to wait until here${wasClosed ? ', and Claude was closed in between' : ''}.`]
     : [`Carry on exactly where you left off. I pressed Resume in the Lanterns panel after ${h ? 'a pause' : 'this session was cut off'}${wasClosed ? ', and Claude was closed in between' : ''}.`]
   if (now) out.push(`You were on step ${live.indexOf(now) + 1} of ${live.length}: ${cut(now.text, 120)}. Check what that step already changed before you repeat anything.`)
-  if (h?.jobs.length) out.push(`The pause ended these. Check their state and start again only what is still needed:\n${h.jobs.slice(0, 8).map(j => `- ${j.kind}: ${cut(j.what, 120)}`).join('\n')}`)
+  if (h?.jobs.length) out.push(`The pause ended these. Check their state and start again only what is still needed:\n${h.jobs.slice(0, 8).map(j => `- ${j.kind}: ${cut(j.what, 400)}`).join('\n')}`)
   else if (wasClosed) out.push('Anything that ran in the background then has ended.')
+  if (h?.over?.length) out.push(`These had already finished; do not run them again, read their result:\n${h.over.slice(0, 8).map(j => `- ${j.kind}: ${cut(j.what, 400)}`).join('\n')}`)
+  if (h?.aside) out.push(`${h.aside} automatic ${h.aside === 1 ? 'message' : 'messages'} (wake-up or job notice) came during the ${h.by === 'line' ? 'wait' : 'pause'} and ${h.aside === 1 ? 'was' : 'were'} set aside: look yourself for what finished.`)
   if (h?.asked) out.push(`You were waiting for my answer: ${cut(h.asked, 140)} Ask me again if you still need it.`)
   if (h?.held) out.push(`Messages that arrived during the ${h.by === 'line' ? 'wait' : 'pause'} are above, still unanswered.${h.by === 'line' ? ' Answer them now.' : ''}`)
   return out.join('\n')
