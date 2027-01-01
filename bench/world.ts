@@ -48,7 +48,7 @@ export class World {
   after(ms: number, fn: any, every?: number) { const t = { at: this.now + ms, fn, every, dead: false }; this.timers.push(t); return t }
   /** The sessions' own records, each a file of its own beside the store. */
   beats = new Map<string, { v: string; m: number }>(); beatWrites = 0; noBeats = false
-  isBeat(f: string) { return f.includes('/lanterns/beats/') }
+  isBeat(f: string) { return f.includes('/lanterns/beats/') || f.includes('/lanterns/beats-cli/') }
   beatOf(f: string) { const x = this.beats.get(f); if (!x) throw new Error('fs failed: ENOENT'); return x }
   /** A record as the other sessions see it: the file, or the store where that is newer. */
   val(k: string) { const v = this.store.get(k)?.v; const f = this.beats.get(`/c/lanterns/beats/${k.replace(':', '-')}.json`); if (!f) return v; const x = JSON.parse(f.v).value; return v !== undefined && v.at > x.at ? v : x }
@@ -142,7 +142,7 @@ export class World {
         if (a.tool.endsWith('list_sessions')) {
           if (w.listsLeft-- <= 0) return { deny: 'the app is busy' }
           if (w.listMs) await new Promise<void>(r => timer(w.listMs, r))
-          const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, Math.min(w.page, a.limit ?? 20))
+          const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && x.env?.CLAUDE_CODE_ENTRYPOINT !== 'cli' && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, Math.min(w.page, a.limit ?? 20))
           return say(all.length ? JSON.stringify(all.map(row), null, 2) : 'No other sessions found.')
         }
         if (a.tool.endsWith('send_message')) { if (w.refuse) return { deny: 'not allowed' }; const t = [...w.procs.values()].find(x => x.lid === a.session_id); if (t.isArchived) return say('Session is archived', true); w.revived.push(t.id); const q = t.alive ? t : await w.boot(t.id); q.heard = a.message; void q.say(a.message); return { result: { text: 'sent' } } }
@@ -151,7 +151,8 @@ export class World {
         return { result: 'ok' }
       } },
     }
-    $.session.surfaces = async () => (w.noWindow ? [] : ['desktop'])
+    $.session.model = async () => ({ model: p.set.model, effort: p.set.effort })
+    $.session.surfaces = async () => (w.noWindow ? [] : [p.env?.CLAUDE_CODE_ENTRYPOINT === 'cli' ? 'terminal' : 'desktop'])
     // The message box of this session.
     $.prompt.read = async () => ({ text: p.box ?? '', cursor: 0 })
     $.prompt.fill = async ({ text, mode }: any) => { if (w.noBox) return { isFilled: false, refusal: w.noBox, text: '', cursor: 0 }; p.box = mode === 'append' ? (p.box ?? '') + text : text; return { isFilled: true, text: p.box, cursor: 0 } }
@@ -313,7 +314,7 @@ export class World {
   owns = new Map<string, { v: string; n: number }>(); tear = 0; fsLag = 0; writes = 0
   /** The drawings one session leaves for another whose code is older. */
   faces = new Map<string, string>()
-  isOwn(f: string) { return f.includes('/lanterns/queue/') }
+  isOwn(f: string) { return f.includes('/lanterns/queue/') || f.includes('/lanterns/queue-cli/') }
   async lagFs() { if (this.fsLag) await new Promise<void>(r => this.after(this.fsLag, r)) }
   async own(f: string, v: string, o?: any) {
     await this.lagFs()
