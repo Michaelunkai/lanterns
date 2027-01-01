@@ -201,9 +201,9 @@ test('many steps: the one under way in the middle, the finished ones folded abov
   const a = around(rows, 'near', 11); expect(a.above).toHaveLength(65); expect(a.shown).toHaveLength(11); expect(a.shown[5]!.s.status).toBe('now'); expect(a.below).toHaveLength(74)
   expect(around(rows, 'open').shown.some(r => r.s.status === 'done')).toBe(false); expect(around(rows, 'open').above).toHaveLength(70); expect(around(rows, 'all').shown).toHaveLength(150)
   // Drawn: without groups, then with them.
-  const plain = desk([made(0, 150, { steps: rows.map(r => r.s) })]); plain.press('card-s0'); let t = says(plain.tree())
+  const plain = desk([made(0, 150, { steps: rows.map(r => r.s) })]); plain.press('card-s0'); expect(keysOf(find(plain.tree(), 'steps-s0'), 's-')).toHaveLength(149); plain.press('steps-all-s0'); let t = says(plain.tree())
   expect(t).toContain('65 finished steps above'); expect(t).toContain('74 more steps'); plain.press('up-s0-'); expect(says(plain.tree())).toContain('S3\n')
-  const d = desk([made(0, 150)]); d.press('card-s0'); t = says(d.tree()); expect(t).toMatch(/READ\n✓ 19 of 19/); expect(t).toMatch(/BUILD\n3 of 19/); expect(keysOf(d.tree(), 'chap-s0-')).toHaveLength(8)
+  const d = desk([made(0, 150)]); d.press('card-s0'); d.press('steps-all-s0'); t = says(d.tree()); expect(t).toMatch(/READ\n✓ 19 of 19/); expect(t).toMatch(/BUILD\n3 of 19/); expect(keysOf(d.tree(), 'chap-s0-')).toHaveLength(8)
   d.press('chap-s0-ship'); expect(keysOf(find(d.tree(), 'steps-s0'), 's-').length).toBeGreaterThan(12)
 })
 
@@ -211,7 +211,7 @@ test('one press leads to the step under way, one shows only the open ones, one s
   const d = desk([made(0, 150)]); d.press('card-s0'); d.press('chap-s0-build'); expect(find(d.tree(), 'now-s0')).toBeUndefined()
   d.press('jump-s0'); expect(d.scrolled).toEqual(['now-s0']); expect(find(d.tree(), 'now-s0')).toBeDefined()
   d.press('only-s0'); expect(every(find(d.tree(), 'steps-s0'), n => n.type === 'Svg').some(n => /^✓ \d+$/.test(n.props.alt))).toBe(false); expect(says(d.tree())).toContain('1 group finished: READ')
-  d.press('only-s0'); d.press('steps-all-s0'); expect(keysOf(find(d.tree(), 'steps-s0'), 's-')).toHaveLength(149); d.press('steps-all-s0'); expect(keysOf(find(d.tree(), 'steps-s0'), 's-').length).toBeLessThan(20)
+  d.press('only-s0'); d.press('steps-all-s0'); d.press('steps-all-s0'); d.press('jump-s0'); expect(keysOf(find(d.tree(), 'steps-s0'), 's-')).toHaveLength(149); d.press('steps-all-s0'); expect(keysOf(find(d.tree(), 'steps-s0'), 's-').length).toBeLessThan(20)
 })
 
 test('the steps stand beside the live words where there is room, and under them where there is not', () => {

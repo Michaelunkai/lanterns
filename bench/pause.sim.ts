@@ -523,7 +523,8 @@ test('opened, a card shows every step in its own words, what was done in the pre
   const names = Array.from({ length: 40 }, (_, i) => `Step ${i + 1}: change file number ${i + 1} and prove it with its own test, then note the result in the log`)
   await a.tool('TodoWrite', { todos: names.map((content, i) => ({ content, status: i < 3 ? 'completed' : i === 3 ? 'in_progress' : 'pending' })) }); await w.advance(40_000)
   let t = words(await card(panel, 'a')); expect(t).toContain('and 33 more'); await panel.press('card-a')
-  // Opened, it shows the steps around the one under way; one press more shows them all.
+  // Opened, it shows them all; one press leaves the steps around the one under way, one more brings them back.
+  t = words(await card(panel, 'a')); expect(t).toContain(names[30]); await panel.press('steps-all-a')
   t = words(await card(panel, 'a')); expect(t).toContain('29 more steps'); expect(t).toContain(names[3]); expect(t).not.toContain(names[30]); await panel.press('steps-all-a')
   for (const cols of [30, 62]) { const c = await card(panel, 'a', cols); t = words(c); for (const n of names) expect(t).toContain(n); expect(t).not.toMatch(/and \d+ more/); expect(t).toMatch(/Done in this step so far: \d+ actions/); expect(t).toContain('These are actions, not planned steps'); expect(t).toContain('Running npm test') }
 })

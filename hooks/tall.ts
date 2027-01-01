@@ -15,6 +15,8 @@ export function tall(x: any): number {
   if (x.type === 'Svg' || x.type === 'Image') return Number(p.height ?? 0)
   if (x.type === 'Text') return (LINE[String(p.size)] ?? 18) * String(kids.filter((k: unknown) => typeof k === 'string').join('')).split('\n').length
   if (x.type === 'Input') return 34 + 20 * Math.max(0, Number(p.rows ?? 1) - 1)
+  // A part that is cut is as tall as its cut, whatever stands in it.
+  if (typeof p.height === 'number' && p.overflow === 'hidden') return p.height * ROW
   const own = 2 * num(p.paddingY ?? p.padding, PAD) + (p.borderStyle ? 2 : 0)
   if (kids.length === 0) return x.type === 'Button' ? 32 : own
   const all = kids.map(tall)
