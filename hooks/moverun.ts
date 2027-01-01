@@ -1,5 +1,6 @@
 // Carries out what you press in moveview.ts. Every press is drawn from memory first; the store, the app and the
 // session are told after that, and what they refuse is said on the card in plain words.
+import { yours } from './naming'
 import type { Beat } from './beat'
 import type { Demand } from './demand'
 import type { Step } from './estimate'
@@ -203,6 +204,8 @@ export async function move($: any, m: State, d: Desk, p: Move): Promise<void> {
     const title = p.text.replace(/\s+/g, ' ').trim().slice(0, 200), was = b.title
     if (title === '' || title === was) return
     const call = async (t: string) => {
+      // You chose it: no name is ever found for this session again.
+      await yours($, undefined, b.id)
       m.names.set(at, { title: t, at: await $.clock.now() })
       d.redraw()
       const no = b.term ? await d.wish?.(b, { title: t }) : (await d.app(TITLE, { session_id: lid, title: t })).no
