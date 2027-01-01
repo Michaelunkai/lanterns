@@ -297,8 +297,8 @@ test('ten reads nine a minute later, on every panel, with no event from the sess
     expect(await panel.text()).toMatch(new RegExp(`in ${now.total} min`)); last = now
   }
   a.ask('Which?'); await w.advance(2000); const still = (await shown(panel, 'a'))!.total; await w.advance(600_000); expect((await shown(panel, 'a'))!.total).toBe(still); expect((await shown(panel, 'a'))!.t).toContain('once you answer')
-  await panel.press('hold-a'); await w.advance(3000); await w.advance(3_600_000); expect(mins(/(.*) left/.exec((await shown(panel, 'a'))!.t)![1]!)).toBe(still)
-  a.kill(); await w.advance(200_000); await w.boot('a'); await w.advance(3000); expect(mins(/(.*) left/.exec((await shown(panel, 'a'))!.t)![1]!)).toBe(still); void t0
+  await panel.press('hold-a'); await w.advance(3000); await w.advance(3_600_000); expect(mins(/(\d+ (?:min|h).*) left/.exec((await shown(panel, 'a'))!.t)![1]!)).toBe(still)
+  a.kill(); await w.advance(200_000); await w.boot('a'); await w.advance(3000); expect(mins(/(\d+ (?:min|h).*) left/.exec((await shown(panel, 'a'))!.t)![1]!)).toBe(still); void t0
 })
 test('over many sessions no drawn number ever rises without added work, and none stands still for more than a minute', async () => {
   let rises = 0, stuck = 0, looks = 0, plusses = 0
