@@ -50,7 +50,7 @@ import { crewForgets, crewGate, crewUnsaid, crewWord, heardFrom, isCutAgent, mov
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.19'
+const VERSION = '0.12.20'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -3279,8 +3279,10 @@ async function begin($: any, g: number) {
     me.state = 'rest'
   }
   // Opened just now, with nothing said in it yet. Its record is written at once, so every panel has its card.
-  me.isNew = (isTakenOver ? me.isNew : me.state === 'rest' && !me.hold && !me.handoff && me.steps.length === 0 && me.ms === 0
-    && ((await $.session.messages().catch(() => undefined)) as unknown[] | undefined)?.length === 0) || undefined
+  const isBlank = me.state === 'rest' && !me.hold && !me.handoff && me.steps.length === 0 && me.ms === 0
+  // A chat that cannot be read counts as empty only where there is no earlier record.
+  const chat = isBlank && !isTakenOver ? ((await $.session.messages().catch(() => undefined)) as unknown[] | undefined) : undefined
+  me.isNew = (isTakenOver ? me.isNew : isBlank && (chat ? chat.length === 0 : old?.v !== 1)) || undefined
   if (me.isNew) await save($)
   try {
     platform = String((await $.session.info()).platform ?? '')
