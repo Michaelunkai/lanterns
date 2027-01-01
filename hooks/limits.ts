@@ -64,6 +64,10 @@ export function merged(old: Limit[], heard: Limit[]): Limit[] {
   return next
 }
 
+/** Whether a figure has moved, or its time is half a minute newer: the same one again is not worth a write that all sessions wait for. */
+export const isNews = (old: Limit[], next: Limit[]) =>
+  next.length !== old.length || next.some((l, i) => { const o = old[i]!; return o.kind !== l.kind || o.pct !== l.pct || o.resets !== l.resets || o.low !== l.low || l.at - o.at >= 30_000 })
+
 /** When to ask again. A slow or refusing app is asked less often, and more often again as it answers. */
 export function after(a: Asking | undefined, now: number, took: number, isBusy: boolean, no?: string): Asking {
   const pace = no === undefined ? Math.max(PACE, (a?.pace ?? PACE) / 3) : Math.min(no === NOT_NOW ? 60_000 : 300_000, Math.max(30_000, (a?.pace ?? PACE) * 2))

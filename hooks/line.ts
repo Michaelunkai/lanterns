@@ -6,6 +6,7 @@ import { decide, leftWork, openOf, type Facts } from './going'
 import { look, put as write, signOf, signPath, soon, type Look, type Sign } from './linefile'
 import { needsWord, resumeText, type Hold } from './pause'
 import { isApp, STALE } from './roster'
+import { take } from './store'
 
 export type Place = {
   id: string
@@ -457,7 +458,7 @@ async function lookAt($: any, d: Desk, p: Place, now: number) {
   const own = f.is === 'known' && f.value?.v === 1 ? f.value : undefined
   if (own && !own.ended && now - own.at <= SILENT) return void d.k.missing.delete(p.id)
   // Its own file is silent or was never written: the record in the store may know more, if it answers.
-  const held = await soon($, $.store.get('s:' + p.id) as Promise<Beat | undefined>, 2000)
+  const held = await soon($, take($, 's:' + p.id) as Promise<Beat | undefined>, 2000)
   const s = held?.v
   const b: Sign | undefined = own && s ? (own.at >= s.at ? own : s) : own ?? s
   if (!b) {
@@ -556,7 +557,10 @@ async function farOnes($: any, d: Desk, now: number) {
 
 /** `cards`: the sessions on the panel, for the order while the queue is off. */
 export async function press($: any, d: Hands, p: LinePress, cards: Beat[], isTrial = false): Promise<Line | undefined> {
-  return change($, d, (l, now) => {
+  return change($, d, (l, now) => pressed(l, now, p, cards, isTrial))
+}
+/** What a press makes of the queue. The panel draws this at once, while the queue's file is still being changed. */
+export function pressed(l: Line, now: number, p: LinePress, cards: Beat[], isTrial = false): boolean | void {
     // A trial never touches the queue you have on.
     if (isTrial && l.isOn && !l.isTrial) return false
     if (p.do === 'on') {
@@ -583,5 +587,4 @@ export async function press($: any, d: Hands, p: LinePress, cards: Beat[], isTri
     const x: Line = { ...l, list: planned(l, cards, now) }
     if (p.do === 'first') { const i = x.list.findIndex(q => q.id === p.id); if (i > 0) x.list.unshift(...x.list.splice(i, 1)) } else move(x, p.id, p.do, now)
     l.order = x.list.map(q => q.id).slice(0, 100)
-  })
 }
