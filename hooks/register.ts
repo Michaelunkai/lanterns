@@ -3776,6 +3776,17 @@ async function begin($: any, g: number) {
     // A short one crosses its line fast, so it is drawn more often.
     if (isQuick()) for (const ms of [250, 500, 750]) $.clock.after(ms, () => $.ui.invalidate('ui.render'))
   })
+  // A question that comes or goes is looked for more often than the rest: a card you have answered in its own
+  // session must not go on asking you.
+  let askKeys = ''
+  every(400, async () => {
+    if (isRetired || !isShown || demoSince > 0 || looking) return
+    const got = ((await keysIn($)) as string[]).filter(k => k.startsWith('n:') || k.startsWith('aq:')).sort().join()
+    if (got === askKeys) return
+    askKeys = got
+    await readBeats($)
+    await refresh($, await $.clock.now())
+  })
   $.clock.every(500, () => void tickCrew($, crewSeat($)).catch((err: unknown) => log($, 'agents: ' + String(err))))
   // The queue has a clock of its own: it does not stand behind anything that waits for the store.
   every(500, () => void (async () => { await tickLine($, deskOf($)); if (queue.line?.isOn && carry && !isHeld) await goOn($) })().catch((err: unknown) => log($, 'queue: ' + String(err))))
@@ -3787,6 +3798,9 @@ async function begin($: any, g: number) {
 /** Where the panel was last drawn, what it looked like, and when the app last asked for it. */
 let site: { ui: any; cols: number; placement: any } | undefined
 let drawnSig = ''
+/** The questions the last drawing showed: one that has come or gone is not held back like other news. */
+let drawnAsks = ''
+const askSig = () => [...needs.values()].flat().map(n => n.id + (n.isStuck ? '!' : '')).sort().join()
 let hookAt = 0
 /** How many rows you have scrolled down. */
 let offset = 0
@@ -3824,7 +3838,7 @@ async function refresh($: any, now: number) {
       await askFace($, now, site.cols, String(site.placement))
       if (sigOf(compose($, now)) === drawnSig) return
       // Several sessions writing at once change it all the time: one drawing for what came within two seconds.
-      if (drawnSig !== '' && now - hookAt < 1900) return
+      if (askSig() === drawnAsks && drawnSig !== '' && now - hookAt < 1900) return
     } catch {
       // drawn by the app's own call then
     }
@@ -4091,6 +4105,7 @@ export const register: Register = (on: any) => {
         let isBegun = false
         let r: any
         requestBegins(keeper, me.moved)
+        $.ui.log('DBG step next', { to: 'debug' })
         try {
           const run = next(x)
           let got = await run.next()
@@ -4388,6 +4403,7 @@ export const register: Register = (on: any) => {
     if (me) {
       const now = await $.clock.now()
       // A helper that goes on in the background may still wait for you; a Stop ends that too.
+      $.ui.log('DBG turnend', { to: 'debug' })
       dropAsks(by => by === '' || e.isAborted === true)
       clockOff(now)
       me.moved = now
@@ -4405,6 +4421,7 @@ export const register: Register = (on: any) => {
       const isAsk = me.handoff?.state !== 'done' && !e.isAborted && (QUESTION.test(lastLine) || held !== undefined) && !(!isOver && asksLeave(String(e.answer ?? '')))
       me.state = isAsk ? 'ask' : e.reason === 'answer' && isOver && jobs.size === 0 ? 'done' : 'rest'
       me.ask = isAsk ? (held ?? lastLine.replace(/[*_`#]/g, '').slice(0, 140)) : undefined
+      $.ui.log('DBG turnEnds', { to: 'debug' })
       await turnEnds($, seatOf($), e, countReply)
       // At every end: demands from the panel that never got a step. A finished list: also what left it undone.
       let lost: string[] = []
@@ -4622,6 +4639,7 @@ export const register: Register = (on: any) => {
     offset = Number(e.props.scroll?.offset ?? 0)
     drawn = compose($, now)
     drawnSig = sigOf(drawn)
+    drawnAsks = askSig()
     hookAt = now
     } catch (err) {
       if (drawn === undefined) throw err

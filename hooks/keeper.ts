@@ -270,14 +270,17 @@ export async function go($: any, seat: Seat, now: number, isAside = false, by?: 
   const g = me.go!
   const end = g.end!
   g.sent = now
+  $.ui.log('DBG go ' + (now - end.at), { to: 'debug' })
   if (isAside) { g.aside = (g.aside ?? 0) + 1; g.asideAt = now; g.asideJobs = [...seat.jobs.keys(), ...seat.helpers] }
   g.wasAside = isAside || by?.isPlain || undefined
   const mine = ++k.flying
-  const isFirst = await Promise.race([claim($, k, me.id, end, now), $.clock.sleep(700).then(() => true)])
-  // Another copy sends it: looked at again in a minute.
-  if (!isFirst) return by?.undo()
+  // Side by side, not one after the other: a busy store takes up to half a second for each, and the reply waits.
+  const claimed = Promise.race([claim($, k, me.id, end, now), $.clock.sleep(700).then(() => true)])
   // On the disk first: should the process close right here, the next one finds what it was about to do.
-  await within($, 500, seat.save())
+  const saved = within($, 500, seat.save())
+  // Another copy sends it: looked at again in a minute.
+  if (!(await claimed)) return by?.undo()
+  await saved
   // A reply, a word of yours or a demand may have come meanwhile.
   if (by && !by.still()) {
     by.undo()
@@ -285,6 +288,7 @@ export async function go($: any, seat: Seat, now: number, isAside = false, by?: 
     return
   }
   k.pending = { end, at: now }
+  $.ui.log('DBG submit ' + ((await $.clock.now()) - end.at), { to: 'debug' })
   // Its own words, under the panel's name. They are not yours, so they approve nothing.
   void $.prompt.submit({ text: goText(me, g, isAside) }).then((r: any) => (r?.drop === undefined ? undefined : String(r.drop)), (err: unknown) => String(err)).then(async (no: string | undefined) => {
     const h = seat.me()?.go
