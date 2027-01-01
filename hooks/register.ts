@@ -58,7 +58,7 @@ import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, hea
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.24'
+const VERSION = '0.12.25'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
