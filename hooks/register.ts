@@ -74,6 +74,8 @@ let demoSince = 0
 const isSessionCall = (e: any) => !!e.tool_use_id && !String(e.tool_use_id).startsWith('toolu_plugin_')
 let isShown = false
 const heeded = newHeed()
+/** This many calls under one step mean the list is behind the work. */
+const STILL = 40
 /** The last drawing and how many cards it had, so the panel never gets shorter for a moment. */
 let heldDraw: Held | undefined
 let isAuto = true
@@ -3464,7 +3466,8 @@ export const register: Register = (on: any) => {
       const long = me.steps.find(s => s.status === 'now' && !s.isGuess)
       if (isMain && isFine && long && me.nudged !== long.id && commandTurn === undefined && !me.handoff && r && !r.deny) {
         const ran = working(me, await $.clock.now()) - (long.a ?? me.turn)
-        if (ran > Math.max(10 * 60_000, 3 * (long.h ?? 0))) {
+        // So also when many calls have gone by and the list has not moved: the user sees no progress.
+        if (ran > Math.max(10 * 60_000, 3 * (long.h ?? 0)) || (me.acts?.step === long.id && me.acts.n >= STILL && ran > 5 * 60_000)) {
           me.nudged = long.id
           r = { ...r, context: [...(r.context ?? []), longStep(long.text, Math.round(ran / 60_000))] }
         }

@@ -63,7 +63,9 @@ export function carryFor(old: string, id: string, path: string, count: number): 
 let turn: Promise<unknown> = Promise.resolve()
 /** Adds to the end, one after the other. Another panel may add at the same moment: it is written only on top of what was read. */
 function add($: any, path: string, piece: (old: string) => string): Promise<boolean> {
-  const mine = turn.then(async () => {
+  // One write that never comes back (its copy of the mod was replaced) must not hold up every later one: a write
+  // only lands on what was read, so going ahead loses nothing.
+  const mine = Promise.race([turn, Promise.resolve($.clock.sleep(5000)).catch(() => undefined)]).then(async () => {
     for (let i = 0; i < 12; i++) {
       if (i > 0) await $.clock.sleep(40 * i)
       const v = await $.fs.stat(path).then((s: any) => s.version as number, (err: unknown) => (/ENOENT|no such file|missing/i.test(String(err)) ? 0 : undefined))

@@ -700,7 +700,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         : top && top.ms === undefined ? `▸ Now: ${top.what}${b.doing ? ` · ${ticking(Math.max(0, m.now - b.doing.since))}` : ''}`
         : top ? `▸ Thinking after: ${top.what} (took ${ticking(top.ms!)})`
         : doing ? `▸ Now: ${doing}` : '▸ Thinking or writing'
-      const before = live && acts_.length > 1 ? `Before: ${acts_.slice(-4, -1).reverse().map(y => y.what).join(' · ')}` : undefined
+      const stuck = (b.acts?.n ?? 0) >= 40 && now ? `Step list behind: ${b.acts!.n} actions under this step. ` : ''
+      const before = live && acts_.length > 1 ? `${stuck}Before: ${acts_.slice(-4, -1).reverse().map(y => y.what).join(' · ')}` : undefined
       return lineOf({
         live, before,
         id: b.id, title: b.title, kind: s.kind, mood, pct: s.pct, big, small: small || more || '',
