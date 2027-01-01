@@ -26,6 +26,7 @@ test('the end of a job, another session’s message and a reminder are no demand
 })
 test('the orange box takes what you typed, and never its own line copied back', () => {
   expect(typedIn('  \u2502  \u2502 + Add : Type a demand or step for lanterns                         + Image  \u2502  \u2502')).toBe('')
+  expect(typedIn('| + Add : Type a demand or step for boB     + Image |')).toBe('')
   expect(typedIn('\u2502 \u2502 Make the title blue \u2502')).toBe('Make the title blue')
   for (const t of ['Make the title blue', 'Type a demand or step for the cook, then test it', 'a\n\n  b']) expect(typedIn(t)).toBe(t)
 })
