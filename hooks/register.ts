@@ -22,6 +22,7 @@ import { acted, apiFailed, costs, flip, forgetTerms, go as goNow, idleOver, isId
 import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
 import { newStream, streamed } from './stream'
+import { sigOf } from './sig'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
@@ -283,7 +284,7 @@ async function save($: any, isUrgent = true) {
   me.at = now
   me.isMid = turnId !== undefined
   me.app = `${VERSION}@${loadedAt}`
-  me.jobs = jobs.size > 0 ? [...jobs.values()].slice(0, 3).map(j => j.what.replace(/\s+/g, ' ').slice(0, 60)) : undefined
+  me.jobs = jobs.size > 0 ? [...jobs.values()].slice(0, 3).map(j => (j.name ?? j.what).replace(/\s+/g, ' ').slice(0, 60)) : undefined
   me.trail = trackJobs(me.trail, jobs, now)
   try {
     await put($, 's:' + me.id, me)
@@ -817,7 +818,7 @@ async function addLimits($: any, heard: Limit[]) {
     limits = merged((c?.value as Limit[] | undefined) ?? [], heard)
     if ((await put($, 'lim', limits, { ifVersion: c?.version ?? 0 }))?.isSet !== false) break
   }
-  $.ui.invalidate('ui.render')
+  await refresh($, await $.clock.now())
 }
 /** Asks the app for the figure it shows itself. One open panel does it for all, whichever comes first. */
 async function askLimits($: any, now: number) {
@@ -2365,7 +2366,7 @@ function noteJob(e: any, result: any) {
   const at = beatAt || loadedAt
   if (e.tool === 'TaskStop') jobs.delete(String(e.task_id ?? e.shell_id))
   else if (typeof id !== 'string') return
-  else if (e.tool === 'Bash' || e.tool === 'PowerShell') jobs.set(id, { kind: 'command', what: String(e.command ?? e.description).slice(0, 160), at })
+  else if (e.tool === 'Bash' || e.tool === 'PowerShell') jobs.set(id, { kind: 'command', what: String(e.command ?? e.description).slice(0, 160), ...(e.description ? { name: String(e.description).slice(0, 80) } : {}), at })
   else if (e.tool === 'Monitor') jobs.set(id, { kind: 'watch', what: String(e.description ?? e.command ?? 'a watch').slice(0, 160), at })
   else if (e.tool === 'Workflow') jobs.set(id, { kind: 'workflow', what: String(result.workflowName ?? result.summary ?? 'a workflow').slice(0, 160), at })
 }
@@ -2689,7 +2690,7 @@ async function readApp($: any) {
     await readAbout($, now)
   } finally {
     isAsking = false
-    $.ui.invalidate('ui.render')
+    await refresh($, await $.clock.now())
   }
 }
 /** An archived or deleted session leaves nothing here that could bring its card back. */
@@ -3346,11 +3347,11 @@ async function begin($: any, g: number) {
     const isSeen = seenAt === 1
     seenAt = 0
     if (isSeen) lookAt = t
-    const isDueNow = t - readAt >= (t < quickUntil || !isSlow ? 900 : t - lookAt < 6000 ? 4000 : 20_000)
+    const isDueNow = t - readAt >= (t < quickUntil || !isSlow ? 900 : t - lookAt < 9000 ? 4000 : 20_000)
     if (demoSince === 0 && (isDueNow || ((await keysIn($)) as string[]).some(k => k.startsWith('s:') && !known.has(k)))) await readBeats($)
     if (demoSince === 0 && t - limitsAt >= (isSlow ? 5000 : 0)) void ((limitsAt = t), askLimits($, t)).catch((err: unknown) => log($, 'limits: ' + String(err)))
     if (demoSince === 0 && t - askedAt > (t < quickUntil ? 1500 : 4000)) void readApp($).catch((err: unknown) => log($, String(err)))
-    $.ui.invalidate('ui.render')
+    await refresh($, t)
     // A short one crosses its line fast, so it is drawn more often.
     if (isQuick()) for (const ms of [250, 500, 750]) $.clock.after(ms, () => $.ui.invalidate('ui.render'))
   })
@@ -3360,6 +3361,47 @@ async function begin($: any, g: number) {
   $.clock.after(2000, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
   every(5000, () => void keepCurrent($).catch((err: unknown) => log($, 'update: ' + String(err))))
   $.clock.after(500, () => void readHistory($).catch(err => log($, 'history: ' + String(err))))
+}
+
+/** Where the panel was last drawn, what it looked like, and when the app last asked for it. */
+let site: { ui: any; cols: number; placement: any } | undefined
+let drawnSig = ''
+let hookAt = 0
+function compose($: any, now: number): any {
+  const { ui, cols, placement } = site!
+  // Its clock goes in steps of five seconds: bars and seconds that creep would make every drawing a new one.
+  const at = now < quickUntil || isQuick() ? now : Math.floor(now / 5000) * 5000
+  let tree: any = draw(ui, modelNow(at), cols, placement, actsFor($))
+  if (face) {
+    const mine = new Map<string, any>()
+    const walk = (x: any): void => { if (x?.props?.key !== undefined && x.props.onPress) mine.set(String(x.props.key), x.props.onPress); (Array.isArray(x?.children) ? x.children : Array.isArray(x?.props?.children) ? x.props.children : []).forEach(walk) }
+    walk(tree)
+    const own = actsFor($)
+    tree = hang(face.tree, ui, (key, f, args) => {
+      if (key === 'check') return own.check()
+      if (key === 'look-now') return own.lookNow()
+      if (key.startsWith('all-')) return own.all(key.slice(4))
+      if (isOwn(key) && mine.has(key)) return mine.get(key)(...args)
+      return touch($, key, f, args).catch((err: unknown) => log($, String(err)))
+    })
+  }
+  return tree
+}
+/**
+ * Every new drawing makes the app forget the buttons of the one before, and a press that is on its way then does
+ * nothing. So the panel is drawn anew only when something on it has changed, and every few seconds to learn
+ * whether it is still looked at.
+ */
+async function refresh($: any, now: number) {
+  if (site && demoSince === 0 && now >= quickUntil && now - hookAt < 5900) {
+    try {
+      await askFace($, now, site.cols, String(site.placement))
+      if (sigOf(compose($, now)) === drawnSig) return
+    } catch {
+      // drawn by the app's own call then
+    }
+  }
+  $.ui.invalidate('ui.render')
 }
 
 /** The folds that last, written once for several presses in a row. */
@@ -4064,27 +4106,18 @@ export const register: Register = (on: any) => {
     const now = await $.clock.now()
     const cols = e.props.bodyColumns ?? 50
     await askFace($, now, cols, String(e.props.placement)).catch((err: unknown) => log($, 'relay: ' + String(err)))
-    const ui = $.ui.resolve(e)
-    drawn = draw(ui, modelNow(now), cols, e.props.placement, actsFor($))
-    if (face) {
-      const mine = new Map<string, any>()
-      const walk = (x: any): void => { if (x?.props?.key !== undefined && x.props.onPress) mine.set(String(x.props.key), x.props.onPress); (Array.isArray(x?.children) ? x.children : Array.isArray(x?.props?.children) ? x.props.children : []).forEach(walk) }
-      walk(drawn)
-      const own = actsFor($)
-      drawn = hang(face.tree, ui, (key, f, args) => {
-        if (key === 'check') return own.check()
-        if (key === 'look-now') return own.lookNow()
-        if (key.startsWith('all-')) return own.all(key.slice(4))
-        if (isOwn(key) && mine.has(key)) return mine.get(key)(...args)
-        return touch($, key, f, args).catch((err: unknown) => log($, String(err)))
-      })
-    }
+    site = { ui: $.ui.resolve(e), cols, placement: e.props.placement }
+    drawn = compose($, now)
+    drawnSig = sigOf(drawn)
+    hookAt = now
     } catch (err) {
       if (drawn === undefined) throw err
     }
     // A drawing that lost cards for a moment is not shown: the panel would shrink, and the view would jump to the top.
     const kept = still(heldDraw, drawn, await $.clock.now(), `${open}|${archiving.size}|${sweeping ? 1 : 0}|${demoSince}|${e.props.bodyColumns ?? 50}|${undo?.at ?? 0}|${nav.pressedAt}|${nav.find}|${nav.findNo}|${JSON.stringify(moves.view)}|${moves.n}`)
     heldDraw = kept.held
+    // An older drawing stands for now: the new one is still to come.
+    if (kept.draw !== drawn) drawnSig = ''
     return kept.draw
   })
 }

@@ -110,7 +110,7 @@ test('the card says what the check of the handoff found', async () => {
   const result = (more: object) => place(w, at('a', '.check.json'), JSON.stringify({ at: w.now + 1000, pass: true, entries: 40, steps: 12, open: 5, missing: [], saved: true, ...more }))
   result({ at: w.now + 100_000 }); await panel.press('hand-a')
   let seen = 0
-  for (let i = 0; i < 90; i++) { await w.advance(1000); if ((await panel.text()).includes('Saved with all 40 messages and 12 steps, none missing')) seen++ }
+  for (let i = 0; i < 96; i++) { await w.advance(1000); if ((await panel.text()).includes('Saved with all 40 messages and 12 steps, none missing')) seen++ }
   expect(seen).toBeGreaterThan(40); expect(seen).toBeLessThan(75)
   expect(await panel.text()).not.toContain('Saved with all')
 })

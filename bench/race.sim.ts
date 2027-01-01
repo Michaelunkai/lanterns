@@ -76,7 +76,7 @@ test('it moves by itself between two steps, and stands still while paused or wai
   const { w, panel, a, id } = await begin()
   await todo(a, 1, NAMES); await w.advance(2000)
   const seen: number[] = []
-  for (let i = 0; i < 20; i++) { await w.advance(1000); seen.push((await look(w, panel, id))!.p) }
+  for (let i = 0; i < 8; i++) { await w.advance(5000); seen.push((await look(w, panel, id))!.p) }
   for (let i = 1; i < seen.length; i++) expect(seen[i]!).toBeGreaterThan(seen[i - 1]!)
   a.ask('Which one?'); await w.advance(3000)
   const still = (await look(w, panel, id))!.p; await w.advance(60_000)

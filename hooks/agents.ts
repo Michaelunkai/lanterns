@@ -214,7 +214,7 @@ async function listKids($: any, seat: CrewSeat, now: number) {
       ...(steps.length > 0 ? { done: steps.filter(s => s.status === 'done').length, of: steps.length } : {}),
     })
   }
-  for (const [id, j] of seat.jobs) if (!there.has(id)) set({ id, kind: 'job', name: nameOf(j.what), state: 'work', ...(j.at ? { since: j.at } : {}) })
+  for (const [id, j] of seat.jobs) if (!there.has(id)) set({ id, kind: 'job', name: nameOf(j.name ?? j.what), state: 'work', ...(j.at ? { since: j.at } : {}) })
   for (const [id, r] of k.rows) {
     if (!there.has(id) && isLiveKid(r.kid)) { const { doing: _, ...kid } = r.kid; k.rows.set(id, { kid: { ...kid, state: k.halted.has(id) ? 'stopped' : 'done' }, end: now }) }
     else if (r.end !== undefined && now - r.end > KEPT) { k.rows.delete(id); k.heard.delete(id); k.halted.delete(id) }
