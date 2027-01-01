@@ -225,7 +225,7 @@ test('names are a few clear words, never a cut prompt and never an id', () => {
   const T: [string, Kid['kind'], string][] = [
     ['Helper 3: panel layout', 'agent', 'Helper 3: panel layout'], ['You are helper 2 of 10 on the Lanterns mod. First read `F:\\a\\B.md` in full and obey it.', 'agent', 'Helper 2: Lanterns mod'],
     ['Please review the login code in /srv/app/login.ts and tell me what is wrong', 'agent', 'Review the login code'], ['# Task\nFind every place that reads the settings', 'agent', 'Find every place that reads'],
-    ['local_0ab0c1f2-38c4-412b-a62d-db4c4cd82bad', 'agent', 'Helper'], ['a1b2c3d4e5f6a7b8c9', 'run', 'Helper run'], ['', 'job', 'Background job'],
+    ['local_00000000-0000-4000-8000-000000000001', 'agent', 'Helper'], ['a1b2c3d4e5f6a7b8c9', 'run', 'Helper run'], ['', 'job', 'Background job'],
     ['cd /f/app && npm run build -- --prod > out.log 2>&1', 'job', 'npm run build -- --prod'], ['"C:\\Program Files\\nodejs\\node.exe" F:/a/b/watch.mjs', 'job', 'node.exe watch.mjs'],
   ]
   for (const [raw, kind, name] of T) expect(kidName(raw, kind)).toBe(name)
