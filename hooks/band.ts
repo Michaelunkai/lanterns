@@ -9,7 +9,7 @@ import { kidsOf, rootsOf } from './groups'
 import { percentOf, inWords } from './percent'
 import { STALE } from './roster'
 import { tally, whereOf } from './stepsview'
-import { aheadOf, bar, BOXED, GOLD } from './term'
+import { aheadOf, bar, BOXED, GOLD, orangeBox } from './term'
 import { agree, assign, INK, moodOf, pressOf, type Acts, type Model } from './view'
 import { brief, clock } from './words'
 
@@ -49,7 +49,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
   // With room for it, a second row says what it does this moment and what is left.
   const isTold = (height ?? 40) >= 26 && list.length * 2 + 1 <= most
   // What is left of the room goes to the steps of the first one at work: what was done last, what is under way, what comes.
-  const room = Math.max(0, Math.min((height ?? 40) >= 40 ? 7 : (height ?? 40) >= 26 ? 3 : 0, most - 2 - list.length * (isTold ? 2 : 1)))
+  const room = Math.max(0, Math.min((height ?? 40) >= 40 ? 7 : (height ?? 40) >= 26 ? 3 : 0, most - 4 - list.length * (isTold ? 2 : 1)))
   const spare = room
   const main = list.find(x => x.mood === 'work' || x.mood === 'plain' || x.mood === 'ask') ?? list[0]!
   // Its sub-agents at work come before its steps, each with what it does right now.
@@ -63,7 +63,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
     return live.slice(from, from + spare).map((s, k) => row([fixed(T(BOXED[s.status]!, { color: s.status === 'done' ? c.ok : s.status === 'now' ? c.text : c.faint, weight: 'bold' })), grow(T(`${from + k + 1}. ${s.text}`, { color: s.status === 'done' ? c.ok : s.status === 'now' ? c.text : c.soft, weight: s.status === 'now' ? 'bold' : 'regular' }))], { key: `band-step-${s.id}`, paddingLeft: 2 }))
   }
   const last_ = m.demands.get(main.b.id) ?? []
-  const field = (height ?? 40) >= 22 && most >= list.length + 3 && ui.Box({ key: 'band-add', flexDirection: 'row', children: [ui.Input({ key: `band-add-${main.b.id}-${last_.length ? last_[last_.length - 1]!.id : 0}`, label: '+', placeholder: `Add a step to ${main.b.title.slice(0, 40)}`, submitLabel: 'Add', onSubmit: (text: string) => { if (text.trim()) acts.add(main.b, text) } })] })
+  const field = (height ?? 40) >= 22 && most >= list.length + 5 && orangeBox({ Box: ui.Box, T, isTerm: true, isShort: isTiny }, m.look, 'band-add', ui.Input({ key: `band-add-${main.b.id}-${last_.length ? last_[last_.length - 1]!.id : 0}`, label: '', placeholder: `Type a demand or step for ${main.b.title.slice(0, 40)}. It keeps working.`, submitLabel: 'Add', onSubmit: (text: string) => { if (text.trim()) acts.add(main.b, text) } }))
   const told = (x: (typeof all)[number]) => {
     if (!isTold || x.mood === 'rest' || x.mood === 'done') return undefined
     const does = x.mood === 'ask' ? x.b.ask ?? 'Waits for your answer' : x.mood === 'hold' ? 'Nothing runs until you resume' : x.b.doing ? x.b.doing.what : 'Thinking or writing'

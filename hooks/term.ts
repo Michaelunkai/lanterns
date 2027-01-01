@@ -215,3 +215,14 @@ export function stepList(id: string, list: StepLine[], color: string, isWhole: b
   })
   return [gone > 0 && T(`${gone} earlier steps done`, { color: c.ok }), ...rows, late > 0 && T(`and ${late} more`, { color: c.faint })].filter(Boolean)
 }
+
+/** The orange of the box that takes new demands: nothing else on the panel has it. */
+export const ORANGE = { dark: { line: '#FF8A1F', back: '#3B220C', text: '#FFB066' }, light: { line: '#D96500', back: '#FFE8D1', text: '#9A4700' } }
+/** A field in an orange box, the same on every card, line and strip. */
+export function orangeBox({ Box, T, isTerm, isShort }: { Box: any; T: any; isTerm: boolean; isShort?: boolean }, look: 'dark' | 'light', key: string, field: any): any {
+  const o = ORANGE[look]
+  return Box({ key, flexDirection: 'row', alignItems: isTerm ? undefined : 'center', columnGap: isTerm ? 1 : 'sm', backgroundColor: o.back, borderStyle: 'round', borderColor: o.line, paddingX: isTerm ? 1 : 'sm', ...(isTerm ? {} : { paddingY: 'xs' }), children: [
+    Box({ flexShrink: 0, children: [T(isShort ? '+' : '+ Add', { color: o.line, weight: 'bold' })] }),
+    Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [field] }),
+  ] })
+}

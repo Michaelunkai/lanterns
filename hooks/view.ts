@@ -14,7 +14,7 @@ import { sumLine } from './ledger'
 import { percentOf } from './percent'
 import { quickBox } from './quick'
 import { race } from './race'
-import { aheadOf, barOf, GOLD, MOST_ROWS, SIGN, stepList, sprite, stepBar, termRace } from './term'
+import { aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar, termRace } from './term'
 import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
 import { lineOf, MANY, shareOf } from './rows'
@@ -668,7 +668,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       ]
     }
     /** A field that is always there, right under the steps. */
-    const addField = (last: string) => Box({ key: `field-${b.id}`, flexDirection: 'row', backgroundColor: c.lift, paddingX: 1, children: [Input({ key: `add-${b.id}-${last}`, label: '+', placeholder: `Add a step to ${b.title.slice(0, 40)}: click, type, press Enter`, submitLabel: 'Add', onSubmit: (text: string) => acts.add(b, text) })] })
+    // On every session, always in sight: what you type here goes to it beside its work, which is not stopped.
+    const addBox = (rows = 1) => orangeBox({ Box, T: N, isTerm, isShort: isNarrow }, m.look, `field-${b.id}`, Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '', placeholder: isTerm || !isNarrow ? `Type a demand or step for ${b.title.slice(0, 40)}, then Enter. It keeps working.` : 'Type a demand or step', submitLabel: 'Add', ...(rows > 1 ? { rows } : {}), onSubmit: (text: string) => { if (text.trim()) acts.add(b, text) } }))
     /** Closed: the step under way and the next three. Opened: all of them, in their groups, around the one under way. */
     const list = () => {
       const chapters = chaptersOf(b.steps)
@@ -754,7 +755,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     }
     /** The steps on the left, what it writes and does on the right. On a narrow panel one above the other. */
     const work = () => {
-      if (isTerm) return [live(false), col([isOpen && tools(), ...everyStep(), addField(mine.length ? mine[mine.length - 1]!.id : '0')], { key: `steps-${b.id}` })]
+      if (isTerm) return [live(false), col([isOpen && tools(), ...everyStep()], { key: `steps-${b.id}` })]
       const hasList = added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.length > 0)
       const l = hasList ? roomy(`steps-${b.id}-${isOpen}-${view}-${nav.pressedAt}`, col([isOpen && tools(), ...list()], { key: `steps-${b.id}`, rowGap: 'xs' }), 2 * (letter + 8)) : undefined
       const r = live(isSplit && hasList)
@@ -863,7 +864,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           row([pill(`resave-${b.id}`, 'Try again', () => acts.add(b, x.text)), pill(`copy-${b.id}`, 'Copy', () => acts.copy(x.text)), pill(`forget-${b.id}`, 'Remove', () => acts.keep(x.text))]),
         ], { rowGap: 'xs' })),
         // A new key after each one empties the field without touching what you are typing meanwhile.
-        !isTerm && col([Input({ key: `add-${b.id}-${mine.length ? mine[mine.length - 1]!.id : 0}`, label: '+', placeholder: 'Add a demand', submitLabel: 'Add', ...(isOpen ? { rows: 2 } : {}), onSubmit: (text: string) => acts.add(b, text) })], { alignItems: 'stretch' }),
+        !isTerm && addBox(isOpen ? 2 : 1),
       ], { rowGap: 'xs' })
     }
     // Going on and restarting, where only you can say so.
@@ -906,7 +907,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${stepLine || where.word}` : stepLine || where.word, marks, latest: latest!, latestTone, ...(isTerm ? { ahead: aheadOf(b.steps, added.length) } : {}),
         press: () => acts.toggle(b.id),
       }, [archive, handoff, toggle], { ui, T: N, L, c, look: m.look, columns, letter, canSvg, share })
-      const below = [...wanting.map(ask), ...told, extra, ...(isTerm ? [Box({ key: `every-${b.id}`, flexDirection: 'column', paddingLeft: 2, children: [...everyStep(), addField(mine.length ? mine[mine.length - 1]!.id : '0')] })] : [])].filter(Boolean)
+      const below = [...wanting.map(ask), addBox(), ...told, extra, ...(isTerm ? [Box({ key: `every-${b.id}`, flexDirection: 'column', paddingLeft: 2, children: everyStep() })] : [])].filter(Boolean)
       return below.length > 0 ? Box({ key: `low-${b.id}`, flexDirection: 'column', rowGap: 'xs', children: [lined, ...below] }) : lined
     }
     return Box({
@@ -917,7 +918,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         // Opened, each mark says its step under the pointer.
         isOpen && marks.length > 0 && canSvg && Box({ key: `strip-${b.id}`, flexDirection: 'column', children: [Svg({ source: strip(marks, color, m.look, inner - 8, isDrawn ? 22 : 14, [...b.steps.filter(x => x.status !== 'skip').map(x => x.text), ...added.map(x => x.text)]), alt: `${s.done} of ${s.total + added.length} steps done`, height: isDrawn ? 22 : 14, isInteractive: true })] }),
         ...wanting.map(ask),
-        ...(isTerm ? [goldLine(), buttons()] : []),
+        ...(isTerm ? [goldLine(), buttons(), addBox()] : []),
         ...told,
         isTerm && extra,
         ...work(),
