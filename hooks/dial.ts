@@ -18,7 +18,7 @@ export function menu(ui: any, pill: (key: string, label: string, onPress: () => 
   const on = d.options.find(o => o.value === d.value)?.label ?? '', choices = d.options.filter(o => o.value !== '')
   if (choices.length === 0) return Box({ key, flexShrink: 0, children: [plain(on)] })
   const wide = Math.max(...choices.map(o => o.label.length))
-  return Box({ key, flexDirection: 'column', alignItems: 'flex-start', flexShrink: 0, children: [
+  return Box({ key, flexDirection: 'column', flexGrow: 1, minWidth: 0, children: [
     pill(`dd-${key}`, `${on} ${isOpen ? '▴' : '▾'}`, flip, isOpen),
     ...(isOpen ? [Box({ key: `menu-${key}`, flexDirection: 'column', borderStyle: 'round', borderColor: edge, ...(ui.isTerminal ? {} : { paddingX: 'xs', paddingY: 'xs', rowGap: 'xs' }), children: choices.map(o => pill(`${key}=${o.value}`, ui.isTerminal ? `${o.value === d.value ? '✓' : ' '} ${o.label.padEnd(wide)}` : `${o.value === d.value ? '✓ ' : ''}${o.label}`, () => { flip(); if (o.value !== d.value) onSelect(o.value) }, o.value === d.value)) })] : []),
   ] })

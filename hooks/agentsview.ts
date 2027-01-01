@@ -43,7 +43,7 @@ type Model = { all?: Crew; own: Map<string, Crew> }
 /** `b`: the card's session, or unset for the one on top. `kit`: the building blocks and colours of view.ts. */
 export function crewBar(m: Model | undefined, b: Beat | undefined, list: Beat[], press: ((b: Beat | undefined, list: Beat[], p: CrewPress) => void) | undefined, kit: any, kids: Kid[] = []): any {
   if (!m || !press) return undefined
-  const { Box, Button, Svg, L, row, c, look, now, stale, isNarrow, letter, isTerm, isLane, T } = kit
+  const { Box, Button, Svg, L, row, c, look, now, stale, isNarrow, letter, isTerm, isLane, T, lane } = kit
   const s = crewSays(b, list, m.all, m.own, now, stale)
   const id = b?.id ?? ALL
   const who = b ? `of ${b.title}` : 'in every session'
@@ -52,7 +52,19 @@ export function crewBar(m: Model | undefined, b: Beat | undefined, list: Beat[],
     Button({ key: `crew-${k}-${id}`, label, plain: true, onPress: onPress ?? (() => {}), children: [Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: edge, paddingX: 'md', paddingY: 'xs', children: [L(text, { mid: true, color: onPress ? color : c.faint, size: 'body', weight: 'bold' })] })] })
   const isOn = s.isOn
   const hot = LIVE_RED[look as 'dark' | 'light']
-  const bar = row([
+  // In a terminal: in the same columns as every other button, the number in one of them.
+  const inMiddle = (text: string, color: string) => Box({ flexDirection: 'row', justifyContent: 'center', flexGrow: 1, children: [T(text, { color, weight: 'bold' })] })
+  const grid = () => Box({ key: `crew-${id}`, flexDirection: 'column', children: [
+    lane('Sub-agents', [
+      key('less', `One sub-agent fewer ${who}`, isTerm ? 'One less' : '−  One less', () => press(b, list, { by: s.n > 0 ? -1 : 0 }), s.n > 0 ? c.text : c.faint),
+      inMiddle(s.n > 0 ? `${s.n} at once` : 'None', s.n > 0 ? tone : c.soft),
+      key('more', `One sub-agent more ${who}`, isTerm ? 'One more' : '+  One more', () => press(b, list, { by: 1 })),
+      key('five', `Five sub-agents more ${who}`, isTerm ? 'Five more' : '»  Five more', () => press(b, list, { by: 5 })),
+    ], 4),
+    isOn && lane('', [key('stop', `Stop all sub-agents ${who}`, 'Stop agents', () => press(b, list, { isStop: true }), red, red), Box({ key: `crew-live-${id}`, paddingLeft: isTerm ? 1 : 'xs', children: [T(`● ${liveWords(s.live)}`, { color: hot, weight: 'bold' })] })], 2),
+    s.words !== '' && s.words !== 'None' && (!isTerm || !isOn || s.isStopping) && Box({ ...(isTerm ? { paddingLeft: LANE } : {}), children: [T(s.words, { color: s.isStopping ? c.ask : c.soft })] }),
+  ].filter(Boolean) })
+  const bar = lane ? grid() : row([
     isTerm ? Box({ width: LANE, flexShrink: 0, children: [T('Sub-agents', { color: c.soft })] }) : isLane ? undefined : row([Svg && Svg({ source: icon(isOn ? tone : c.faint, letter), alt: '', width: letter, height: letter }), L(b ? 'Sub-agents' : 'Sub-agents, all sessions', { color: c.text, size: 'footnote', weight: 'semibold' })], { flexShrink: 0 }),
     row([
       key('less', `One sub-agent fewer ${who}`, '−', () => press(b, list, { by: s.n > 0 ? -1 : 0 }), s.n > 0 ? c.text : c.faint),

@@ -5,7 +5,7 @@ import { band, rowsFor } from '../hooks/band'
 import { easel } from '../hooks/relay'
 import { roster, type Row, type World } from '../hooks/roster'
 import { typedSteps } from '../hooks/demand'
-import { aheadOf, bar, sprite, stepBar, terminalUi, termRace, toneOf } from '../hooks/term'
+import { aheadOf, bar, sprite, stepBar, terminalUi, termRace, tileOf } from '../hooks/term'
 import { draw } from '../hooks/view'
 import { model, NOW } from './drawn'
 
@@ -215,7 +215,7 @@ test('what you type is cut into steps, a few words, a command or a question is n
   for (const t of ['yes', 'go on please', '/handoff now and then', 'what is the size of it?']) expect(typedSteps(t)).toEqual([])
 })
 test('each button on top has a look no other has', () => {
-  const looks = ['all', 'resume-all', 'all-handall', 'all-alloff', 'sweep', 'clean', 'look', 'mv-start', 'mv-many', 'mv-sort', 'crew-more-all', 'crew-five-all', 'crew-less-all', 'crew-stop-all'].map(k => JSON.stringify(toneOf(k)))
+  const looks = ['all', 'resume-all', 'all-handall', 'all-alloff', 'sweep', 'clean', 'mv-start', 'mv-many', 'mv-sort', 'crew-more-all', 'crew-five-all', 'crew-less-all', 'crew-stop-all'].map(k => JSON.stringify(tileOf(k)))
   expect(looks.every(x => x !== undefined)).toBe(true)
   expect(new Set(looks).size).toBe(looks.length)
 })
@@ -224,4 +224,21 @@ test('every working session has its gold line with the time to its next step, an
   expect(gold.length).toBe(5)
   expect(gold.filter(x => /(to step \d+|to the end|finishing|timing it)$/.test(textOf(x))).length).toBeGreaterThanOrEqual(3)
   for (const [a, b] of [['all', 'pause-none'], ['resume-all', 'resume-none']]) expect(buttons(tree).some(k => k === a || k === b)).toBe(true)
+})
+test('in a terminal all buttons stand in the same columns, on top and on a card, at every width, and no two kinds share sign and colour', () => {
+  const kinds = ['all', 'resume-all', 'all-handall', 'all-alloff', 'sweep', 'clean', 'dd-all-model', 'dd-all-effort', 'crew-less-x', 'crew-more-x', 'crew-five-x', 'crew-stop-x', 'mv-show-every', 'mv-show-need', 'mv-show-work', 'mv-show-held', 'mv-start', 'mv-many', 'mv-sort', 'go-x', 'copy-said-x', 'mv-more-x'].map(k => tileOf(k)!)
+  expect(new Set(kinds.map(k => k.sign)).size).toBe(kinds.length); expect(new Set(kinds.map(k => k.sign + k.hue)).size).toBe(kinds.length)
+  for (const columns of [60, 74, 84, 90, 130, 200]) {
+    const tree = draw(terminalUi(easel().ui), model(3), columns, 'dock', acts)
+    // Every row of cells: where each begins and ends, counted from the first.
+    const rows = all(tree).filter(x => x.t === 'Box' && x.p.flexDirection === 'row' && x.p.columnGap === 1 && Array.isArray(x.c) && x.c.length > 0 && x.c.every((y: any) => y?.t === 'Box' && typeof y.p.width === 'number' && y.p.flexDirection === 'column'))
+    expect([columns, rows.length > 8]).toEqual([columns, true])
+    const cuts = new Map<number, Set<number>>()
+    for (const r of rows) { let at = 0; const own: number[] = []; for (const y of r.c) { own.push(at); at += y.p.width + 1 } for (const o of own) cuts.set(r.c[0].p.width, (cuts.get(r.c[0].p.width) ?? new Set()).add(o)) }
+    const widths = [...cuts.keys()].sort((a, b) => a - b); for (const w of widths.slice(1)) expect([columns, [...cuts.get(w)!].every(o => o % (widths[0]! + 1) === 0)]).toEqual([columns, true])
+  }
+})
+test('a paused card offers Resume with the sign and colour of Resume all, and Pause keeps its own', () => {
+  const { ui } = easel(), u = terminalUi(ui), face = (key: string, text: string) => textOf(u.Button({ key, label: text, plain: true, onPress: () => 0, children: [u.Box({ flexDirection: 'row', justifyContent: 'center', borderStyle: 'round', children: [u.Text({ children: ['║'] }), u.Text({ children: [text] })] })] }))
+  expect(face('hold-a', 'Pause')).toContain('║'); expect(face('hold-a', 'Resume')).toContain('►'); expect(face('hold-a', 'Resume')).not.toContain('║'); expect(face('hold-a', 'Resuming…')).toContain('►'); expect(face('all', 'Resume all 3')).toContain('►')
 })

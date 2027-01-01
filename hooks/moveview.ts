@@ -3,7 +3,7 @@ import type { Beat } from './beat'
 import type { Mood } from './figures'
 import { aimed, isShown, SHOWS, SORTS, stepKey, troubleOf, type Move, type Moves } from './moves'
 
-type Kit = { ui: any; T: (text: string, p?: Record<string, unknown>) => any; row: (c: any[], p?: any) => any; col: (c: any[], p?: any) => any; pill: (key: string, label: string, onPress: () => void, isMain?: boolean, more?: Record<string, unknown>) => any; c: Record<string, string>; /** A row of buttons with its name before it. */ lane?: (name: string, buttons: any[]) => any }
+type Kit = { ui: any; /** A terminal so narrow that a quarter of it holds ten letters. */ isShort?: boolean; T: (text: string, p?: Record<string, unknown>) => any; row: (c: any[], p?: any) => any; col: (c: any[], p?: any) => any; pill: (key: string, label: string, onPress: () => void, isMain?: boolean, more?: Record<string, unknown>) => any; c: Record<string, string>; /** A row of buttons with its name before it. */ lane?: (name: string, buttons: any[]) => any }
 type Act = (p: Move) => void
 
 const wrap = { flexWrap: 'wrap', columnGap: 'xs', rowGap: 'xs' }
@@ -30,16 +30,15 @@ export function topRow(k: Kit, m: Moves, list: { b: Beat; mood: Mood }[], hidden
   const keys: Record<string, string> = { every: 'a', need: 'n', work: 'w', held: 'p' }
   const last = newest(m)
   // With names before the rows: which are shown, and apart from that what you can start.
-  const rowsOf = (all: any[]) => (k.lane ? [k.lane('Show', all.slice(0, list.length > 1 ? SHOWS.length : 0)), k.lane('Sessions', all.slice(list.length > 1 ? SHOWS.length : 0))] : [row(all, wrap)])
+  const rowsOf = (all: any[]) => (k.lane ? [k.lane('Show', all.slice(0, list.length > 1 ? SHOWS.length : 0), 4), k.lane('Order', list.length > 1 ? [all[SHOWS.length]] : [], 2), k.lane('Sessions', all.slice(list.length > 1 ? SHOWS.length + 1 : 0), 2)] : [row(all, wrap)])
   const kept = m.said.get('start')?.kept, unsent = m.said.get('many')?.kept
   return col([
     ...rowsOf([
-      ...(list.length > 1 ? SHOWS.map(([show, name]) => pill(`mv-show-${show}`, `${name} ${n(show)}`, () => act({ do: 'show', show }), m.view.show === show, { hotkey: keys[show] })) : []),
-      list.length > 1 && pill('mv-sort', `Order: ${SORTS[at]![1].toLowerCase()}`, () => act({ do: 'sort', sort: next }), false, { hotkey: 'o' }),
+      ...(list.length > 1 ? SHOWS.map(([show, name]) => pill(`mv-show-${show}`, `${k.isShort && show === 'need' ? 'Needs' : name} ${n(show)}`, () => act({ do: 'show', show }), m.view.show === show, { hotkey: keys[show] })) : []),
+      list.length > 1 && pill('mv-sort', k.lane ? SORTS[at]![1] : `Order: ${SORTS[at]![1].toLowerCase()}`, () => act({ do: 'sort', sort: next }), false, { hotkey: 'o' }),
       list.length > 1 && pill('mv-many', 'Tell several', () => act({ do: 'box', box: 'many' }), m.box === 'many', { hotkey: 't' }),
       pill('mv-start', 'New session', () => act({ do: 'box', box: 'start' }), m.box === 'start', { hotkey: 's' }),
     ].filter(Boolean)),
-    m.box !== '' && T('On the keyboard, once you have clicked the panel: Tab goes from button to button and Enter presses. A all, N needs you, W working, P paused, O order, T tell several, S new session, U undo.', { size: 'caption', color: c.faint }),
     hidden > 0 && T(`${hidden} not shown: you chose "${SHOWS.find(([s]) => s === m.view.show)![1]}". One that needs you always shows.`, { size: 'caption', color: c.faint }),
     saidLine(k, m, '', act, last === ''),
     m.box === 'many' && boxed(k, [

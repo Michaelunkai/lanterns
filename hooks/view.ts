@@ -15,7 +15,7 @@ import { sumLine } from './ledger'
 import { percentOf } from './percent'
 import type { Pic } from './pictures'
 import { race } from './race'
-import { LANE, lane, longestFor, PURPLE, purpleBox, aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar } from './term'
+import { inHue, LANE, lane, longestFor, tileOf, PURPLE, purpleBox, aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar } from './term'
 import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
 import { lineOf, MANY, shareOf } from './rows'
@@ -240,7 +240,8 @@ function sansPolls(b: Beat): Beat {
 }
 export function draw(ui: any, m: Model, columns: number, placement: string, acts: Acts): any {
   m = { ...m, beats: m.beats.map(sansPolls) }
-  const { Text, Button, Svg, Input, Select } = ui
+  const { Text, Svg, Input, Select } = ui
+  const Button = ui.isTerminal ? ui.Button : (p: any) => ui.Button(inHue(p, m.look, INK[m.look].lift!))
   // The app refuses a whole panel for one prop it does not know, and the panel then stays empty. So a Box
   // only ever gets the props the app takes; anything else is left out here.
   const Box = (p: Record<string, unknown>) => { const q: Record<string, unknown> = {}; for (const k of Object.keys(p)) if (BOX.has(k)) q[k] = p[k]; return ui.Box(q) }
@@ -276,10 +277,12 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     if (cut === 0) return false
     return (x || left > 0) && Box({ key: 'room-' + key, flexDirection: 'column', ...(cut ? { height: cut / ROW, overflow: 'hidden' } : {}), children: [x, empty(left)].filter(Boolean) })
   }
+  /** The sign of a button in the app: the very one it has in a terminal. */
+  const signOf = (key: string) => (isTerm ? undefined : tileOf(key))
   const pill = (key: string, label: string, onPress: () => void, isMain = false, more: Record<string, unknown> = {}) =>
     Button({
-      key, label, plain: true, onPress, ...more,
-      children: [Box({ flexDirection: 'row', justifyContent: 'center', backgroundColor: isMain ? c.ask : c.lift, borderStyle: 'round', borderColor: isMain ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [press_(label, isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : c.text, isMain ? 'bold' : 'medium')] })],
+      key, label, plain: true, onPress, ...(isTerm ? { isOn: isMain } : {}), ...more,
+      children: [Box({ flexDirection: 'row', justifyContent: 'center', backgroundColor: isMain ? c.ask : c.lift, borderStyle: 'round', borderColor: isMain ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', ...(signOf(key) ? { columnGap: 'sm' } : {}), children: [signOf(key) && press_(signOf(key)!.sign, isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : m.look === 'dark' ? signOf(key)!.hue : signOf(key)!.l, 'bold'), press_(signOf(key)?.name && columns >= 100 ? `${signOf(key)!.name}  ${label}` : label, isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : c.text, isMain ? 'bold' : 'medium')].filter(Boolean) })],
     })
 
   const kinds = assign(m.beats)
@@ -412,7 +415,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
 
   const wideBox = (key: string, label: string, text: string, press: (() => void) | undefined) =>
     Button({ key, label, plain: true, onPress: press ?? (() => {}), children: [
-      Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [isTerm && N(SIGN.box!, { color: press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint }), canSvg && Svg({ source: glyph('box', press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint), alt: '', width: mark, height: mark }), press_(text, press ? c.text : c.faint, 'semibold')].filter(Boolean) }),
+      Box({ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: isDrawn ? 'sm' : 'xs', children: [isTerm && N(SIGN.box!, { color: press ? (m.look === 'dark' ? '#FFB08A' : '#A8481C') : c.faint }), canSvg && Svg({ source: glyph(key === 'clean' ? 'check' : 'box', !press ? c.faint : m.look === 'dark' ? tileOf(key)!.hue : tileOf(key)!.l), alt: '', width: mark, height: mark }), press_(text, press ? c.text : c.faint, 'semibold')].filter(Boolean) }),
     ] })
 
   /** What ends work takes two presses on the same button: a stray click, or a row that moved under the pointer, stops nothing. */
@@ -428,13 +431,21 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     })] })
   }
   // ---- model and effort ----
+  const cellOf = (x: any, width: string) => x && Box({ flexGrow: 1, flexShrink: 1, width, minWidth: 0, flexDirection: 'column', children: [x] })
+  /** In the app: a row with its name before it, as in a terminal. `cols`: so many equal columns. */
+  const appLane = (name: string, cells: any[], most = 0) => {
+    // In a slim panel four would lose their words: they stand two by two, under the others all the same.
+    const l = cells.filter(Boolean), cols = most === 4 && columns < 100 ? 2 : most
+    const named = T(name, { size: 'footnote', color: c.soft, weight: 'semibold' })
+    const body = Box({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 'sm', rowGap: 'xs', ...(isNarrow ? {} : { flexGrow: 1, flexShrink: 1, minWidth: 0 }), children: cols ? [...l, ...Array.from({ length: Math.max(0, cols - l.length) }, () => Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, width: `${Math.floor(92 / cols)}%` }))].map((x, i) => (i < l.length ? cellOf(x, `${Math.floor(92 / cols)}%`) : x)) : l })
+    return l.length > 0 && (isNarrow ? col([named, body], { key: `lane-${name}`, rowGap: 'xs' }) : Box({ key: `lane-${name}`, flexDirection: 'row', alignItems: 'center', columnGap: 'sm', children: [Box({ width: LANE + 2, flexShrink: 0, children: [named] }), body] }))
+  }
   /** Rows of buttons with a name before each, in a terminal: the same places on the panel and on every card. */
   const laneIn = (width: number) => (name: string, buttons: any[], cell = 0) => lane({ Box, T: N, c, columns: width }, name, buttons, cell)
   const pick = (key: string, options: { value: string; label: string }[], value: string, onSelect: (v: string) => void) => menu(ui, pill, key, { options, value }, nav.menu === key, () => acts.menu(key), onSelect, t => T(t, { size: 'footnote', color: c.faint }), c.line)
   /** Model and effort side by side, each a dropdown with its name before it. In a narrow panel one under the other. */
   const engineRow = (width: number, model: any, effort: any) => {
-    const named = (name: string, x: any, room?: number) => Box({ flexDirection: 'row', columnGap: isTerm ? 0 : 'sm', alignItems: isTerm ? undefined : 'flex-start', flexShrink: 0, ...(room ? { width: room } : {}), children: [Box({ width: isTerm ? LANE : LANE + 2, flexShrink: 0, ...(isTerm ? {} : { paddingY: 'xs' }), children: [isTerm ? N(name, { color: c.soft }) : T(name, { size: 'footnote', color: c.soft, weight: 'semibold' })] }), x] })
-    return width < 58 ? col([named('Model', model), named('Effort', effort)], { rowGap: isTerm ? 0 : 'xs' }) : Box({ flexDirection: 'row', columnGap: isTerm ? 0 : 'md', alignItems: 'flex-start', children: [named('Model', model, isTerm ? LANE + 27 : LANE + 24), named('Effort', effort)] })
+    return isTerm ? laneIn(width)('Runs on', [model, effort], 2) : appLane('Runs on', [model, effort], 2)
   }
   const alive = everyone.map(s => s.b)
   const wants = (b: Beat, what: 'model' | 'effort') => (b.want?.no ? undefined : b.want?.[what]) ?? b[what]
@@ -469,7 +480,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     return [`${name}: ${on} ${on === 1 ? 'session is' : 'sessions are'} on it`, wait ? `${wait} from the next step, answer or Resume` : '', bad.length ? `${bad.length} not changed (${[...new Set(bad)].slice(0, 2).join('; ')})` : ''].filter(Boolean).join(', ')
   }
   const engines = canPick && alive.length > 0 && col([
-    engineRow(columns - 6, allPick('model'), allPick('effort')),
+    engineRow(columns - 7, allPick('model'), allPick('effort')),
     changed() && T(changed()!, { size: 'caption', color: c.faint }),
   ], { rowGap: 'xs' })
   const said = (m.note || m.undo) && row([
@@ -514,7 +525,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
 
   /** In a terminal those at work stand right under the control, so the list further down leaves them out. */
   const atTop = (s: Seen | undefined): Kid[] => (isTerm && s && m.crew && acts.crew ? atWork(s.b, s.kids, m.now - s.b.at > STALE) : [])
-  const crew = (b?: Beat) => crewBar(m.crew, b, seen.map(s => s.b), acts.crew, { isLane: !b && !isTerm, Box, Button, Svg: canSvg ? Svg : undefined, L, row: isTerm ? (l: any[], { borderStyle: _s, borderColor: _c, backgroundColor: _b, paddingX: _x, paddingY: _y, ...p }: any = {}) => row(l, p) : row, c, look: m.look, now: m.now, stale: STALE, isNarrow, letter: isDrawn ? letter : 18, isTerm, T: N }, b && atTop(seen.find(s => s.b.id === b.id)))
+  const crew = (b?: Beat, width = columns - 7) => crewBar(m.crew, b, seen.map(s => s.b), acts.crew, { lane: isTerm ? laneIn(width) : appLane, isLane: !b && !isTerm, Box, Button, Svg: canSvg ? Svg : undefined, L, row: isTerm ? (l: any[], { borderStyle: _s, borderColor: _c, backgroundColor: _b, paddingX: _x, paddingY: _y, ...p }: any = {}) => row(l, p) : row, c, look: m.look, now: m.now, stale: STALE, isNarrow, letter: isDrawn ? letter : 18, isTerm, T: N }, b && atTop(seen.find(s => s.b.id === b.id)))
 
   // The app draws no panel of more than 20,000 parts. Far below that, open cards go back to the steps around the present one.
   const usual = everyone.reduce((n, s) => n + (nav.cards.has(s.b.id) ? s.b.steps.length : 0), 0) > 1000 ? 'near' : 'all'
@@ -857,7 +868,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const when = isHeld ? 'once you resume' : isAsk ? 'once you answer' : mood === 'plain' ? 'from its next reply' : b.ver === undefined ? 'from its next reply' : 'from its next step'
       const wait = [isLate.model ? modelLabel(w!.model) : '', isLate.effort ? `${levelName(w!.effort)} effort` : ''].filter(Boolean).join(' and ')
       return col([
-        canPick && engineRow(cols - 6,
+        canPick && engineRow(cols - 8,
           pick(`model-${b.id}`, mc.options, mc.value, v => { if (v !== '') acts.change([b], 'model', v, false) }),
           pick(`effort-${b.id}`, ec.options, ec.value, v => { if (v !== '') acts.change([b], 'effort', v, false) })),
         !canPick && T([modelLabel(b.model) || 'Model unknown', b.effort ? `${levelName(b.effort)} effort` : ''].filter(Boolean).join(' · '), { size: 'caption', color: c.faint }),
@@ -953,10 +964,11 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const visit = !isSelf && m.canOpen && pill(`go-${b.id}`, isMine ? 'Answer it' : isMany && !isOpen && !isTerm ? 'Open' : 'Open session', () => acts.jump(b), isMine)
     const under = roots.has(b.id)
     /** In a terminal: everything you can do with this session, in three or four rows that stand in the same place on every card. */
+    const keys: any[] = isTerm ? toolRow({ ...kitT, row: (l: any[]) => l.filter(Boolean) }, m.moves, b, visit, acts.move) : []
     const buttons = () => col([
-      laneIn(cols - 6)('Run', [toggle, handoff, archive], 18),
-      laneIn(cols - 6)('Open', toolRow({ ...kitT, row: (l: any[]) => l }, m.moves, b, visit, acts.move), 18),
-      engine(), crew(b),
+      laneIn(cols - 8)('Run', [toggle, handoff, archive, keys.at(-1)], 4),
+      laneIn(cols - 8)('Open', keys.slice(0, -1), 2),
+      engine(), crew(b, cols - 8),
     ], { key: `do-${b.id}` })
     // In a terminal every session keeps its whole card, however many there are: no button of one is ever folded away.
     if (isMany && !isOpen && !under && !isTerm) {
@@ -987,7 +999,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${stepLine || where.word}` : stepLine || where.word, marks, latest: latest!, latestTone, ...(isTerm ? { ahead: aheadOf(b.steps, added.length, added.filter(x => x.isFirst).map(x => x.text)) } : {}),
         press: () => acts.toggle(b.id),
         ...(liveN => (liveN === undefined ? {} : { live: liveWords(liveN) }))(crewCount(m.crew, b, m.now, STALE)),
-      }, [archive, handoff, toggle], { ui, T: N, L, c, look: m.look, columns, letter, canSvg, share })
+      }, [toggle, handoff, archive], { ui, T: N, L, c, look: m.look, columns, letter, canSvg, share })
       // A question stands in a frame of its own colour, so it is seen to belong to the line above it.
       const below = [...wanting.map(n => Box({ key: `frame-${n.id}`, flexDirection: 'column', backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', children: [ask(n)] })), again, addBox(), ...told, extra, ...(isTerm ? [Box({ key: `every-${b.id}`, flexDirection: 'column', paddingLeft: 2, children: everyStep() })] : [])].filter(Boolean)
       return below.length > 0 ? Box({ key: `low-${b.id}`, flexDirection: 'column', rowGap: 'xs', children: [lined, ...below] }) : lined
@@ -1007,9 +1019,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         ...work(),
         roomy(`kids-${b.id}-${isOpen}`, kidsUnder(s, cols), letter + 12),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
-        !isTerm && Box({ flexDirection: 'row', columnGap: 'sm', children: isNarrow ? [handoff, toggle] : [archive, handoff, toggle] }),
-        !isTerm && isNarrow && Box({ flexDirection: 'row', children: [archive] }),
-        !isTerm && toolRow(kitT, m.moves, b, visit, acts.move),
+        !isTerm && Box({ flexDirection: 'row', columnGap: 'sm', children: [toggle, handoff, archive].map(x => cellOf(x, '30%')) }),
+        !isTerm && Box({ flexDirection: 'row', columnGap: 'sm', children: toolRow({ ...kitT, row: (l: any[]) => l.filter(Boolean) }, m.moves, b, visit, acts.move).map((x: any) => cellOf(x, '30%')) }),
         !isTerm && extra,
         !isTerm && crew(b),
         ...(isDrawn && isSplit && inner >= 1800 ? [Box({ key: `foot-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-end', children: [engine(), demands()].map((x, i) => Box({ width: i ? '45%' : '55%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })] : isTerm ? [demands()] : [engine(), demands()]),
@@ -1147,32 +1158,22 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
 
   const queue = lineBox(m.line, seen.map(s => ({ b: s.b, kind: s.kind, mood: s.mood, pct: s.pct, ms: s.time?.total })), acts.line, { Box, Button, Svg: canSvg ? Svg : undefined, T: isDrawn ? (text: string, p: Record<string, unknown> = {}) => L(text, { room: columns * 8 - 80 - 11 * letter, ...p }) : N, row, col, pill, c, look: m.look, now: m.now, isNarrow })
   const meters = gauges.length > 0 && Box({ flexDirection: isNarrow ? 'column' : 'row', columnGap: 'lg', rowGap: 'sm', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', children: gauges })
-  const cellOf = (x: any, width: string) => x && Box({ flexGrow: 1, flexShrink: 1, width, minWidth: 0, flexDirection: 'column', children: [x] })
   // Everything for all sessions, in as few rows as there is room for: the sessions come first.
   /** Nothing to act on right now: the button keeps its place, without its colour. */
   const idleKey = (key: string, kind: 'pause' | 'run', text: string) => Button({ key, label: `${text}: nothing to do right now`, plain: true, onPress: () => {}, children: [Box({ flexDirection: 'row', justifyContent: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', children: [N(SIGN[kind]!, { color: c.faint }), N(text, { color: c.faint })] })] })
-  /** In the app: a row with its name before it, as in a terminal. `isEven`: its buttons share the width. */
-  const appLane = (name: string, cells: any[], isEven = false) => {
-    const l = cells.filter(Boolean)
-    const named = T(name, { size: 'footnote', color: c.soft, weight: 'semibold' })
-    const body = Box({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 'sm', rowGap: 'xs', ...(isNarrow ? {} : { flexGrow: 1, flexShrink: 1, minWidth: 0 }), children: isEven ? l.map(x => cellOf(x, `${Math.floor(92 / l.length)}%`)) : l })
-    return l.length > 0 && (isNarrow ? col([named, body], { key: `lane-${name}`, rowGap: 'xs' }) : Box({ key: `lane-${name}`, flexDirection: 'row', alignItems: 'center', columnGap: 'sm', children: [Box({ width: LANE + 2, flexShrink: 0, children: [named] }), body] }))
-  }
   const forAll = isTerm
     ? [
-        laneIn(columns - 6)('Run', [holdAll ?? idleKey('pause-none', 'pause', 'Pause all'), runAll ?? idleKey('resume-none', 'run', 'Resume all')], 27),
-        laneIn(columns - 6)('Hand off', [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')], 27),
-        laneIn(columns - 6)('Tidy up', [clearing, cleaning], 27),
+        laneIn(columns - 7)('Run', [holdAll ?? idleKey('pause-none', 'pause', 'Pause all'), runAll ?? idleKey('resume-none', 'run', 'Resume all')], 2),
+        laneIn(columns - 7)('Hand off', [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')], 2),
+        laneIn(columns - 7)('Tidy up', [clearing, cleaning], 2),
       ]
-    : [appLane('Run', [holdAll ?? idleKey('pause-none', 'pause', 'Pause all'), runAll ?? idleKey('resume-none', 'run', 'Resume all')], true), appLane('Hand off', [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')], true), appLane('Tidy up', [clearing, cleaning], true)]
+    : [appLane('Run', [holdAll ?? idleKey('pause-none', 'pause', 'Pause all'), runAll ?? idleKey('resume-none', 'run', 'Resume all')], 2), appLane('Hand off', [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')], 2), appLane('Tidy up', [clearing, cleaning], 2)]
   const allRows = (): any[] => {
-    const tools = seen.length > 0 && topRow({ ...kit, lane: isTerm ? laneIn(columns - 6) : (name, l) => appLane(name, l) }, m.moves, seen, placed.hidden, acts.move)
-    const agents = seen.length > 0 && (isTerm ? crew() : m.crew && acts.crew && appLane('Sub-agents', [crew()]))
+    const tools = seen.length > 0 && topRow({ ...kit, isShort: isTerm && columns < 84, lane: isTerm ? laneIn(columns - 7) : appLane }, m.moves, seen, placed.hidden, acts.move)
+    const agents = seen.length > 0 && (isTerm || (m.crew && acts.crew)) && crew()
     if (isTerm) return [...forAll, engines, agents, tools]
-    // Side by side where there is room: what acts on the sessions on the left, what they run on on the right.
-    const isPaired = columns >= 150
-    const left = col(forAll, { rowGap: 'xs', ...(isPaired ? { width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0 } : {}) }), right = col([engines, agents], { rowGap: 'xs', ...(isPaired ? { width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0 } : {}) })
-    return [isPaired ? Box({ flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-start', children: [left, right] }) : col([left, right], { rowGap: 'xs' }), tools]
+    // One grid, whatever the width: each button stands exactly under the one above it.
+    return [col([...forAll, engines, agents], { rowGap: 'xs' }), tools]
   }
   const lineWords = m.line?.isOn ? `On: ${m.line.most === 1 ? 'one session' : `${m.line.most} sessions`} at a time, ${m.line.list.filter(p => p.state === 'wait').length} waiting` : 'Off: sessions run side by side'
   const settings = () => [
@@ -1188,6 +1189,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(goes, { size: 'caption', color: c.faint })] }),
       Box({ flexShrink: 0, children: [pill('goon', m.keeping.isOn ? 'Turn off' : 'Turn on', acts.keepOn)] }),
     ]),
+    T('On the keyboard, once you have clicked the panel: Tab goes from button to button and Enter presses. A all, N needs you, W working, P paused, O order, T tell several, S new session, U undo.', { size: 'caption', color: c.faint }),
     T(proof, { size: 'caption', color: c.faint }),
     row([
       Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T([running, m.isUpdating ? 'New versions install themselves.' : 'New versions do not install themselves.', m.updated && !m.updated.isBack ? `Updated to ${m.updated.v} at ${clock(m.updated.at)}.` : ''].filter(Boolean).join(' '), { size: 'caption', color: c.faint })] }),

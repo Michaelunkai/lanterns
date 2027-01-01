@@ -12,50 +12,65 @@ import { clockBy, left } from './words'
 /** The face of a button: a framed row with its word in the middle, or one of the small ones at the end of a row. */
 const isFace = (p: Record<string, unknown>) => p.borderStyle !== undefined && p.flexDirection === 'row' && (p.justifyContent === 'center' || (p.paddingY === undefined && p.paddingX === 'sm'))
 
-/** A look of its own for each button: the colour behind it, its letters, and how they stand. `l`: letters on light ground. */
-type Tone = { bg?: string; fg: string; l?: string; weight?: string; italic?: boolean; underline?: boolean }
-const TONES: [RegExp, Tone][] = [
-  // For all sessions: solid colours.
-  [/^all$|^pause-all$/, { bg: '#A3B0FF', fg: '#10164A', weight: 'bold' }],
-  [/^resume-all$/, { bg: '#4FDDA0', fg: '#06331F', weight: 'bold', underline: true }],
-  [/^all-handall$/, { bg: '#3FC6D6', fg: '#04272C', weight: 'bold', italic: true }],
-  [/^all-alloff$/, { bg: '#FF7A7A', fg: '#3A0808', weight: 'bold', underline: true }],
-  [/^sweep$/, { bg: '#FFB36B', fg: '#3B1C00', italic: true }],
-  [/^clean$/, { bg: '#C6A8FF', fg: '#24104D', underline: true }],
-  [/^look$/, { bg: '#E9ECF8', fg: '#1B1E2C', italic: true }],
-  [/^mv-start$/, { bg: '#F48FC4', fg: '#4A1035', weight: 'bold' }],
-  [/^mv-many$/, { bg: '#FFE066', fg: '#3A2E00', italic: true }],
-  [/^mv-sort$/, { bg: '#9BD66B', fg: '#17330A', underline: true }],
-  [/^crew-more-all$/, { bg: '#7C5CE0', fg: '#FFFFFF', weight: 'bold' }],
-  [/^crew-five-all$/, { bg: '#9C7BFF', fg: '#FFFFFF', weight: 'bold', underline: true }],
-  [/^crew-less-all$/, { bg: '#56429A', fg: '#FFFFFF', weight: 'bold' }],
-  [/^crew-stop-/, { bg: '#B3353F', fg: '#FFFFFF', weight: 'bold' }],
-  // On each session: the same hues in the letters, on the card's own ground.
-  [/^hold-/, { fg: '#AAB5FF', l: '#3F4DB8', weight: 'bold' }],
-  [/^hand-/, { fg: '#6FE3E1', l: '#0C7C80', italic: true }],
-  [/^arch-/, { fg: '#FFB36B', l: '#A8481C', underline: true }],
-  [/^go-/, { fg: '#7FD0FF', l: '#1C5FA0', weight: 'bold', underline: true }],
-  [/^copy-said-/, { fg: '#9BD66B', l: '#2F6E1B', italic: true }],
-  [/^mv-more-/, { fg: '#F48FC4', l: '#A12A6F', weight: 'bold', italic: true }],
-  [/^q-card-/, { fg: '#F48FC4', l: '#A12A6F', underline: true }],
+/**
+ * Every button of a terminal is a tile: a block with a sign in a colour of its own, and its words beside it. No two kinds
+ * share a sign and a colour, and one kind looks the same on top and on every card, so it is found without reading.
+ * `l`: the colour as letters on light ground.
+ */
+type Tile = { sign: string; hue: string; l: string; name?: string }
+const TILES: [RegExp, Tile][] = [
+  [/^(?:resume-all|resume-none)$/, { sign: '►', hue: '#4FDDA0', l: '#0E7A4B' }],
+  [/^(?:all|pause-all|pause-none)$|^hold-/, { sign: '║', hue: '#8FA2FF', l: '#3F4DB8' }],
+  [/^all-handall$|^hand-/, { sign: '→', hue: '#3FC6D6', l: '#0C7C80' }],
+  [/^all-alloff$/, { sign: '×', hue: '#FF7A7A', l: '#B3353F' }],
+  [/^sweep$|^arch-/, { sign: '▼', hue: '#FFA552', l: '#A8481C' }],
+  [/^clean$/, { sign: '✓', hue: '#C6A8FF', l: '#6A3FC0' }],
+  [/^dd-.*model/, { sign: '◆', hue: '#5DB2FF', l: '#1C5FA0', name: 'Model' }],
+  [/^dd-.*effort/, { sign: '↑', hue: '#FFD24A', l: '#8A5300', name: 'Effort' }],
+  [/^crew-less-/, { sign: '−', hue: '#7C5CE0', l: '#56429A' }],
+  [/^crew-more-/, { sign: '+', hue: '#9C7BFF', l: '#6A3FC0' }],
+  [/^crew-five-/, { sign: '»', hue: '#B79CFF', l: '#6A3FC0' }],
+  [/^crew-stop-/, { sign: '■', hue: '#FF5C6C', l: '#B3353F' }],
+  [/^mv-show-every$/, { sign: '≡', hue: '#FFC24D', l: '#8A5300' }],
+  [/^mv-show-need$/, { sign: '!', hue: '#FF9F43', l: '#A8481C' }],
+  [/^mv-show-work$/, { sign: '●', hue: '#4FDDA0', l: '#0E7A4B' }],
+  [/^mv-show-held$/, { sign: '○', hue: '#8FA2FF', l: '#3F4DB8' }],
+  [/^mv-start$/, { sign: '◇', hue: '#F48FC4', l: '#A12A6F' }],
+  [/^mv-many$/, { sign: '◄', hue: '#FFE066', l: '#7A6200' }],
+  [/^mv-sort$/, { sign: '↕', hue: '#9BD66B', l: '#2F6E1B' }],
+  [/^go-/, { sign: '▣', hue: '#7FD0FF', l: '#1C5FA0' }],
+  [/^copy-said-/, { sign: '▤', hue: '#9BD66B', l: '#2F6E1B' }],
+  [/^mv-more-/, { sign: '…', hue: '#F48FC4', l: '#A12A6F' }],
 ]
-export const toneOf = (key: string): Tone | undefined => TONES.find(([k]) => k.test(key))?.[1]
+export const tileOf = (key: string): Tile | undefined => TILES.find(([k]) => k.test(key))?.[1]
+/** The ink on a colour, and the ground of a tile with nothing to do. */
+const INKED = '#10131F', GROUND = { dark: '#232636', light: '#ECEFF7' }
+/** The ground of a tile: a breath of its own colour, so the buttons of two rows never run into one slab. */
+export const breath = (hue: string, look: 'dark' | 'light', share = 0.3) => {
+  const base = look === 'light' ? [255, 255, 255] : [24, 27, 40]
+  return '#' + [1, 3, 5].map((i, k) => Math.round(parseInt(hue.slice(i, i + 2), 16) * share + base[k]! * (1 - share)).toString(16).padStart(2, '0')).join('')
+}
+/** The same in the app: a button's own frame and face, in a breath of its colour. One that is lit or idle keeps what it has. */
+export function inHue(p: any, look: 'dark' | 'light', plain: string): any {
+  const tile = tileOf(String(p.key)), face = Array.isArray(p.children) ? p.children[0] : undefined, q = face?.props ?? face?.p
+  if (!tile || /-none$/.test(String(p.key)) || !q || q.backgroundColor !== plain) return p
+  const next = { ...q, backgroundColor: breath(tile.hue, look, look === 'light' ? 0.22 : 0.2), borderColor: breath(tile.hue, look, 0.5) }
+  return { ...p, children: [face.props ? { ...face, props: next } : { ...face, p: next }, ...p.children.slice(1)] }
+}
+const wordsIn = (x: any): string[] => typeof x === 'string' ? [x] : Array.isArray(x) ? x.flatMap(wordsIn) : x && typeof x === 'object' ? wordsIn(x.children ?? x.c ?? x.props?.children ?? x.p?.children) : []
+/** What asks for the second press, or is being done: the whole tile lights up. */
+const HOT = /Press again|^Sure|…$|running$|^Running/
+function tileFace(ui: any, key: string, t: Tile, children: unknown, look: 'dark' | 'light', isOn: boolean, hasKey: boolean): any {
+  const all = wordsIn(children).filter(w => w.trim() !== ''), signs = new Set(Object.values(SIGN)), text = (all.length > 1 && signs.has(all[0]!) ? all.slice(1) : all).join(' ')
+  const words = text === t.sign ? '' : text
+  const isFaint = /-none$/.test(key), isLit = !isFaint && (isOn || HOT.test(words)), ground = isLit ? t.hue : isFaint ? GROUND[look] : breath(t.hue, look)
+  const block = ui.Box({ flexShrink: 0, backgroundColor: isFaint ? GROUND[look] : t.hue, paddingX: 1, children: [ui.Text({ color: isFaint ? '#7C829C' : INKED, weight: 'bold', children: [t.sign] })] })
+  const said = ui.Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, backgroundColor: ground, paddingLeft: 1, children: [ui.Text({ color: isFaint ? '#7C829C' : isLit ? INKED : look === 'light' ? t.l : '#F2F4FC', weight: isFaint ? 'regular' : 'bold', wrap: 'truncate-end', children: [(t.name ? t.name + '  ' : '') + words || ' '] })] })
+  // Its key letter, which Claude Code writes before a button, stands where the sign would.
+  return ui.Box({ flexDirection: 'row', flexGrow: 1, minWidth: 0, children: hasKey ? [said] : [block, said] })
+}
 /** The gold of what a session does this very moment. */
 export const GOLD = { dark: '#FFD24A', light: '#8A5300' }
-/** The same elements in another tone. */
-function painted(x: any, t: Tone, isLight: boolean): any {
-  if (!x || typeof x !== 'object') return x
-  const type = x.type ?? x.t, p = x.props ?? x.p ?? {}, kids = x.children ?? x.c ?? p.children
-  const q: Record<string, unknown> = { ...p }
-  if (type === 'Box' && p.backgroundColor !== undefined && t.bg) q.backgroundColor = t.bg
-  if (type === 'Text') { q.color = isLight && !t.bg ? t.l ?? t.fg : t.fg; q.weight = t.weight ?? 'regular'; if (t.italic) q.italic = true; if (t.underline) q.underline = true }
-  const list = Array.isArray(kids) ? kids.map(k => painted(k, t, isLight)) : kids
-  if (p.children !== undefined) q.children = list
-  const out: any = { ...x, [x.props ? 'props' : 'p']: q }
-  if (x.children !== undefined) out.children = list
-  if (x.c !== undefined) out.c = list
-  return out
-}
 const lettersIn = (x: any): number => typeof x === 'string' ? x.length : Array.isArray(x) ? x.reduce((n, y) => n + lettersIn(y), 0) : x && typeof x === 'object' ? lettersIn(x.children ?? x.c ?? x.props?.children) : 0
 /** The same elements, as a terminal can draw them. */
 export function terminalUi(ui: any): any {
@@ -73,9 +88,12 @@ export function terminalUi(ui: any): any {
     return x.props ? { ...x, props: q } : { ...x, p: q }
   }
   const out: any = {}
-  const Button = ({ isPlainTone, ...p }: Record<string, unknown>) => {
-    const tone = isPlainTone ? undefined : toneOf(String(p.key))
-    return ui.Button(Array.isArray(p.children) ? { ...p, children: p.children.map(bare).map(x => (tone ? painted(x, tone, out.look === 'light') : x)) } : p)
+  const Button = ({ isPlainTone, isOn, ...p }: Record<string, unknown>) => {
+    const key = String(p.key), tile = isPlainTone ? undefined : tileOf(key)
+    // The same key pauses and resumes: it wears the sign of what it does now.
+    const does = tile && /^(?:hold-|all$)/.test(key) && /^(?:Resum|Next)/.test(wordsIn(p.children).filter(w => w.trim().length > 1)[0] ?? '') ? tileOf('resume-all')! : tile
+    if (does && Array.isArray(p.children)) return ui.Button({ ...p, children: [tileFace(ui, key, does, p.children, out.look === 'light' ? 'light' : 'dark', isOn === true, p.hotkey !== undefined)] })
+    return ui.Button(Array.isArray(p.children) ? { ...p, children: p.children.map(bare) } : p)
   }
   return Object.assign(out, { Box, Text: ui.Text, Button, // Enter sends from a field of one row; in a taller one it would only begin a new line.
     Input: ({ rows: _r, ...p }: Record<string, unknown>) => ui.Input(p), Select: ui.Select, isTerminal: true })
@@ -232,15 +250,22 @@ export function stepList(id: string, list: StepLine[], color: string, isWhole: b
 
 /** The room of the names before the rows of buttons: one for all of them, so that every row begins in the same place. */
 export const LANE = 11
-/** A row of buttons with its name before it, the buttons under each other from row to row. */
-export function lane({ Box, T, c, columns }: { Box: any; T: any; c: Record<string, string>; columns: number }, name: string, buttons: any[], cell = 0): any {
-  const list = buttons.filter(Boolean), room = columns - LANE - 1
-  // As many equal columns as fit. Where not even two do, the buttons stand as they come.
-  const wide = cell > 0 && room >= cell * 2 ? cell : 0
-  return list.length > 0 && Box({ flexDirection: 'row', children: [
-    Box({ width: LANE, flexShrink: 0, children: [T(name, { color: c.soft })] }),
-    Box({ flexDirection: 'row', flexWrap: 'wrap', flexGrow: 1, flexShrink: 1, minWidth: 0, columnGap: wide ? 0 : 1, children: list.map(x => Box({ flexShrink: 0, ...(wide ? { width: wide } : {}), children: [x] })) }),
-  ] })
+/**
+ * A row of buttons with its name before it. `cols`: so many equal columns over the whole width, so that the buttons of all
+ * rows stand exactly under each other, four of them being two halves of two. Fewer where a column would be too narrow.
+ */
+export function lane({ Box, T, c, columns }: { Box: any; T: any; c: Record<string, string>; columns: number }, name: string, buttons: any[], cols = 0): any {
+  const list = buttons.filter(Boolean), room = columns - LANE
+  if (list.length === 0) return false
+  const named = Box({ width: LANE, flexShrink: 0, children: [T(name, { color: c.soft })] })
+  let n = cols
+  while (n > 1 && Math.floor((room + 1) / n) - 1 < 13) n = n >> 1
+  if (!cols) return Box({ flexDirection: 'row', children: [named, Box({ flexDirection: 'row', flexWrap: 'wrap', flexGrow: 1, flexShrink: 1, minWidth: 0, columnGap: 1, children: list.map(x => Box({ flexShrink: 0, children: [x] })) })] })
+  // Cells of whole letters: a quarter is half a half, its gap included, so no edge is off by one.
+  const quarter = Math.floor((room + 1) / 4) - 1, half = quarter * 2 + 1, width = n >= 4 ? quarter : n === 2 ? half : half * 2 + 1
+  const rows: any[] = []
+  for (let i = 0; i < list.length; i += n) rows.push(Box({ flexDirection: 'row', columnGap: 1, children: list.slice(i, i + n).map(x => Box({ width, flexShrink: 0, flexDirection: 'column', children: [x] })) }))
+  return Box({ flexDirection: 'row', children: [named, Box({ flexDirection: 'column', flexShrink: 0, children: rows })] })
 }
 
 /** The orange of the box that takes new demands: nothing else on the panel has it. */

@@ -149,7 +149,7 @@ test('Clean finished can be taken back, in every panel', async () => {
 test('under a slow store every press still shows at once', async () => {
   const { w, panel } = await world('a', 'b'); app(w); await panel.press('mv-more-a'); await panel.tree(); w.lag = 1500
   const now = w.now
-  await panel.press('mv-show-held'); expect((await order(panel)).length).toBe(0); await panel.press('mv-show-every'); await panel.press('mv-sort'); expect(await panel.text()).toContain('Order: time left')
+  await panel.press('mv-show-held'); expect((await order(panel)).length).toBe(0); await panel.press('mv-show-every'); await panel.press('mv-sort'); expect(await panel.text()).toContain('Time left')
   await panel.press('mv-skip-a'); expect(await card(panel, 'a')).toContain('Skipping "Build the scanner"'); await panel.press('mv-stop-a'); expect(await card(panel, 'a')).toContain('Stopping this reply'); await panel.press('mv-pin-a'); expect(await card(panel, 'a')).toContain('Unpin'); await panel.press('copy-said-a'); expect(await card(panel, 'a')).toContain('It has not written an answer yet')
   expect(w.now).toBe(now)
 })
