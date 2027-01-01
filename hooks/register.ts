@@ -2646,15 +2646,18 @@ function noteAsked(t: number) {
   me.toldFile = t
   if (me.steps.some(isOpen)) me.isCutting = true
 }
+let hasFiled = false
 /** This session's own file, read when it has changed. */
 async function ownFile($: any) {
   if (!me) return
   const path = `${await dirOfSteps($)}/${me.id}.md`
   const st = (await $.fs.stat(path).catch(() => undefined)) as { kind?: string; mtimeMs?: number } | undefined
-  if (!st || st.kind !== 'file' || !st.mtimeMs || st.mtimeMs === me.filed) return
+  // A copy just loaded reads it once more: the one before may have understood less of it.
+  if (!st || st.kind !== 'file' || !st.mtimeMs || (st.mtimeMs === me.filed && hasFiled)) return
   const items = fileItems(String(await $.fs.read(path).catch(() => '')))
   if (!items) return
   me.filed = st.mtimeMs
+  hasFiled = true
   await planTool($, 'TodoWrite', { todos: items }, undefined, true)
 }
 /** Every session's file, for the cards of the others. */
@@ -2669,7 +2672,7 @@ async function readFiled($: any, all: Beat[], now: number) {
     const b = all.find(x => x.id === sid)
     if (!b || sid === me?.id) continue
     const old = filed.get(sid) ?? ((await take($, 'sf:' + sid)) as Filed | undefined)
-    if (old && old.m === f.mtimeMs) { filed.set(sid, old); continue }
+    if (old && old.m === f.mtimeMs && (old.steps.length !== 200 || filed.has(sid))) { filed.set(sid, old); continue }
     const items = fileItems(String(await $.fs.read(`${dir}/${f.name}`).catch(() => '')))
     if (!items) continue
     const steps = applyTool(old?.steps ?? [], 'TodoWrite', { todos: items }, undefined, working(b, now), 1)
