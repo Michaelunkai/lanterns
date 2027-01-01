@@ -305,7 +305,7 @@ async function save($: any, isUrgent = true) {
   if (me.under !== undefined && (await aside($, await $.clock.now()))) return void (await noteRun($).catch((err: unknown) => log($, 'run: ' + String(err))))
   dirty = true
   const now = await $.clock.now()
-  if (now - wroteAt < (isUrgent ? (isSlow && me.state === wroteState ? 1500 : 0) : 3000)) return
+  if (now - wroteAt < (isUrgent ? (isSlow && me.state === wroteState ? 1500 : 0) : helpers.size > 0 && !isSlow ? 1000 : 3000)) return
   dirty = false
   wroteAt = now
   wroteState = me.state
