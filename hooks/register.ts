@@ -2119,7 +2119,7 @@ async function pressChange($: any, list: Beat[], what: 'model' | 'effort', value
 }
 
 /** Your words are on the disk before anything else happens. */
-async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; skip?: string; unskip?: string }): Promise<string | undefined> {
+async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; skip?: string; unskip?: string }, isResave = false): Promise<string | undefined> {
   const words = text.replace(/\r\n?/g, '\n')
   if (words.trim() === '') return undefined
   const at = Math.max(drawnAt, lastAt + 1)
@@ -2134,7 +2134,7 @@ async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; 
   // First of all into the session's ledger, the file every hand-off is checked against: whatever happens to the demand
   // after this line, a hand-off of that session names it.
   // (Started here and not waited for: the card shows the demand at the press.)
-  void rootOfConfig($).then(root => noteWords($, root, b.id, { at, kind: 'panel', text: words })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
+  if (!isResave) void rootOfConfig($).then(root => noteWords($, root, b.id, { at, kind: 'panel', text: words })).catch((err: unknown) => log($, 'ledger: ' + String(err)))
   try {
     if (words.length > MOST) throw new Error(`it is longer than ${MOST.toLocaleString('en-US')} characters`)
     await put($, keyOf(id), d, { ifVersion: 0 })
@@ -2148,6 +2148,21 @@ async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; 
   if (d.plan === 'planning') void planDemand($, d, b).then(() => $.ui.invalidate('ui.render'), (err: unknown) => log($, String(err)))
   if (b.id === me?.id) await feed($)
   return id
+}
+let isResaving = false
+/** What the store was too busy to take is put in again by itself, oldest first, until it is in. */
+async function resave($: any) {
+  if (isResaving || unsaved.length === 0) return
+  isResaving = true
+  try {
+    for (const x of [...unsaved]) {
+      const b = allBeats.find(y => y.id === x.sid) ?? beats.find(y => y.id === x.sid)
+      if (!b || x.text.length > MOST) continue
+      if ((await pressDemand($, b, x.text, undefined, true)) === undefined) break
+    }
+  } finally {
+    isResaving = false
+  }
 }
 /** Sends one again on your word, or takes it off while it has not gone out. */
 async function retryDemand($: any, id: string) {
@@ -3341,6 +3356,7 @@ async function begin($: any, g: number) {
       onDisk = v
       if (isStale && isNewer(v, VERSION)) loadNew($, v)
     }
+    if (unsaved.length > 0) void resave($).catch((err: unknown) => log($, 'demand: ' + String(err)))
     if (t - paintAt >= (isSlow ? 2000 : 900)) { paintAt = t; await paint($, t).catch((err: unknown) => log($, 'panel for another: ' + String(err))) }
     if (me && !me.lid && t - askedAt > (t - loadedAt < 60_000 ? 5000 : 10_000)) void readApp($).catch((err: unknown) => log($, String(err)))
     if (!isShown) return
