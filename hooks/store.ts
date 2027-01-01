@@ -23,6 +23,11 @@ async function findKind($: any): Promise<boolean> {
   if (names.includes('desktop')) return false
   return String((await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => '')) ?? '') === 'cli'
 }
+/** Whether it is drawn somewhere a person looks: then it is a session of its own, whoever's shell it was opened from. */
+export async function hasScreen($: any): Promise<boolean> {
+  const on = (await $.session.surfaces().catch(() => undefined)) as unknown
+  return Array.isArray(on) && on.some(x => /^(terminal|desktop)$/.test(String(typeof x === 'string' ? x : x?.surface ?? '')))
+}
 /** For the tests, where one process stands in for many sessions. */
 export const forgetKind = () => { kind = undefined }
 async function named($: any, key: string): Promise<string> {
