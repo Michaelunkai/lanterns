@@ -6,6 +6,8 @@ import type { Step } from './estimate'
 import { isOver, type Job } from './pause'
 import { applyTool, isPlanTool } from './plan'
 import { drop, keysIn, put, take } from './store'
+import { isPerMessage, isSame } from './models'
+import { newStream, streamed, type Stream } from './stream'
 import { doing } from './words'
 
 /** What you last chose, for one session (`ag:<session id>`) or for all of them (`ag:all`). n = 0: none. */
@@ -21,7 +23,7 @@ export type Told = {
   ended?: string[]
 }
 /** One row under a session. Same shape as in kids.ts, which draws them. */
-export type Kid = { id: string; kind: 'agent' | 'session' | 'run' | 'job'; name: string; state: 'work' | 'wait' | 'done' | 'failed' | 'stopped'; model?: string; since?: number; doing?: string; pct?: number; done?: number; of?: number }
+export type Kid = { id: string; kind: 'agent' | 'session' | 'run' | 'job'; name: string; state: 'work' | 'wait' | 'done' | 'failed' | 'stopped'; model?: string; effort?: string; since?: number; doing?: string; pct?: number; done?: number; of?: number }
 /** A press: one more or fewer, or Stop agents. */
 export type CrewPress = { by: number } | { isStop: true }
 
@@ -65,6 +67,8 @@ export function stopText(ended: string[], n: number): string {
 const KEPT = 180_000
 const MOST = 30
 export const isLiveKid = (k: Kid) => k.state === 'work' || k.state === 'wait'
+/** Somewhere a sub-agent is at work: then the panel reads the others at its quick pace, also with many sessions about. */
+export const isCrewAtWork = (beats: Beat[]) => beats.some(b => b.kids?.some(k => k.kind === 'agent' && k.state === 'work'))
 /** What it is for, in a few clear words: whole words only, and never an id. */
 export function nameOf(description: unknown, type?: unknown): string {
   const t = String(description ?? '').replace(/[`*_#]/g, '').replace(/\s+/g, ' ').trim()
@@ -77,11 +81,15 @@ export function nameOf(description: unknown, type?: unknown): string {
   return out[0]!.toUpperCase() + out.slice(1)
 }
 const STATES: Record<string, Kid['state']> = { running: 'work', pending: 'wait', waiting: 'wait', idle: 'wait', completed: 'done', failed: 'failed', killed: 'stopped' }
-type Agent = { id: string; description?: string; type?: string; status: string; model?: string; startTime?: number }
+type Agent = { id: string; description?: string; type?: string; status: string; model?: string; startTime?: number; lastRequest?: { model?: string; effort?: string | number } }
+/** A level as the request carries it. None sent: nothing is said. */
+const levelOf = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : undefined)
 export const isAlive = (a: { status: string }) => STATES[a.status] === 'work' || STATES[a.status] === 'wait'
 
 // ---- inside the session ----
 
+/** What a sub-agent was last heard to do, and what its last request asked for. */
+export type Heard = { doing: string; steps: Step[]; model?: string; effort?: string; stream?: Stream }
 /** What a loaded copy remembers. What has to outlive it stands in the store. */
 export type Crewing = {
   all?: Crew
@@ -91,10 +99,12 @@ export type Crewing = {
   cut: Set<string>
   halted: Set<string>
   rows: Map<string, { kid: Kid; end?: number }>
-  heard: Map<string, { doing: string; steps: Step[] }>
+  heard: Map<string, Heard>
   sig: string
   readAt: number
   listAt: number
+  /** When the sub-agents' rows last changed, until that stands in the store. */
+  owed?: number
   /** How many ran when the list was last read: a change is looked at once. */
   many: number
   wroteAt: number
@@ -208,10 +218,13 @@ async function listKids($: any, seat: CrewSeat, now: number) {
     const h = k.heard.get(a.id)
     const steps = (h?.steps ?? []).filter(s => s.status !== 'skip')
     const state = !isAlive(a) && k.halted.has(a.id) ? 'stopped' : STATES[a.status] ?? 'work'
+    // From its own requests. After a reload the app's note of its last one stands in.
+    const model = h?.model ?? a.lastRequest?.model ?? a.model
+    const effort = h?.model !== undefined ? h.effort : levelOf(a.lastRequest?.effort)
     if (isAlive(a) && !k.cut.has(a.id)) k.halted.delete(a.id)
     set({
       id: a.id, kind: 'agent', name: nameOf(a.description, a.type), state,
-      ...(a.model ? { model: String(a.model) } : {}), ...(typeof a.startTime === 'number' ? { since: a.startTime } : {}),
+      ...(model ? { model: String(model) } : {}), ...(effort ? { effort } : {}), ...(typeof a.startTime === 'number' ? { since: a.startTime } : {}),
       ...(h?.doing && (state === 'work' || state === 'wait') ? { doing: h.doing } : {}),
       ...(steps.length > 0 ? { done: steps.filter(s => s.status === 'done').length, of: steps.length } : {}),
     })
@@ -228,15 +241,46 @@ async function listKids($: any, seat: CrewSeat, now: number) {
   if (JSON.stringify(next) === JSON.stringify(me.kids)) return
   // What each does changes all the time: on its own that is worth a write only now and then.
   const bare = (l: Kid[] | undefined) => JSON.stringify(l?.map(({ doing: _, ...x }) => x))
-  const isSmall = bare(next) === bare(me.kids) && now - k.wroteAt < 10_000
+  // Left as it was, it is looked at again at the next tick.
+  if (bare(next) === bare(me.kids) && now - k.wroteAt < 1000) return void (k.listAt = 0)
+  const isCrew = [...(next ?? []), ...(me.kids ?? [])].some(x => x.kind === 'agent')
   me.kids = next
-  if (isSmall) return
   k.wroteAt = now
   seat.touch()
+  // Other panels read it from the store: what a sub-agent does goes there at once.
+  if (isCrew) { k.owed = now; await seat.save() }
+}
+const heardOf = (k: Crewing, id: string): Heard => k.heard.get(id) ?? { doing: '', steps: [] }
+/** A request of a sub-agent: the model and the effort it goes out with. */
+export function heardStep(k: Crewing, e: any) {
+  const old = heardOf(k, e.agentId), model = String(e.model ?? '')
+  if (model === '') return
+  // On a model that takes effort per message, a level on tool results alone is not sent.
+  const isHeld = isPerMessage(model) && e.index !== 0 && old.effort !== undefined && isSame(old.model, model)
+  k.heard.set(e.agentId, { ...old, model, effort: isHeld ? old.effort : levelOf(e.effort), stream: newStream() })
+  k.listAt = 0
+}
+/** A piece of its reply as it streams in: the latest words of what it writes or thinks. */
+export function heardChunk(k: Crewing, id: string, chunk: unknown) {
+  const h = k.heard.get(id)
+  if (!h?.stream) return
+  const words = streamed(h.stream, chunk)
+  if (words === '' || h.stream.kind === 'tool') return
+  const flat = words.replace(/[`*#]+/g, '').replace(/\s+/g, ' ').trim()
+  const lead = flat.startsWith('Thinking: ') ? 'Thinking: ' : ''
+  const tail = flat.slice(lead.length)
+  k.heard.set(id, { ...h, doing: lead + (tail.length > 90 ? '…' + tail.slice(-90).replace(/^\S*\s/, '') : tail) })
+  k.listAt = 0
+}
+/** The model that answered, where another one stood in. */
+export function heardAnswer(k: Crewing, id: string, model: unknown) {
+  const h = k.heard.get(id)
+  if (h && typeof model === 'string' && model && !isSame(h.model, model)) { k.heard.set(id, { ...h, model }); k.listAt = 0 }
 }
 /** A tool a sub-agent uses: its latest action, and its own step list where it keeps one. */
 export function heardFrom(k: Crewing, e: any, now: number) {
-  const old = k.heard.get(e.agentId) ?? { doing: '', steps: [] }
+  const old = heardOf(k, e.agentId)
+  k.listAt = 0
   if (isPlanTool(String(e.tool))) k.heard.set(e.agentId, { ...old, steps: applyTool(old.steps, String(e.tool), e, undefined, now) })
   else k.heard.set(e.agentId, { ...old, doing: doing(String(e.tool), e).slice(0, 120) })
 }
@@ -258,6 +302,10 @@ export async function tickCrew($: any, seat: CrewSeat) {
       if (k.mine!.handled !== was) { await listKids($, seat, now); await seat.save() }
     }
     await listKids($, seat, now)
+    // A write the store's pace turned down is tried again at the next tick, not when the slow one comes round.
+    const owed = k.owed
+    if (owed !== undefined && (seat.me()!.at ?? 0) < owed) await seat.save()
+    if (owed !== undefined && (seat.me()!.at ?? 0) >= owed) k.owed = undefined
     // It stood waiting for them: only a message sets it going again. In the middle of a reply it reads this beside its next result.
     // A number reaches one that works beside its next result. One that stands still, with steps open, has no next result:
     // it is told outright, also while it waits for a job of its own.

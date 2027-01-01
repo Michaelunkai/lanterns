@@ -63,7 +63,7 @@ export const runOf = (b: Beat, name: string, now: number, isOver = false): Run =
 export function kidsOf(b: Pick<Beat, 'id' | 'kids' | 'jobs' | 'helpers'>, runs: Run[] = []): Kid[] {
   const own = b.kids ?? []
   // A record of a version that names no helpers yet still says how many there are, and what the jobs are.
-  const agents: Kid[] = own.some(k => k.kind === 'agent') ? [] : Array.from({ length: Math.min(30, b.helpers) }, (_, i) => ({ id: `${b.id}-h${i + 1}`, kind: 'agent', name: `Helper ${i + 1}`, state: 'work' }))
+  const agents: Kid[] = own.some(k => k.kind === 'agent') ? [] : Array.from({ length: Math.min(30, b.helpers) }, (_, i) => ({ id: `${b.id}-h${i + 1}`, kind: 'agent', name: `Sub-agent ${i + 1}`, state: 'work' }))
   const jobs: Kid[] = own.some(k => k.kind === 'job') ? [] : (b.jobs ?? []).map((j, i) => ({ id: `${b.id}-j${i + 1}`, kind: 'job', name: kidName(j, 'job'), state: 'work' }))
   return [...own, ...agents, ...runs.filter(r => r.under === b.id).map(({ under: _, at: __, ...r }): Kid => ({ ...r, kind: 'run' })), ...jobs]
 }
