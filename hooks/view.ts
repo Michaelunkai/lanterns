@@ -290,7 +290,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // It goes by the app's id: a session first known from the app alone keeps its place once its own record is there.
   const spotId = (s: Seen) => s.b.lid ?? s.b.id
   const spots = settle(nav.places, seen.map(s => ({ id: spotId(s), startedAt: s.b.startedAt, group: childrenOf(s.b.id).some(x => x.mood === 'ask') ? 'ask' as const : groupOf(s.mood, isStuck(s.b)) })), m.now, nav.pressedAt)
-  seen.sort((x, y) => spots.get(spotId(x))!.place - spots.get(spotId(y))!.place)
+  // In the few rows of a terminal the ones at rest stand behind those with something going on.
+  const isStill = (s: Seen) => isTerm && (s.mood === 'rest' || s.mood === 'done') ? 1 : 0
+  seen.sort((x, y) => isStill(x) - isStill(y) || spots.get(spotId(x))!.place - spots.get(spotId(y))!.place)
 
   const busy = seen.filter(s => s.mood === 'work' || s.mood === 'ask')
   // Only a clock that runs has a finish time: one that waits for you or is paused stands still.

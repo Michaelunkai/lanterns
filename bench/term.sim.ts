@@ -4,7 +4,6 @@ import type { Beat } from '../hooks/beat'
 import { band, rowsFor } from '../hooks/band'
 import { easel } from '../hooks/relay'
 import { roster, type Row, type World } from '../hooks/roster'
-import { drop, forgetKind, isInTerminal, keysIn, put, take } from '../hooks/store'
 import { aheadOf, bar, sprite, stepBar, terminalUi, termRace } from '../hooks/term'
 import { draw } from '../hooks/view'
 import { model, NOW } from './drawn'
@@ -19,30 +18,33 @@ const kit = () => { const { ui } = easel(); const T = (text: string, p: Record<s
 
 // ---------- the store ----------
 
-const shared = () => {
+let copies = 0
+/** Each session is a process of its own: it has its own copy of the module, and only the store is one. */
+const shared = async () => {
   const map = new Map<string, unknown>()
-  const session = (surface: string | undefined, entry = '') => {
+  const session = async (surface: string | undefined, entry = '') => {
+    const { drop, forgetKind, isInTerminal, keysIn, put, take } = (await import(`../hooks/store.ts?copy=${++copies}`)) as typeof import('../hooks/store')
+    let now = NOW
     const $ = {
-      session: { surfaces: async () => (surface ? [surface] : []) }, env: { get: async () => entry }, clock: { now: async () => NOW, sleep: async () => {} },
+      session: { surfaces: async () => (surface ? [surface] : []) }, env: { get: async () => entry }, clock: { now: async () => (now += 1000), sleep: async () => {} },
       store: { set: async (k: string, v: unknown) => { map.set(k, v) }, get: async (k: string) => map.get(k), delete: async (k: string) => { map.delete(k) }, keys: async () => [...map.keys()] },
     }
     // One process stands in for many sessions: each call starts as its own.
     const as = <A extends unknown[]>(f: ($: any, ...a: A) => Promise<any>) => (...a: A) => { forgetKind(); return f($, ...a) }
     return { put: as(put), take: as(take), drop: as(drop), keys: as(keysIn), isTerm: as(isInTerminal) }
   }
-  return { map, term: session('terminal'), desk: session('desktop'), session }
+  return { map, term: await session('terminal'), desk: await session('desktop'), session }
 }
 
 test('where it is drawn says what it is, and before that how it was started', async () => {
-  const { session } = shared()
-  expect(await session('terminal').isTerm()).toBe(true)
-  expect(await session('desktop', 'cli').isTerm()).toBe(false)
-  expect(await session(undefined, 'cli').isTerm()).toBe(true)
-  expect(await session(undefined, 'claude-desktop').isTerm()).toBe(false)
-  forgetKind()
+  const { session } = await shared()
+  expect(await (await session('terminal')).isTerm()).toBe(true)
+  expect(await (await session('desktop', 'cli')).isTerm()).toBe(false)
+  expect(await (await session(undefined, 'cli')).isTerm()).toBe(true)
+  expect(await (await session(undefined, 'claude-desktop')).isTerm()).toBe(false)
 })
 test('a terminal session and a desktop session never see each other’s keys', async () => {
-  const { term, desk } = shared()
+  const { term, desk } = await shared()
   await term.put('s:a', 'T')
   expect(await desk.keys()).toEqual([])
   expect(await desk.take('s:a')).toBeUndefined()
@@ -50,19 +52,17 @@ test('a terminal session and a desktop session never see each other’s keys', a
   expect(await term.keys()).toEqual(['s:a'])
   expect(await term.take('s:b')).toBeUndefined()
   expect(await desk.keys()).toEqual(['s:b'])
-  forgetKind()
 })
 test('what is learned is one for both', async () => {
-  const { term, desk } = shared()
+  const { term, desk } = await shared()
   await term.put('learned5', 7)
   expect(await desk.take('learned5')).toBe(7)
   expect(await desk.keys()).toEqual(['learned5'])
   await desk.put('learned5', 8)
   expect(await term.take('learned5')).toBe(8)
-  forgetKind()
 })
 test('a drop of one kind leaves the other’s key', async () => {
-  const { term, desk } = shared()
+  const { term, desk } = await shared()
   await term.put('s:a', 'T')
   await desk.put('s:a', 'D')
   await term.drop('s:a')
@@ -70,7 +70,6 @@ test('a drop of one kind leaves the other’s key', async () => {
   await term.put('s:a', 'T')
   await desk.drop('s:a')
   expect(await term.take('s:a')).toBe('T')
-  forgetKind()
 })
 
 // ---------- characters ----------

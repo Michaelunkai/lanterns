@@ -3590,7 +3590,13 @@ async function begin($: any, g: number) {
   me.cwd = cwd
   isTerm = await isInTerminal($)
   me.term = isTerm || undefined
-  if (isTerm) me.lid = undefined
+  if (isTerm) {
+    me.lid = undefined
+    // Nothing asked of it yet, so it has no name of its own: it says that, and where it stands.
+    if (me.title === folder && old?.v !== 1) me.title = `New session in ${folder}`
+    const on = await $.session.model().catch(() => undefined)
+    if (me.model === undefined && parseable(on)) me.model = on
+  }
   // A run started from inside another session (its command ran `claude -p`, or a plugin's helper did) carries that
   // session's mark in its environment. It is part of that session: it gets no card and is never paused or sent on.
   const host = String((await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => '')) ?? '')

@@ -18,7 +18,15 @@ export function terminalUi(ui: any): any {
     const { borderStyle: _s, borderColor: _c, paddingY: _y, ...rest } = p
     return ui.Box({ ...rest, paddingX: 1 })
   }
-  return { Box, Text: ui.Text, Button: ui.Button, // Enter sends from a field of one row; in a taller one it would only begin a new line.
+  // Faces of another make, such as an answer with its note, lose their frame here.
+  const bare = (x: any): any => {
+    const p = x?.props ?? x?.p
+    if ((x?.type ?? x?.t) !== 'Box' || p?.borderStyle === undefined) return x
+    const { borderStyle: _s, borderColor: _c, paddingY: _y, ...rest } = p, q = { ...rest, paddingX: 1 }
+    return x.props ? { ...x, props: q } : { ...x, p: q }
+  }
+  const Button = (p: Record<string, unknown>) => ui.Button(Array.isArray(p.children) ? { ...p, children: p.children.map(bare) } : p)
+  return { Box, Text: ui.Text, Button, // Enter sends from a field of one row; in a taller one it would only begin a new line.
     Input: ({ rows: _r, ...p }: Record<string, unknown>) => ui.Input(p), Select: ui.Select, isTerminal: true }
 }
 
