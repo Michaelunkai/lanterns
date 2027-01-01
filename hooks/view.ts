@@ -93,6 +93,8 @@ export type Model = {
   look: Look
   open: string
   self: string
+  /** The session this panel stands in, also when it has finished and has no card: its name always stands on top. */
+  own?: Beat
   isDemo: boolean
   canOpen: boolean
   /** Sessions go on by themselves until their steps are done, and what that has cost so far. */
@@ -217,7 +219,11 @@ export const heading: { now?: { text: string; sub: string; asks: number; hold: B
 export function assign(beats: Beat[]): Map<string, number> {
   const out = new Map<string, number>()
   const used = new Set<number>()
-  for (const b of [...beats].sort((x, y) => x.startedAt - y.startedAt || (x.id < y.id ? -1 : 1))) {
+  const inOrder = [...beats].sort((x, y) => x.startedAt - y.startedAt || (x.id < y.id ? -1 : 1))
+  // A colour once chosen stays. Two that chose the same one in the same moment: the older keeps it.
+  for (const b of inOrder) if (b.hue !== undefined && b.hue >= 0 && b.hue < SPIRITS.length && !used.has(b.hue)) { used.add(b.hue); out.set(b.id, b.hue) }
+  for (const b of inOrder) {
+    if (out.has(b.id)) continue
     let k = [...b.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % SHAPES
     if (used.size >= SPIRITS.length) used.clear()
     // Eight first, as far apart as can be; the eight more colours only once those are taken.
@@ -282,7 +288,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       children: [Box({ flexDirection: 'row', justifyContent: 'center', backgroundColor: isMain ? c.ask : c.lift, borderStyle: 'round', borderColor: isMain ? c.ask : c.line, paddingX: 'md', paddingY: 'xs', children: [press_(label, isMain ? (m.look === 'dark' ? '#2B1A00' : '#FFFFFF') : c.text, isMain ? 'bold' : 'medium')] })],
     })
 
-  const kinds = assign(m.beats)
+  const kinds = assign(m.own && !m.beats.some(b => b.id === m.own!.id) ? [...m.beats, m.own] : m.beats)
   const nav = m.nav ?? newNav()
   const everyone: Seen[] = m.beats.map(b => {
     const { mood, isGone } = moodOf(b, m.now)
@@ -380,8 +386,12 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     return isMany ? Button({ key: `to-${g}`, label: `Go to: ${GROUP_NAME[g]}`, plain: true, onPress: () => { acts.fold('g:' + g, true); acts.show('grp-' + g) }, children: face }) : face[0]
   }
   // Every session by its name in its own colour, your own first; a press leads to its card.
-  const nameRow = seen.length > 0 && Box({ key: 'names', flexDirection: 'row', flexWrap: 'wrap', justifyContent: isNarrow ? 'flex-start' : 'flex-end', columnGap: isTerm ? 2 : 'md', ...(isNarrow ? {} : { flexShrink: 1, minWidth: 0, width: '45%' }), children: [...seen].sort((x, y) => Number(y.b.id === m.self) - Number(x.b.id === m.self)).map(s =>
-    Box({ key: `name-${s.b.id}`, flexShrink: 0, children: [Button({ key: `nm-${s.b.id}`, label: `Show the card of ${s.b.title}`, plain: true, onPress: () => showCard(s.b), children: [T(s.b.title.length > 28 ? s.b.title.slice(0, 27) + '…' : s.b.title, { color: tint(s.kind, m.look), weight: 'bold', size: 'footnote' })] })] })) })
+  // Of its own session a panel says so, and how it stands: also once that one is over and has no card any more.
+  const away = m.own && !m.beats.some(b => b.id === m.own!.id) ? m.own : undefined
+  const awayAs = away && (away.handoff?.state === 'done' ? 'handed off' : away.hold ? 'paused' : away.steps.length > 0 && away.steps.every(s => s.status === 'done' || s.status === 'skip') ? 'finished' : away.isNew ? 'new' : 'at rest')
+  const ownName = away && Box({ key: `name-${away.id}`, flexShrink: 0, children: [T(`${away.title.length > 28 ? away.title.slice(0, 27) + '…' : away.title} · here, ${awayAs}`, { color: tint(kinds.get(away.id)!, m.look), weight: 'bold', size: 'footnote' })] })
+  const nameRow = (seen.length > 0 || ownName) && Box({ key: 'names', flexDirection: 'row', flexWrap: 'wrap', justifyContent: isNarrow ? 'flex-start' : 'flex-end', columnGap: isTerm ? 2 : 'md', ...(isNarrow ? {} : { flexShrink: 1, minWidth: 0, width: '45%' }), children: [ownName, ...[...seen].sort((x, y) => Number(y.b.id === m.self) - Number(x.b.id === m.self)).map(s =>
+    Box({ key: `name-${s.b.id}`, flexShrink: 0, children: [Button({ key: `nm-${s.b.id}`, label: `Show the card of ${s.b.title}`, plain: true, onPress: () => showCard(s.b), children: [T((s.b.title.length > 28 ? s.b.title.slice(0, 27) + '…' : s.b.title) + (s.b.id === m.self ? ' · here' : ''), { color: tint(s.kind, m.look), weight: 'bold', size: 'footnote' })] })] }))].filter(Boolean) })
   const top = row(
     [
       // With room for it, all of this stands in one line, and the sessions begin higher up.

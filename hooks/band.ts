@@ -27,7 +27,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
   const grow = (x: any) => ui.Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [x] })
   const key = (id: string, label: string, text: string, onPress: () => void, color = c.text) => fixed(ui.Button({ key: id, label, plain: true, onPress, children: [T(text, { color })] }))
 
-  const roots = rootsOf(m.beats), kinds = assign(m.beats)
+  const roots = rootsOf(m.beats), kinds = assign(m.own && !m.beats.some(b => b.id === m.own!.id) ? [...m.beats, m.own] : m.beats)
   const all = m.beats.filter(b => !roots.has(b.id)).map(b => {
     const { mood } = moodOf(b, m.now)
     const due = mood === 'done' || mood === 'rest' ? undefined : b.due
@@ -94,6 +94,8 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
     ], { key: `band-${b.id}` })
   }
   const words = [
+    // Whose strip this is, where its own row is not among those below.
+    m.own && !list.some(x => x.b.id === m.own!.id) ? m.own.title.slice(0, isTiny ? 12 : 28) : '',
     last !== undefined ? (last <= 0 ? 'Finishing now' : `All done ${clockBy(m.now + last, m.now)}`) : asks ? 'Waiting for you' : holds ? 'Paused' : 'Lanterns',
     asks ? `${asks} ${asks === 1 ? 'needs' : 'need'} you` : '', !isTiny && works ? `${works} working` : '', !isTiny && holds ? `${holds} paused` : '', rest > 0 ? `${rest} more` : '',
   ].filter(Boolean).join(' · ')
