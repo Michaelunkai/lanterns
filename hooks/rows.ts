@@ -35,7 +35,7 @@ export type Brief = {
 type Kit = { ui: any; T: any; L: any; c: Record<string, string>; look: Look; columns: number; letter: number; canSvg: boolean; /** The room the names of all lines share, as a part of the middle. */ share?: number }
 
 const middleOf = (columns: number, letter: number) => {
-  const whole = columns * 8 - 24 - 34, side = Math.round(letter * 18.5), end = Math.round(letter * 16.4), size = Math.round(letter * 2.4)
+  const whole = columns * 8 - 24 - 34, side = Math.round(letter * 18.5), end = Math.round(letter * (columns < 200 ? 11.4 : 16.4)), size = Math.round(letter * 2.4)
   return { side, end, size, middle: whole - side - end - size - 48 }
 }
 /** The longest name gets its room, as long as the marks beside it keep theirs. */
@@ -69,7 +69,7 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
   }
   const latestTone = r.latestTone ?? c.soft
   // Beside the time, always: steps achieved of all, and how many are left.
-  const tallied = tally(done, r.marks.length, isNarrow), gold = look === 'dark' ? '#FFC94D' : '#8A5A00'
+  const tallied = tally(done, r.marks.length, isNarrow || (isBroad && columns < 200)), gold = look === 'dark' ? '#FFC94D' : '#8A5A00'
   // A name that has no room even in smaller letters stands whole above its line while the pointer is on it.
   let isCut = false
 
