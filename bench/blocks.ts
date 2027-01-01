@@ -34,7 +34,7 @@ if (process.argv[2] === '--part') {
   }))
   const logs = ['main1.log', 'main.log', 'claude.ai-web.log'].flatMap(f => { try { return logEvents(readFileSync(join(LOGS, f), 'utf8').split('\n'), since) } catch { return [] } })
   const rows = merge([...done.flat(), ...logs])
-  const text = `# What stopped or slowed sessions, last ${hours} h\n\n${list.length} transcripts (sub-agents included). Minutes are summed over sessions, so they can pass the clock time. Each transcript event is counted once, in one kind; a permission card (from the app log) also lies inside the time of its call. A gap after a reply is counted up to ${30} min. Made by \`bun bench/blocks.ts\`.\n\n${table(rows)}\n`
+  const text = `# What stopped or slowed sessions, last ${hours} h\n\n${list.length} transcripts (sub-agents included). Minutes are summed over sessions, so they can pass the clock time. Each transcript event is counted once, in one kind; a permission card (from the app log) also lies inside the time of its call. Hooks of one event run side by side, so their summed time is above what was waited. A gap after a reply is counted up to ${30} min. Made by \`bun bench/blocks.ts\`.\n\n${table(rows)}\n`
   if (process.argv[2]) writeFileSync(process.argv[2], text)
   console.log(text, `\n${Math.round((Date.now() - t0) / 1000)} s`)
 }
