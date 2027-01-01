@@ -35,7 +35,7 @@ export type Brief = {
 type Kit = { ui: any; T: any; L: any; c: Record<string, string>; look: Look; columns: number; letter: number; canSvg: boolean; /** The room the names of all lines share, as a part of the middle. */ share?: number }
 
 const middleOf = (columns: number, letter: number) => {
-  const whole = columns * 8 - 24 - 34, side = Math.round(letter * 18.5), end = Math.round(letter * 17.6), size = Math.round(letter * 2.4)
+  const whole = columns * 8 - 24 - 34, side = Math.round(letter * 18.5), end = Math.round(letter * 16.4), size = Math.round(letter * 2.4)
   return { side, end, size, middle: whole - side - end - size - 48 }
 }
 /** The longest name gets its room, as long as the marks beside it keep theirs. */
@@ -59,6 +59,8 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
   const grow = { flexGrow: 1, flexShrink: 1, minWidth: 0 }
   const { side, end, size: broad, middle } = middleOf(columns, letter)
   const size = isBroad ? broad : isNarrow ? 36 : 44
+  // Too little room for two texts side by side: each gets a row of its own, so both can be read.
+  const isStacked = middle < letter * 29
   const lantern = canSvg ? Box({ flexShrink: 0, children: [Svg({ source: runner(r.kind, r.mood, look, size), alt: `${r.title}: ${inWords(r.pct)} done`, width: size, height: size })] }) : ui.isTerminal && columns >= 56 ? sprite(r.kind, r.mood, { Box, T }) : T('◉', { color })
   const done = r.marks.filter(x => x === 'done').length
   const marksIn = (width: number, height: number, isFixed: boolean) => {
@@ -86,7 +88,8 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
       lantern,
       col([
         row([cell(name, Svg(letters(r.title, { size: nameSize, width: name, color: c.text! }))), cell(marks, marksIn(marks, Math.round(letter * 0.8), true)), Box({ flexShrink: 0, children: [Svg(letters(inWords(r.pct), { size: pctSize, width: pctRoom, color: c.text!, end: true }))] })], { columnGap: 'md' }),
-        row([agents, cell(step - (r.live ? Math.ceil(breadth('● ' + r.live, letter) / 8) * 8 + 16 : 0), L(r.step || ' ', { room: step - (r.live ? breadth('● ' + r.live, letter) + 12 : 0), color: c.text, size: 'footnote', wrap: 'truncate-end' })), L(r.latest || ' ', { room: middle - step - 16, color: latestTone, size: 'footnote', wrap: 'truncate-end' })], { columnGap: 'md' }),
+        ...(isStacked ? [withAgents(L(r.step || ' ', { room: middle - (r.live ? breadth('● ' + r.live, letter) + 12 : 0), color: c.text, size: 'footnote', wrap: 'truncate-end' })), L(r.latest || ' ', { room: middle, color: latestTone, size: 'footnote', wrap: 'truncate-end' })]
+          : [row([agents, cell(step - (r.live ? Math.ceil(breadth('● ' + r.live, letter) / 8) * 8 + 16 : 0), L(r.step || ' ', { room: step - (r.live ? breadth('● ' + r.live, letter) + 12 : 0), color: c.text, size: 'footnote', wrap: 'truncate-end' })), L(r.latest || ' ', { room: middle - step - 16, color: latestTone, size: 'footnote', wrap: 'truncate-end' })], { columnGap: 'md' })]),
       ], { ...grow, rowGap: 'xs' }),
       Box({ width: Math.ceil(end / 8), flexShrink: 0, flexDirection: 'column', alignItems: 'flex-end', children: [
         row([L(tallied || ' ', { end: true, size: 'footnote', weight: 'bold', color: gold, tabular: true, wrap: 'truncate-end' }), L(r.big, { end: true, size: 'heading', weight: 'bold', color: r.tone, wrap: 'truncate-end' })], { columnGap: 'md' }),

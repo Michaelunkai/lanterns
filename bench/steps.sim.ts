@@ -14,11 +14,9 @@ for (const [n, done] of [[3, 1], [40, 12], [250, 100]] as const) {
     const shut = await card(panel, 'a')
     if (n > 10) expect(shut).not.toContain(`Step number ${done + 6} of the plan`)
     await panel.press('card-a'); await w.advance(1500)
-    let open = await card(panel, 'a')
+    const open = await card(panel, 'a')
     expect(open).toContain(`Step ${done + 1} of ${n} · ${done} done · 1 under way · ${n - done - 1} to do`)
-    // The step under way is there at once; one press shows every step, done ones too.
-    expect(open).toContain(`Step number ${done + 1} of the plan`)
-    if (n > 5) { await panel.press('steps-all-a'); await w.advance(1500); open = await card(panel, 'a') }
+    // Every step is there at once, done ones too.
     for (let i = 1; i <= n; i++) expect(open).toContain(`Step number ${i} of the plan`)
     expect((open.match(/✓/g) ?? []).length).toBeGreaterThanOrEqual(done); expect(open).toContain('●')
     // The card's own press closes it from either state.

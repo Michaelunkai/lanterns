@@ -22,14 +22,15 @@ function room(ch: string): number {
   return /\p{Lu}/u.test(ch) ? 0.8 : 0.68
 }
 const sum = (text: string): number => { let n = 0; for (const ch of text) n += room(ch); return n }
-/** `weight`: under 600 the letters are narrower. */
-export const breadth = (text: string, size: number, weight = 700): number => Math.ceil(sum(text) * size * (weight < 600 ? 0.94 : 1))
+/** `weight`: up to 600 the letters are narrower, and plain ones narrower still. Running text in plain letters measures 0.87 to 0.88. */
+const share = (weight: number) => (weight < 500 ? 0.91 : weight <= 600 ? 0.94 : 1)
+export const breadth = (text: string, size: number, weight = 700): number => Math.ceil(sum(text) * size * share(weight))
 
 /** The text, or as much of its start as fits, with a sign that there is more. */
 export function fit(text: string, size: number, width: number, weight = 700): string {
   if (breadth(text, size, weight) <= width) return text
   // One look at each letter: this runs for every text of every session at every drawing.
-  const most = width / (size * (weight < 600 ? 0.94 : 1)) - room('…')
+  const most = width / (size * share(weight)) - room('…')
   let n = 0, out = ''
   for (const ch of text) { n += room(ch); if (n > most && out !== '') break; out += ch }
   return out.trimEnd() + '…'

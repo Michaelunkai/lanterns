@@ -440,7 +440,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   }
   const engines = canPick && alive.length > 0 && col([
     col([allPick('model'), allPick('effort')], { rowGap: 'xs' }),
-    T(changed() ?? 'For all sessions. A new model rereads each whole chat once, which uses more of your limits.', { room: Math.floor(columns * 8 / 3) - 48, size: 'caption', color: c.faint }),
+    T(changed() ?? 'For all sessions. A new model rereads each whole chat once, which uses more of your limits.', { size: 'caption', color: c.faint }),
   ], { rowGap: 'xs' })
   const said = (m.note || m.undo) && row([
     Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(m.note?.text ?? (m.undo!.n === 1 ? `Archived "${m.undo!.title}"` : `Archived ${m.undo!.n} sessions`), { size: 'footnote', color: m.note?.isBad ? c.slow : c.soft })] }),
@@ -490,13 +490,15 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const atTop = (s: Seen | undefined): Kid[] => (isTerm && s && m.crew && acts.crew ? atWork(s.b, s.kids, m.now - s.b.at > STALE) : [])
   const crew = (b?: Beat) => crewBar(m.crew, b, seen.map(s => s.b), acts.crew, { Box, Button, Svg: canSvg ? Svg : undefined, L, row: isTerm ? (l: any[], { borderStyle: _s, borderColor: _c, backgroundColor: _b, paddingX: _x, paddingY: _y, ...p }: any = {}) => row(l, p) : row, c, look: m.look, now: m.now, stale: STALE, isNarrow, letter: isDrawn ? letter : 18, isTerm, T: N }, b && atTop(seen.find(s => s.b.id === b.id)))
 
+  // The app draws no panel of more than 20,000 parts. Far below that, open cards go back to the steps around the present one.
+  const usual = everyone.reduce((n, s) => n + (nav.cards.has(s.b.id) ? s.b.steps.length : 0), 0) > 1000 ? 'near' : 'all'
   // ---- one session ----
   /** `cols`: the room it has, less where it stands under another. */
   const card = (s: Seen, cols = columns): any => {
     const { b, mood, due, time } = s
     // With room for it, the steps stand beside what the session writes and does right now, half and half.
     const isSplit = cols >= 92 && canSvg
-    const inner = cols * 8 - 72, half = isSplit ? Math.floor((inner - 28) / 2) : inner, stepRoom = half - 24 - 11 * letter
+    const inner = cols * 8 - 72, half = isSplit ? Math.floor((inner - 28) / 2) : inner
     const T = (text: string, p: Record<string, unknown> = {}) => (isDrawn ? L(text, { room: inner - 24, ...p }) : N(text, p))
     const isAsk = mood === 'ask'
     const isOpen = nav.cards.has(b.id)
@@ -572,6 +574,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const part = nowLeft !== undefined ? gone / Math.max(1, gone + nowLeft) : 0.1
     const times = b.steps.filter(x => x.status !== 'skip').map(x => (x.status === 'done' ? (x.a !== undefined && x.b !== undefined ? brief(Math.round((x.b - x.a) / 60_000) * 60_000) : '') : x.status === 'now' && time?.isStepOver ? brief(gone) : time?.steps[x.id] !== undefined ? brief(minutes(x.id, 0)) : '')).concat(added.map(x => brief(minutes(x.key, x.ms))))
     const size = isDrawn ? letter * 4 : isNarrow ? 52 : 76
+    // Beside the lantern a slim panel has no room for a third column: the time stands under the title.
+    const isTight = cols < (isTerm ? 56 : 72)
     // The step has a line of its own, always there; what else is to be said stands under it. Both keep their room when empty.
     const isStep = line === stepLine
     const status = [isStep ? '' : line, third].filter(Boolean).join(' · ')
@@ -598,14 +602,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           row([
             canSvg ? Svg({ source: figure(s.kind, mood, s.pct, m.look, size), alt: `${SPIRITS[s.kind]!.name}, ${Math.round(s.pct * 100)}% done`, width: size, height: size }) : isTerm && !isNarrow ? sprite(s.kind, mood, { Box, T: N }) : T('◉', { color }),
             col([
-              L(b.title, { room: beside, color: c.text, size: 'body', weight: 'semibold', ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
+              L(b.title, { room: beside, color: c.text, size: 'body', weight: 'semibold', ...(isTight ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
               // A narrow panel has no room for a third column, so the time stands under the title.
-              isNarrow && row(cell, { columnGap: 'sm', flexWrap: 'wrap' }),
+              isTight && row(cell, { columnGap: 'sm', flexWrap: 'wrap' }),
               L(stepLine || where.word, { room: beside, color: stepLine ? c.text : c.soft, size: 'footnote', maxLines: 2 }),
               L(status || '\u00a0', { room: beside, color: isAsk ? c.ask : c.soft, size: 'caption', maxLines: 2, tabular: true }),
             ], { flexGrow: 1, flexShrink: 1, minWidth: 0, rowGap: 0 }),
-            !isNarrow && col(cell, { alignItems: 'flex-end', flexShrink: 0 }),
-          ], { columnGap: 'md' }),
+            !isTight && col(cell, { alignItems: 'flex-end', flexShrink: 0 }),
+          ], { columnGap: 'md', ...(isTerm ? { alignItems: 'flex-start' } : {}) }),
           // Few steps carry their minutes. Many are marks alone, as many as fit one line. Opened, the marks stand under this button, where each can say its step.
           marks.length > 0 && canSvg && !isOpen && Svg({ source: marks.length <= Math.floor((cols * 8 - 40) / 60) ? segments(marks, part, color, m.look, cols * 8 - 60, times) : strip(marks, color, m.look, cols * 8 - 60, isDrawn ? 18 : 12), alt: `${s.done} of ${s.total + added.length} steps done` }),
           marks.length > 0 && isTerm && row([stepBar(marks, color, Math.min(80, cols - 18), { Box, T: N, c }), tallied === '' && N(`${s.done}/${s.total + added.length}`, { color: c.text })]),
@@ -637,7 +641,10 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const archive = m.archiving.has(b.id) ? action(`arch-${b.id}`, `Archiving ${b.title}`, 'box', 'Archiving…', undefined) : action(`arch-${b.id}`, `Archive ${b.title}`, 'box', 'Archive', () => acts.archive(b))
     const w = working(b, m.now)
     const sign = { done: '✓', now: '●', todo: '○', skip: '–' }
-    const view = nav.views.get(b.id) ?? 'near'
+    // Opened, every step stands there: done, under way and open. One press leaves the ones around the present one.
+    const view = nav.views.get(b.id) ?? usual
+    // What stands beside a step: its mark and number, its time, and the frame of the one under way.
+    const numRoom = Math.ceil(breadth(`○ ${'0'.repeat(String(where.of).length)}`, letter) / 8)
     const folds = (key: string, byItself: boolean) => isUnfolded(nav, key, byItself)
     /** A line that folds or unfolds what stands under or above it. */
     const fold = (key: string, isUp: boolean, text: string, more: string, press: () => void, isBold = false) => Button({ key, label: `${text} ${more}. ${isUp ? 'Fold' : 'Show'}`, plain: true, onPress: press, children: [row([
@@ -654,11 +661,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         : x.status === 'now' ? (time!.isStepOver ? `${ticking(w - (x.a ?? w))} so far` : `${left(e)} left`) : left(e)
       return at
     }
+    // A step gets all the room that its number and the longest time of the list leave.
+    const stepRoom = half - numRoom * 8 - Math.max(...['under 1 min', ...b.steps.map(timeOf)].map(t => breadth(t, letter, 400))) - 34
     const stepRow = ({ s: x, n, text }: Row<Beat['steps'][number]>) => {
       const at = timeOf(x)
       const isNow = x.status === 'now'
       const face = row([
-        Box({ flexShrink: 0, ...(isDrawn ? { width: Math.ceil(breadth(`○ ${'0'.repeat(String(where.of).length)}`, letter) / 8) } : {}), children: [L(x.status !== 'skip' ? `${sign[x.status]} ${n}` : sign[x.status], { color: x.status === 'done' ? c.ok : isNow ? tint(s.kind, m.look) : c.faint, size: 'footnote', tabular: true })] }),
+        Box({ flexShrink: 0, ...(isDrawn ? { width: numRoom } : {}), children: [L(x.status !== 'skip' ? `${sign[x.status]} ${n}` : sign[x.status], { color: x.status === 'done' ? c.ok : isNow ? tint(s.kind, m.look) : c.faint, size: 'footnote', tabular: true })] }),
         Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [L(text, { room: stepRoom, color: isNow ? c.text : x.status === 'todo' ? c.soft : c.faint, size: 'footnote', weight: isNow ? 'semibold' : 'regular', ...(isOpen ? {} : { maxLines: isNow ? 2 : 1 }) })] }),
         Box({ flexShrink: 0, children: [L(at || '\u00a0', { end: true, color: isNow ? c.text : c.faint, size: 'footnote', tabular: true })] }),
       ], { alignItems: 'flex-start' })
@@ -747,9 +756,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const tools = () => {
       const to = chaptersOf(b.steps).find(x => x.isNow)
       return row([
-        to && pill(`jump-${b.id}`, 'Step under way', () => { acts.view(b.id, 'near'); acts.fold(`c:in:${b.id}-${to.key.trim()}`, true); acts.show(`now-${b.id}`) }),
-        s.total > s.done && s.done > 0 && pill(`only-${b.id}`, view === 'open' ? 'Done ones too' : 'Only open steps', () => acts.view(b.id, view === 'open' ? 'near' : 'open')),
-        !isTerm && b.steps.length > 5 && pill(`steps-all-${b.id}`, view === 'all' ? 'Fewer steps' : 'Every step', () => acts.view(b.id, view === 'all' ? 'near' : 'all')),
+        to && pill(`jump-${b.id}`, 'Step under way', () => { acts.fold(`c:in:${b.id}-${to.key.trim()}`, true); acts.show(`now-${b.id}`) }),
+        s.total > s.done && s.done > 0 && pill(`only-${b.id}`, view === 'open' ? 'Done ones too' : 'Only open steps', () => acts.view(b.id, view === 'open' ? 'all' : 'open')),
+        !isTerm && (b.steps.length > 11 || chaptersOf(b.steps).length > 1) && pill(`steps-all-${b.id}`, view === 'all' ? 'Fewer steps' : 'Every step', () => acts.view(b.id, view === 'all' ? 'near' : 'all')),
       ], { flexWrap: 'wrap', rowGap: 'xs' })
     }
     // What the session does and writes right now, newest first, in its own words and as plain text.
@@ -759,34 +768,41 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const a = b.acts, x = b.steps.find(y => y.status === 'now')
       const has = isOpen && a && x && a.step === x.id && a.n > 0
       if (says.length === 0 && !has && doing === '' && !isBusy) return undefined
-      const room = (isBeside ? half : inner) - 32, side = 4 * letter
+      const room = (isBeside ? half : inner) - 32, side = breadth('00:00', letter) + 12
       const lh = Math.round(letter * 1.35)
-      let used = 0
-      const text = (t: string, width: number, most: number, p: Record<string, unknown>) => { if (isDrawn) used += lined(t, letter, width, most, 400).length * lh + 4; return L(t, { room: width, size: 'caption', maxLines: most, ...p }) }
+      let used = 0, rowsUsed = 0
+      const text = (t: string, width: number, most: number, p: Record<string, unknown>) => { if (isDrawn) { const n = lined(t, letter, width, most, p.weight ? 600 : 400).length; used += n * lh + 4; rowsUsed += n } return L(t, { room: width, size: 'caption', maxLines: most, ...p }) }
+      if (isTerm && says.length === 0 && !has) return undefined
       const now = isTerm ? false : text(doing ? `Now: ${doing}` : isBusy && !isAsk ? 'Now: thinking' : 'Nothing runs in it right now', room, 1, { color: tint(s.kind, m.look), weight: 'semibold', wrap: 'truncate-end' })
       // Closed, the newest message has two or three lines and the others one, so the card keeps its height as they come.
       const first = isOpen ? 6 : isSplit ? 3 : 2, other = isOpen ? 2 : 1, acts_ = isOpen ? 4 : 0
-      const most = (i: number) => (i === 0 ? first : other)
+      // The newest takes the room of those that have not come yet: nothing is cut while there is space for it.
+      const most = (i: number) => (i === 0 ? first + (isOpen || isSplit ? Math.max(0, 5 - says.length) * other : 0) : other)
       const rows = says.map((y, i) => row([
         Box({ flexShrink: 0, children: [L(clock(y.at), { size: 'caption', color: c.faint, tabular: true })] }),
         Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [text(isOpen ? y.text : y.text.replace(/\s+/g, ' ').slice(0, 600), room - side, most(i), { color: i === 0 ? c.text : c.soft })] }),
       ], { key: `say-${b.id}-${y.at}-${i}`, alignItems: 'flex-start' } as any))
+      const lines = 1 + first + 4 * other + (acts_ > 0 ? 2 + acts_ : 0), parts = 1 + 5 + (acts_ > 0 ? 1 + acts_ : 0)
+      const act = (y: { what: string; ms?: number; isNo?: boolean }, i: number) => row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [text(`· ${y.what}${y.isNo ? ' (did not work)' : ''}`, room - 5 * letter, 1, { color: y.isNo ? c.slow : c.soft, wrap: 'truncate-end' })] }), Box({ flexShrink: 0, children: [L(y.ms === undefined ? 'now' : ticking(y.ms), { end: true, size: 'caption', color: c.faint, tabular: true })] })], { key: `act-${i}`, alignItems: 'flex-start' } as any)
+      // Drawn letters have a known height: what the words leave empty shows its latest actions instead.
+      const spareRows = (least: number) => (isDrawn ? Math.max(least, Math.min((isOpen ? 12 : lines) - rowsUsed, Math.floor((lines * lh + parts * 4 - used) / (lh + 4)))) : least)
       const did = has ? [
-        text(`Done in this step so far: ${a.n} ${a.n === 1 ? 'action' : 'actions'}${a.n > a.list.length ? `, the last ${a.list.length} here` : ''}. These are actions, not planned steps.`, room, 1, { color: c.faint, wrap: 'truncate-end' }),
-        ...a.list.slice(-acts_).map((y, i) => row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [text(`· ${y.what}${y.isNo ? ' (did not work)' : ''}`, room - 5 * letter, 1, { color: y.isNo ? c.slow : c.soft, wrap: 'truncate-end' })] }), Box({ flexShrink: 0, children: [L(y.ms === undefined ? 'now' : ticking(y.ms), { end: true, size: 'caption', color: c.faint, tabular: true })] })], { key: `act-${i}`, alignItems: 'flex-start' } as any)),
-      ] : []
-      // Its height is that of all it may ever hold: words come in all the time, and nothing under it may move with them.
-      const lines = 1 + first + 4 * other + (acts_ > 0 ? 1 + acts_ : 0), parts = 1 + 5 + (acts_ > 0 ? 1 + acts_ : 0)
-      const blank = (isDrawn ? lines * lh + parts * 4 - used : 0) + 2
+        text(`Done in this step so far: ${a.n} ${a.n === 1 ? 'action' : 'actions'}${a.n > a.list.length ? `, the last ${a.list.length} here` : ''}. These are actions, not planned steps.`, room, 2, { color: c.faint }),
+        ...a.list.slice(-spareRows(acts_)).map(act),
+      ] : !isOpen && isDrawn && a && x && a.step === x.id && spareRows(0) > 0 ? a.list.slice(-spareRows(0)).map(act) : []
+      // Closed, its height is that of all it may ever hold: words come in all the time, and nothing under it may move with them.
+      // Opened that would be a tall empty box beside a short list: there it keeps the room it has once needed, and three rows more.
+      const kept = isDrawn && isOpen ? spare(nav.rooms, `live-${b.id}|${columns}`, used, m.now, Math.max(0, Math.min(3 * (lh + 4), lines * lh + parts * 4 - used))) : undefined
+      const blank = (kept ? (kept.cut ? 0 : kept.left) : isDrawn ? lines * lh + parts * 4 - used : 0) + 2
       // A terminal draws no empty picture: there the rows stand in a box as tall as all they may ever take, from the first word.
       if (isTerm) return col([Box({ flexDirection: 'column', height: lines - 1, overflow: 'hidden', children: [...rows, ...did] })], { key: `live-${b.id}`, backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md' })
-      return col([now, ...rows, ...did, empty(blank)],{ key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
+      return col([now, ...rows, ...did, empty(blank)], { key: `live-${b.id}`, rowGap: 'xs', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm', ...(kept?.cut ? { height: (kept.cut + 20) / ROW, overflow: 'hidden' } : {}) })
     }
     /** The steps on the left, what it writes and does on the right. On a narrow panel one above the other. */
     const work = () => {
       if (isTerm) return [live(false), col([isOpen && tools(), ...everyStep()], { key: `steps-${b.id}` })]
       const hasList = added.length > 0 || (isOpen ? b.steps.length > 0 : s.total > s.done && b.steps.length > 0)
-      const l = hasList ? roomy(`steps-${b.id}-${isOpen}-${view}-${nav.pressedAt}`, col([isOpen && tools(), ...list()], { key: `steps-${b.id}`, rowGap: 'xs' }), 2 * (letter + 8)) : undefined
+      const l = hasList ? roomy(`steps-${b.id}-${isOpen}-${view}-${nav.pressedAt}`, col([isOpen && tools(), ...list()], { key: `steps-${b.id}`, rowGap: 'xs' }), isSplit && !isOpen ? 0 : letter + 8) : undefined
       const r = live(isSplit && hasList)
       if (!isSplit || !l || !r) return [r, l]
       return [Box({ key: `work-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-start', children: [l, r].map(x => Box({ width: '50%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })]
@@ -828,6 +844,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const list = n.questions ?? []
       const isOne = list.length === 1 && !list[0]!.isMany
       const isWhole = list.every(q => (has[q.q] ?? []).length > 0)
+      // The app draws a field of one line about 24 letters wide, whatever room there is: its hint has to fit that.
       const typed = (key: string, label: string, submitLabel: string, onSubmit: (text: string) => void) => Input({ key: `${key}-${n.id}`, label: '', placeholder: label, submitLabel, onSubmit: (text: string) => { if (text.trim()) onSubmit(text) } })
       const answers = (more: Record<string, string> = {}) => ({ act: 'answers' as const, answers: { ...Object.fromEntries(list.map(q => [q.q, (has[q.q] ?? []).join(', ')])), ...more } })
       const send = (x: Omit<Reply, 'at'>) => acts.answer(b, n, x)
@@ -841,17 +858,17 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           : n.kind === 'permit' ? [
             row([pill(`yes-${n.id}`, 'Allow', () => send({ act: 'allow' }), true), pill(`no-${n.id}`, 'Deny', () => send({ act: 'deny' }))]),
             ...(n.wider ?? []).map(w => wide(`wider-${n.id}-${w.n}`, w.label, '', false, () => send({ act: 'wider', n: w.n }))),
-            typed('nowhy', 'Or deny, and say what to do instead', 'Deny', text => send({ act: 'deny', text })),
+            typed('nowhy', 'Or deny and say why', 'Deny', text => send({ act: 'deny', text })),
           ]
           : n.kind === 'plan' ? [
             row([pill(`yes-${n.id}`, 'Approve the plan', () => send({ act: 'allow' }), true), pill(`no-${n.id}`, 'Keep planning', () => send({ act: 'deny' }))]),
-            typed('nowhy', 'Or say what to change', 'Send', text => send({ act: 'deny', text })),
+            typed('nowhy', 'Or what to change', 'Send', text => send({ act: 'deny', text })),
           ]
           : n.kind === 'question' ? [
             ...list.flatMap((q, i) => [
               T(q.isMany ? `${q.q} (pick any number)` : q.q, { size: 'footnote', color: c.text }),
               ...q.options.map((o, k) => wide(`opt-${n.id}-${i}-${k}`, o.label, o.note, (has[q.q] ?? []).includes(o.label), () => (isOne ? send({ act: 'answers', answers: { [q.q]: o.label } }) : acts.pick(n, q.q, o.label, q.isMany)))),
-              isOne ? typed('own', 'Or answer in your own words', 'Answer', text => send({ act: 'answers', answers: { [q.q]: text } }))
+              isOne ? typed('own', 'Or your own answer', 'Answer', text => send({ act: 'answers', answers: { [q.q]: text } }))
                 : typed(`own${i}`, (has[q.q] ?? []).some(x => !q.options.some(o => o.label === x)) ? `Yours: ${has[q.q]!.join(', ')}`.slice(0, 60) : 'Or in your own words', 'Use', text => acts.pick(n, q.q, text.trim(), false)),
             ]),
             !isOne && (isWhole ? row([pill(`send-${n.id}`, list.length > 1 ? 'Send the answers' : 'Send the answer', () => send(answers()), true)]) : T('Pick an answer for each, then send them together.', { size: 'caption' })),
@@ -937,7 +954,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         press: () => acts.toggle(b.id),
         ...(liveN => (liveN === undefined ? {} : { live: liveWords(liveN) }))(crewCount(m.crew, b, m.now, STALE)),
       }, [archive, handoff, toggle], { ui, T: N, L, c, look: m.look, columns, letter, canSvg, share })
-      const below = [...wanting.map(ask), addBox(), ...told, extra, ...(isTerm ? [Box({ key: `every-${b.id}`, flexDirection: 'column', paddingLeft: 2, children: everyStep() })] : [])].filter(Boolean)
+      // A question stands in a frame of its own colour, so it is seen to belong to the line above it.
+      const below = [...wanting.map(n => Box({ key: `frame-${n.id}`, flexDirection: 'column', backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', children: [ask(n)] })), addBox(), ...told, extra, ...(isTerm ? [Box({ key: `every-${b.id}`, flexDirection: 'column', paddingLeft: 2, children: everyStep() })] : [])].filter(Boolean)
       return below.length > 0 ? Box({ key: `low-${b.id}`, flexDirection: 'column', rowGap: 'xs', children: [lined, ...below] }) : lined
     }
     return Box({
@@ -952,16 +970,16 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         ...told,
         isTerm && extra,
         ...work(),
-        roomy(`kids-${b.id}-${isOpen}`, kidsUnder(s, cols), 3 * (letter + 12)),
+        roomy(`kids-${b.id}-${isOpen}`, kidsUnder(s, cols), letter + 12),
         isOpen && col([T(facts, { size: 'caption', color: c.faint }), why !== '' && T(why, { size: 'caption', color: c.faint })]),
         !isTerm && Box({ flexDirection: 'row', columnGap: 'sm', children: isNarrow ? [handoff, toggle] : [archive, handoff, toggle] }),
         !isTerm && isNarrow && Box({ flexDirection: 'row', children: [archive] }),
         !isTerm && toolRow(kitT, m.moves, b, visit, acts.move),
         !isTerm && extra,
         !isTerm && crew(b),
-        ...(isDrawn && isSplit ? [Box({ key: `foot-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-end', children: [engine(), demands()].map((x, i) => Box({ width: i ? '45%' : '55%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })] : isTerm ? [demands()] : [engine(), demands()]),
+        ...(isDrawn && isSplit && inner >= 1800 ? [Box({ key: `foot-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-end', children: [engine(), demands()].map((x, i) => Box({ width: i ? '45%' : '55%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })] : isTerm ? [demands()] : [engine(), demands()]),
         again,
-        isOpen && roomy(`tail-${b.id}`, col([trustBox({ T, col, c }, b, due, m.limits, m.now), spentCard({ T, c }, b), trailBox({ T, col, c }, b.id, b.trail, s.isGone)], { rowGap: 'sm' }), 6 * (letter + 10)),
+        isOpen && roomy(`tail-${b.id}`, col([trustBox({ T, col, c }, b, due, m.limits, m.now), spentCard({ T, c }, b), trailBox({ T, col, c }, b.id, b.trail, s.isGone)], { rowGap: 'sm' }), 2 * (letter + 10)),
         isSelf ? isOpen && row([T('You are in this session.', { room: inner - 10 * letter, size: 'caption', color: c.faint }), (isMany || under) && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]) : isOpen && (isMany || under) && row([pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
       ].filter(Boolean),
     })
@@ -1024,7 +1042,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     ] })
   }
   const finder = isMany && row([
-    Box({ width: isWide ? '40%' : '60%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Input({ key: `find-${nav.findNo}`, label: '', placeholder: 'Find a session by its name', submitLabel: 'Find', onInput: (text: string) => acts.find(text), onSubmit: (text: string) => acts.find(text) })] }),
+    Box({ width: isWide ? '40%' : '60%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [Input({ key: `find-${nav.findNo}`, label: '', placeholder: 'Find a session', submitLabel: 'Find', onInput: (text: string) => acts.find(text), onSubmit: (text: string) => acts.find(text) })] }),
     nav.find !== '' && Box({ flexShrink: 1, minWidth: 0, children: [T(`${found.length} of ${seen.length} with "${nav.find.slice(0, 24)}"`, { size: 'footnote', color: found.length ? c.text : c.ask, ...(isDrawn ? { room: 24 * letter } : {}) })] }),
     nav.find !== '' && Box({ flexShrink: 0, children: [pill('unfind', 'Show all', acts.unfind)] }),
     nav.cards.size > 1 && Box({ flexShrink: 0, children: [pill('shut-all', isNarrow ? 'Close all' : `Close all ${nav.cards.size} cards`, acts.shutAll)] }),

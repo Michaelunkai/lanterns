@@ -72,8 +72,10 @@ export function quickBox(k: Kit, nav: Nav, items: QuickItem[], self: string, now
   const spotBy = new Map(list.map(x => [x.b.id, spotOf(x)]))
   const lines = hands.lines?.(list.map(x => x.b), b => spotBy.get(b.id) === pick, b => hands.choose(spotBy.get(b.id) ?? b.id))
   return col([
-    ...(lines ? [lines] : [T('Send to a session:  ▶ working  ◔ waiting  ! needs you', { size: 'caption', color: c.faint }),
-      Box({ flexDirection: 'row', flexWrap: 'wrap', columnGap: 'xs', rowGap: 'xs', children: list.map(button) })]),
+    ...(lines ? [lines] : [
+      row(['Send to a session:', '▶ working', '◔ waiting', '! needs you'].map(t => Box({ flexShrink: 0, children: [T(t, { size: 'caption', color: c.faint })] })), { flexWrap: 'wrap', columnGap: 'md', rowGap: 0 }),
+      Box({ flexDirection: 'row', flexWrap: 'wrap', columnGap: 'xs', rowGap: 'xs', children: list.map(button) }),
+    ]),
     ...under(),
   ], { key: 'quick', rowGap: 'xs', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
 }
