@@ -176,11 +176,11 @@ export function sprite(kind: number, mood: Mood, { Box, T }: Pick<Kit, 'Box' | '
   return Box({ flexDirection: 'column', flexShrink: 0, width: SPRITE, children: rows })
 }
 /** What is left of a session, in plain words: how many steps, and the next ones by name. */
-export function aheadOf(steps: { text: string; status: string }[], added = 0): string {
+export function aheadOf(steps: { text: string; status: string }[], added = 0, first: string[] = []): string {
   const todo = steps.filter(s => s.status === 'todo'), n = todo.length + added
   if (steps.length + added === 0) return ''
   if (n === 0) return steps.some(s => s.status === 'now') ? 'Left: only this step' : 'Nothing left'
-  const at = steps.findIndex(s => s.status === 'now'), next = [...todo.filter(s => steps.indexOf(s) > at), ...todo.filter(s => steps.indexOf(s) < at)]
+  const at = steps.findIndex(s => s.status === 'now'), next = [...first.map(text => ({ text })), ...todo.filter(s => steps.indexOf(s) > at), ...todo.filter(s => steps.indexOf(s) < at)]
   return `Left: ${n} ${n === 1 ? 'step' : 'steps'}${next[0] ? ` · next: ${next[0].text}` : ''}${next[1] ? ` · then: ${next[1].text}` : ''}`
 }
 /** What stands before the word on a button. */
@@ -257,5 +257,16 @@ export function orangeBox({ Box, T, isTerm, isShort }: { Box: any; T: any; isTer
     Box({ flexShrink: 0, children: [T(isShort ? '+' : '+ Add', { color: o.line, weight: 'bold' })] }),
     Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [field, under].filter(Boolean) }),
     ...(picture ? [small(`pic-${picture.id}`, 'Add the picture on the clipboard', isShort ? 'Img' : '+ Image', picture.add)] : []),
+  ] })
+}
+
+/** The purple of the small box for what goes first in line: nothing else on the panel has it. */
+export const PURPLE = { dark: { line: '#B98CFF', back: '#2A1B45' }, light: { line: '#6B35C9', back: '#EFE6FF' } }
+/** A field much smaller than the orange one, right above it: one low row with no frame. */
+export function purpleBox({ Box, T, isTerm, isShort }: { Box: any; T: any; isTerm: boolean; isShort?: boolean }, look: 'dark' | 'light', key: string, field: any): any {
+  const o = PURPLE[look]
+  return Box({ key, flexDirection: 'row', alignSelf: 'flex-start', alignItems: isTerm ? undefined : 'center', columnGap: isTerm ? 1 : 'sm', width: isShort ? '100%' : '55%', backgroundColor: o.back, paddingX: isTerm ? 1 : 'sm', children: [
+    Box({ flexShrink: 0, children: [T(isShort ? '▲' : '▲ First', { color: o.line, weight: 'bold', ...(isTerm ? {} : { size: 'caption' }) })] }),
+    Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [field] }),
   ] })
 }

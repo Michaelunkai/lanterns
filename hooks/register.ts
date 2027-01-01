@@ -11,7 +11,7 @@ import { isWritten } from './beatfile'
 import { fresher, heldOn, overlaid } from './fresh'
 import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due, floored } from './due'
-import { again, byAge, demandText, fileSteps, FINE_ALL, MORE_STEPS, ruleSteps, typedSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
+import { again, byAge, inLine, demandText, fileSteps, FINE_ALL, MORE_STEPS, ruleSteps, typedSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
 import { moreExact } from './dial'
 import { heed, heldUp, newHeed, SPEED } from './speed'
 import { choicesIn, fullId, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
@@ -253,7 +253,7 @@ const flying = new Set<string>()
 /** The turn in which each one arrived. */
 const takenIn = new Map<string, string | undefined>()
 /** A demand that could not be saved: its words stay on the card. */
-let unsaved: { sid: string; text: string; why: string }[] = []
+let unsaved: { sid: string; text: string; why: string; isFirst?: boolean }[] = []
 let plans: { n: number; in: number; out: number } | undefined
 let drawnAt = 0
 let lastAt = 0
@@ -2043,7 +2043,7 @@ async function feed($: any) {
     fedAt = now
     await settle($, out)
   }
-  const waiting = mine.filter(d => d.state === 'waiting')
+  const waiting = inLine(mine.filter(d => d.state === 'waiting'))
   if (waiting.length === 0) return
   if (me.handoff?.state === 'done' && !isHeld) {
     for (const d of waiting) await editDemand($, d.id, asRead(d, x => ({ ...x, state: 'failed', since: now, why: 'the session had handed off' })))
@@ -2438,11 +2438,11 @@ async function pressPicture($: any, b: Beat, off?: number) {
   saidOf($, b.id, r.pics.length ? undefined : r.why ? `No picture taken: ${r.why}` : 'No picture on the clipboard: copy one first', [...(pics.get(b.id)?.has ?? []), ...r.pics])
 }
 /** What you typed, with the pictures beside the field and those whose files you dropped on it. */
-async function pressWithPictures($: any, b: Beat, typed: string) {
+async function pressWithPictures($: any, b: Beat, typed: string, isFirst = false) {
   const text = typedIn(typed)
   if (text === '' && typed.trim() !== '') return tell($, 'That was the line of the box itself, so nothing was sent. Type what you want and press Enter.')
   const has = pics.get(b.id)?.has ?? [], named = platform === 'windows' ? picturesIn(text, has.length) : { text, paths: [] }
-  if (has.length === 0 && named.paths.length === 0) return pressDemand($, b, text)
+  if (has.length === 0 && named.paths.length === 0) return pressDemand($, b, text, undefined, false, [], isFirst)
   saidOf($, b.id, undefined, [])
   let more: Pic[] = [], words = text
   if (named.paths.length > 0) {
@@ -2450,9 +2450,9 @@ async function pressWithPictures($: any, b: Beat, typed: string) {
     // One that could not be read leaves the words as you wrote them, with its path in them.
     if (r.pics.length === named.paths.length) { more = r.pics; words = named.text }
   }
-  return pressDemand($, b, words.trim() === '' ? (has.length + more.length > 1 ? 'Look at the attached pictures' : 'Look at the attached picture') : words, undefined, false, [...has, ...more])
+  return pressDemand($, b, words.trim() === '' ? (has.length + more.length > 1 ? 'Look at the attached pictures' : 'Look at the attached picture') : words, undefined, false, [...has, ...more], isFirst)
 }
-async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; skip?: string; unskip?: string }, isResave = false, withPics: Pic[] = []): Promise<string | undefined> {
+async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; skip?: string; unskip?: string }, isResave = false, withPics: Pic[] = [], isFirst = false): Promise<string | undefined> {
   const words = text.replace(/\r\n?/g, '\n')
   if (words.trim() === '') return undefined
   const at = Math.max(drawnAt, lastAt + 1)
@@ -2461,7 +2461,7 @@ async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; 
   // Its steps stand on the card with the press itself, cut by rule: no model is waited for, and it goes out at once.
   const ruled = isFine && !order ? ruleSteps(words) : []
   const steps0 = ruled.length > 0 ? timePlan(ruled, b.steps, working(b, at), learned, words) : undefined
-  const d: Demand = { v: 2, id, sid: b.id, lid: b.lid, title: b.title, text: words, ...(withPics.length ? { pics: withPics } : {}), at, state: 'waiting', since: at, ms: order?.ms ?? firstFigure(words, learned, b.steps, working(b, at)), plan: steps0 ? 'done' : isFine && !order ? 'planning' : 'none', ...(order ? { isOrder: true, ...(order.skip ? { skip: order.skip } : {}), ...(order.unskip ? { unskip: order.unskip } : {}) } : {}), ...(steps0 ? { steps: steps0, plannedAt: at } : {}) }
+  const d: Demand = { v: 2, id, sid: b.id, lid: b.lid, title: b.title, text: words, ...(withPics.length ? { pics: withPics } : {}), ...(isFirst ? { isFirst } : {}), at, state: 'waiting', since: at, ms: order?.ms ?? firstFigure(words, learned, b.steps, working(b, at)), plan: steps0 ? 'done' : isFine && !order ? 'planning' : 'none', ...(order ? { isOrder: true, ...(order.skip ? { skip: order.skip } : {}), ...(order.unskip ? { unskip: order.unskip } : {}) } : {}), ...(steps0 ? { steps: steps0, plannedAt: at } : {}) }
   if (demoSince > 0) { demoDemands.set(b.id, sameDemand(demoDemands.get(b.id) ?? [], { ...d, plan: 'none' })); return id }
   unsaved = unsaved.filter(x => x.sid !== b.id || x.text !== words)
   // First of all into the session's ledger, the file every hand-off is checked against: whatever happens to the demand
@@ -2480,7 +2480,7 @@ async function pressDemand($: any, b: Beat, text: string, order?: { ms: number; 
   } catch (err) {
     pressedDemands.delete(id)
     demands.set(b.id, (demands.get(b.id) ?? []).filter(x => x.id !== id))
-    unsaved = [...unsaved, { sid: b.id, text: words, why: String((err as Error)?.message ?? err).slice(0, 140) }]
+    unsaved = [...unsaved, { sid: b.id, text: words, why: String((err as Error)?.message ?? err).slice(0, 140), ...(isFirst ? { isFirst } : {}) }]
     await keep($)
     return undefined
   }
@@ -2499,7 +2499,7 @@ async function resave($: any) {
     for (const x of [...unsaved]) {
       const b = allBeats.find(y => y.id === x.sid) ?? beats.find(y => y.id === x.sid)
       if (!b || x.text.length > MOST) continue
-      if ((await pressDemand($, b, x.text, undefined, true)) === undefined) break
+      if ((await pressDemand($, b, x.text, undefined, true, [], x.isFirst)) === undefined) break
     }
   } finally {
     isResaving = false
@@ -4086,7 +4086,7 @@ function actsFor($: any, n: Nav = nav, isLent = false): Acts {
       picks.set(n.id, { ...old, [q]: isMany ? (had.includes(label) ? had.filter(x => x !== label) : [...had, label]) : [label] })
       redraw()
     },
-    add: (b, text) => void pressWithPictures($, b, text).then(redraw).catch(failed),
+    add: (b, text, isFirst) => void pressWithPictures($, b, text, isFirst).then(redraw).catch(failed),
     picture: (b, off) => void pressPicture($, b, off).then(redraw).catch(failed),
     keep: text => { unsaved = unsaved.filter(x => x.text !== text); redraw() },
     again: d => void retryDemand($, d).then(redraw).catch(failed),
@@ -4818,7 +4818,7 @@ export const register: Register = (on: any) => {
     return {}
   })
   // Alt+V and Ctrl+V in an orange box, as at the prompt: the picture on the clipboard goes beside the field.
-  on('ui.focus', async ($: any, e: any, next: any) => { fieldOf = /^(?:band-)?add-(.+)-[^-]+$/.exec(String(e.element ?? ''))?.[1] ?? ''; return next(e) })
+  on('ui.focus', async ($: any, e: any, next: any) => { fieldOf = /^(?:band-)?(?:add|first)-(.+)-[^-]+$/.exec(String(e.element ?? ''))?.[1] ?? ''; return next(e) })
   on('ui.key', async ($: any, e: any, next: any) => {
     if (e.component === 'Prompt' || fieldOf === '' || String(e.key).toLowerCase() !== 'v' || !(e.alt || e.meta || e.ctrl)) return next(e)
     const b = [...(me ? [me] : []), ...beats].find(x => x.id === fieldOf)

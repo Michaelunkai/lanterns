@@ -9,7 +9,7 @@ import { kidsOf, rootsOf } from './groups'
 import { percentOf, inWords } from './percent'
 import { STALE } from './roster'
 import { tally, whereOf } from './stepsview'
-import { aheadOf, bar, BOXED, GOLD, orangeBox } from './term'
+import { aheadOf, bar, BOXED, GOLD, orangeBox, purpleBox } from './term'
 import { agree, assign, INK, moodOf, pressOf, type Acts, type Model } from './view'
 import { brief, clockBy } from './words'
 
@@ -64,6 +64,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
   }
   const last_ = m.demands.get(main.b.id) ?? []
   const field = (height ?? 40) >= 22 && most >= list.length + 5 && orangeBox({ Box: ui.Box, T, isTerm: true, isShort: isTiny }, m.look, 'band-add', ui.Input({ key: `band-add-${main.b.id}-${m.lastTyped?.get(main.b.id) ?? (last_.length ? last_[last_.length - 1]!.id : 0)}`, label: '', placeholder: `Type a demand or step for ${main.b.title.slice(0, 40)}`, submitLabel: 'Add', onSubmit: (text: string) => { if (text.trim() || m.pics?.get(main.b.id)?.has.length) acts.add(main.b, text) } }), acts.picture && { add: () => acts.picture!(main.b), has: m.pics?.get(main.b.id)?.has ?? [], said: m.pics?.get(main.b.id)?.said, drop: i => acts.picture!(main.b, i), Button: ui.Button, id: `band-${main.b.id}` })
+  const firstField = field && most >= list.length + 6 && purpleBox({ Box: ui.Box, T, isTerm: true, isShort: isTiny }, m.look, 'band-first', ui.Input({ key: `band-first-${main.b.id}-${m.lastTyped?.get(main.b.id) ?? (last_.length ? last_[last_.length - 1]!.id : 0)}`, label: '', placeholder: 'First in line: do this next', submitLabel: 'First', onSubmit: (text: string) => { if (text.trim() || m.pics?.get(main.b.id)?.has.length) acts.add(main.b, text, true) } }))
   const told = (x: (typeof all)[number]) => {
     if (!isTold || x.mood === 'rest' || x.mood === 'done') return undefined
     const does = x.mood === 'ask' ? x.b.ask ?? 'Waits for your answer' : x.mood === 'hold' ? 'Nothing runs until you resume' : x.b.doing ? x.b.doing.what : 'Thinking or writing'
@@ -99,6 +100,6 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
     row([grow(T(words, { color: asks ? c.ask : c.text, weight: 'bold' })), key('band-full', 'Open the whole Lanterns panel', isTiny ? '[open]' : '[open panel]', acts.full, c.hold)], { key: 'band-top' }),
     ...list.flatMap(x => [lane(x), told(x), ...(x === main && spare > 0 ? [...helpers(), ...near()] : [])]).filter(Boolean),
     // What you have just added, until it stands in the session's own list.
-    ...(field ? [...last_.filter(d => isOpenDemand(d) && d.state !== 'listed' && !main.b.due?.took?.includes(d.id) && m.now - d.at < 60_000).slice(-1).map(d => row([fixed(T('[+]', { color: c.ask, weight: 'bold' })), grow(T(d.text.replace(/\s+/g, ' '), { color: c.text })), fixed(T(d.state === 'taken' ? 'it has it' : 'on its way', { color: c.soft }))], { key: 'band-new', paddingLeft: 2 })), field] : []),
+    ...(field ? [...last_.filter(d => isOpenDemand(d) && d.state !== 'listed' && !main.b.due?.took?.includes(d.id) && m.now - d.at < 60_000).slice(-1).map(d => row([fixed(T('[+]', { color: c.ask, weight: 'bold' })), grow(T(d.text.replace(/\s+/g, ' '), { color: c.text })), fixed(T(d.state === 'taken' ? 'it has it' : 'on its way', { color: c.soft }))], { key: 'band-new', paddingLeft: 2 })), firstField, field].filter(Boolean) : []),
   ] })
 }

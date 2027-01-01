@@ -41,6 +41,8 @@ export type Demand = {
   steps?: { text: string; ms: number }[]
   plan: 'planning' | 'done' | 'none'
   plannedAt?: number
+  /** Typed in the purple box: it goes before every step that is open. */
+  isFirst?: boolean
   /** A word on its present work, such as to skip a step: told as it stands, with no steps of its own. */
   isOrder?: boolean
   /** The step you skipped, or took back from being skipped, for the card to show at once. */
@@ -66,6 +68,8 @@ export const isReady = (d: Demand, now: number) => d.state === 'waiting' && now 
 /** Out of the session's sight so far: it keeps its card until it has them. */
 export const isDue = (d: Demand, now: number) => d.state === 'waiting' || d.state === 'sending' || (d.state === 'sent' && !d.isUnsure && now - d.since < 600_000)
 export const byAge = (a: Demand, b: Demand) => a.at - b.at || (a.id < b.id ? -1 : 1)
+/** The order they go out in: those for the front of the line before all others, each group as you typed it. */
+export const inLine = (l: Demand[]): Demand[] => [...l.filter(d => d.isFirst), ...l.filter(d => !d.isFirst)]
 /** Back in the queue after it did not go through, a little later each time. */
 export const again = (d: Demand, now: number, why: string, most = 25): Demand => {
   const tries = (d.tries ?? 0) + 1
@@ -76,6 +80,11 @@ export const again = (d: Demand, now: number, why: string, most = 25): Demand =>
 export function demandText(d: Demand): string {
   if (d.isOrder) return `From the user, by a press in the Lanterns panel (lanterns-${d.id}). Finish the action you are on, then: ${d.text}`
   const plan = d.steps?.length ? `\n\nIts steps as planned, to refine where needed:\n${d.steps.map((s, i) => `${i + 1}. ${s.text}`).join('\n')}` : ''
+  if (d.isFirst) return `Added from the Lanterns panel as FIRST IN LINE (lanterns-${d.id}):
+
+${d.text}${picturesSaid(d)}
+
+Finish the action you are on as you would have. Before your next action, add this to the top of your step list as its own concrete steps, each with your guess of its minutes: above every step that is still open, those added earlier included. Then do these steps first, before anything else that is open, and after them go on exactly where you were: no other step is dropped, merged or begun anew.${plan}`
   return `Added from the Lanterns panel, on top of your present work (lanterns-${d.id}):
 
 ${d.text}${picturesSaid(d)}
