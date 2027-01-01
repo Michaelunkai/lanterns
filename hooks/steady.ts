@@ -41,3 +41,5 @@ export function steady(b: Beat, due: Due | undefined, now: number): Due | undefi
   if (leftOf(due, t).total <= most + 1000) return keep(due)
   return keep(steps === was.steps ? shifted(was.due, t - at) : squeezed(due, t, most))
 }
+/** For the tests, as above. */
+export const forgetSeen = () => last.clear()

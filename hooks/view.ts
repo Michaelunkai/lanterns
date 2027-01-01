@@ -17,6 +17,8 @@ import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
 import { lineOf, MANY, shareOf } from './rows'
 import { around, chaptersOf, countWord, strip, totalsOf, whereOf, type Chapter, type Row } from './stepsview'
+/** The panel's own polls of the app, which a session still on older panel code records as its actions. */
+const OWN_POLL = /^Using ccd session mgmt: (get session|list sessions)$/
 import { dial, exactName } from './dial'
 import { isSame, levelName, modelLabel, type Choice } from './models'
 import type { Ask, Order } from './pause'
@@ -209,7 +211,15 @@ export function assign(beats: Beat[]): Map<string, number> {
 
 const BOX = new Set('key,hover,position,top,left,right,bottom,anchor,flexDirection,flexGrow,flexShrink,flexWrap,alignItems,alignSelf,justifyContent,gap,columnGap,rowGap,width,height,minWidth,minHeight,margin,marginX,marginY,marginTop,marginBottom,marginLeft,marginRight,padding,paddingX,paddingY,paddingTop,paddingBottom,paddingLeft,paddingRight,borderStyle,borderColor,borderDimColor,backgroundColor,overflow,overflowX,overflowY,display,mono,blur,children'.split(','))
 
+/** A record without the panel's own polls, so no card ever shows them as what a session does. */
+function sansPolls(b: Beat): Beat {
+  const doing = b.doing && OWN_POLL.test(b.doing.what) ? undefined : b.doing
+  const list = b.acts?.list.filter(y => !OWN_POLL.test(y.what))
+  if (!b.acts || !list || list.length === b.acts.list.length) return doing === b.doing ? b : { ...b, doing }
+  return { ...b, doing, acts: { ...b.acts, list, n: Math.max(list.length, b.acts.n - (b.acts.list.length - list.length)) } }
+}
 export function draw(ui: any, m: Model, columns: number, placement: string, acts: Acts): any {
+  m = { ...m, beats: m.beats.map(sansPolls) }
   const { Text, Button, Svg, Input, Select } = ui
   // The app refuses a whole panel for one prop it does not know, and the panel then stays empty. So a Box
   // only ever gets the props the app takes; anything else is left out here.
@@ -797,6 +807,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const said = b.says?.[b.says.length - 1]
       const isTrouble = mine.some(d => d.state === 'failed' || d.isUnsure) || m.unsaved.some(x => x.sid === b.id)
       const no = b.go?.no?.why ?? m.revivals.get(b.id)?.no
+      const doing = isBusy && !isAsk ? b.doing?.what : undefined
+      // What it does this very moment, from its own tool calls: never a sentence it wrote a while ago.
+      const acts_ = b.acts?.list ?? [], top = acts_[acts_.length - 1]
+      const live = !isBusy || isAsk ? undefined
+        : top && top.ms === undefined ? `▸ Now: ${top.what}${b.doing ? ` · ${ticking(Math.max(0, m.now - b.doing.since))}` : ''}`
+        : top ? `▸ Thinking after: ${top.what} (took ${ticking(top.ms!)})`
+        : doing ? `▸ Now: ${doing}` : '▸ Thinking or writing'
       // One thing at a time, by what matters most. A question is answered on the card, one press away.
       const [latest, latestTone] =
         isTrouble ? ['A demand was not picked up. Press to see it.', c.slow]
@@ -804,6 +821,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         : no ? [`Stands still: ${no}. Press to go on.`, c.ask]
         : mood === 'plain' && isWaiting(b) ? [aside, c.soft]
         : !isStep && line !== b.doing?.what ? [[line, isHeld ? '' : third].filter(Boolean).join(' · '), isHeld ? c.hold : c.soft]
+        : live ? [live, c.text]
         : said ? [`${clock(said.at)}  ${said.text.replace(/\s+/g, ' ').slice(0, 300)}`, c.soft]
         : [b.doing?.what || third, c.soft]
       const lined = lineOf({
@@ -952,7 +970,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const blocked = !m.isUpdating || !l_ ? ''
     : l_.isOut ? 'This copy does not stand in your skills folder, so it cannot update itself. Run the install line once.'
     : l_.state === 'trying' && l_.to && l_.to !== m.version ? `Lanterns ${l_.to} is in place. This session takes it by itself when its reply ends.`
-    : l_.fails > 1 ? `New versions cannot be read right now: ${l_.err ?? 'no answer'}.`
+    : l_.fails > 1 && l_.err ? `New versions cannot be read right now: ${l_.err}.`
     : m.updated?.isBack ? `${m.updated.v === '?' ? 'The newest version' : m.updated.v} was not taken: ${m.updated.why ?? 'it did not load'}. ${m.version} goes on.` : ''
   const lost = m.lost.length > 0 && Box({
     flexDirection: 'column', backgroundColor: c.askCard, borderStyle: 'round', borderColor: c.askLine, paddingX: 'md', paddingY: 'sm', rowGap: 'xs',

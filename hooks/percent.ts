@@ -75,3 +75,5 @@ export function percentOf(b: Beat, due: Due | undefined, time: Left | undefined,
 }
 /** In words. A whole number, and never 100 before the end. */
 export const inWords = (p: number) => `${p >= 1 ? 100 : Math.min(99, Math.floor(p * 100 + 1e-9))}%`
+/** For the tests: one process runs many stand-in sessions, one after another. */
+export const forgetHighs = () => highs.clear()

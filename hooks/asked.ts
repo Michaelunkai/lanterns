@@ -108,3 +108,5 @@ export async function questionsIn($: any, beats: Beat[], now: number): Promise<N
   }
   return out
 }
+/** For the tests, as above. */
+export const forgetAsked = () => open.clear()

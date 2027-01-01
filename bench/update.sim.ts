@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { World } from './world'
 import { isNewer, readManifest } from '../hooks/update'
 setDefaultTimeout(60_000)
@@ -49,10 +50,11 @@ async function start(v = '1.0.0', o: { isLate?: boolean } = {}) {
     dir = lay()
     swaps.push(JSON.parse(w.mod!.get('.claude-plugin/plugin.json')!).version)
     // As documented: a session that takes messages loads the change by itself. One that cannot be loaded leaves the old code in charge.
-    // Late: only once its reply has ended, and one at rest only with its next message.
+    // Late: one in a reply only once that reply has ended. One at rest loads it at once, also with no message:
+    // seen in the desktop app, a resting session ran a newly installed version one second after its files changed.
     for (const p of w.procs.values()) if (p.alive) {
-      const seen = p.prompts.length, rested = !p.turn, mine = dir
-      const go = () => { if (mine !== dir || !p.alive) return; if (!o.isLate || (rested ? p.prompts.length > seen : !p.turn)) void p.update(dir).catch(() => 0); else w.after(300, go) }
+      const mine = dir
+      const go = () => { if (mine !== dir || !p.alive) return; if (!o.isLate || !p.turn) void p.update(dir).catch(() => 0); else w.after(300, go) }
       w.after(400, go)
     }
   }
@@ -184,6 +186,29 @@ test('when GitHub does not answer, the panel says so and Try again works', async
   const { w, a, on } = await start('1.0.0')
   w.web = () => ({ ok: false, status: 503, text: '' }); await w.advance(400_000); expect(await a.text()).toContain('New versions cannot be read right now: the server answered 503')
   w.web = release(build('1.0.1'), '1.0.1'); await a.press('look-now'); await w.advance(60_000); expect(on('a')).toBe('1.0.1')
+})
+test('a good look that finds nothing new ends the warning, and a failed look never waits longer than five minutes', async () => {
+  const { w, a, on } = await start('1.0.0')
+  const good = release(build('1.0.0'), '1.0.0')
+  w.web = good; await w.advance(130_000)
+  // Two looks fail, then the same list answers again: nothing new, but the server was read.
+  w.web = () => ({ ok: false, status: 503, text: '' }); await w.advance(200_000)
+  expect(w.val('upd').fails).toBeGreaterThan(1)
+  w.web = good; await a.press('look-now'); w.store.set('upd', { v: { ...w.val('upd'), fails: 7 }, n: 999 }); await w.advance(130_000)
+  expect(w.val('upd').fails ?? 0).toBe(0)
+  expect(await a.text()).not.toContain('New versions cannot be read right now')
+  // The count begins again, so one more bad look is one look and waits one minute, not half an hour.
+  w.web = () => ({ ok: false, status: 503, text: '' }); await w.advance(65_000)
+  expect(w.val('upd').fails).toBe(1)
+  w.web = release(build('1.0.1'), '1.0.1'); await w.advance(140_000)
+  expect(on('a')).toBe('1.0.1')
+})
+test('the line about the last update never names a version that is not the running one', async () => {
+  const { w, a } = await start('1.0.0')
+  w.web = release(build('1.0.0'), '1.0.0'); await w.advance(70_000)
+  // What an older self-update left behind, after a newer version was put here by hand.
+  w.store.set('upd', { v: { ...w.val('upd'), last: { v: '0.9.2', at: w.now - 3_600_000 } }, n: 999 }); await w.advance(20_000)
+  expect(await a.text()).not.toContain('Updated to 0.9.2')
 })
 test('a session in a long reply shows the panel of the newest version, and its presses work', async () => {
   const { w, a, b, c, on } = await start('1.0.0', { isLate: true })

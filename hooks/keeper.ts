@@ -11,6 +11,8 @@ export type Seat = {
   me: () => Beat | undefined
   turnId: () => string | undefined
   isHeld: () => boolean
+  /** A fresh /alloff order names this session. */
+  isOrdered: () => Promise<boolean>
   /** It has its turn in the queue, and goes on until it is finished also while going on is off. */
   isLined?: () => boolean
   /** A command, a demand, a resume or a handoff is about to start a reply of its own. */
@@ -180,6 +182,8 @@ export async function keepGoing($: any, seat: Seat) {
   await notice($, seat, now)
   const g = me.go
   if (!g?.end || seat.turnId() !== undefined || seat.isHeld()) return
+  // Ordered to hand off: nothing of this mod sends it on.
+  if (await seat.isOrdered()) return tellNext(seat, undefined)
   const word = decide(me, g, { isOn: mustGo(seat), isAwaited: seat.jobs.size > 0 || seat.helpers.size > 0 || (me.wakes ?? 0) > 0, limits: seat.limits() }, now)
   if (word.do === 'none') return tellNext(seat, undefined)
   if (word.do === 'stop') {
