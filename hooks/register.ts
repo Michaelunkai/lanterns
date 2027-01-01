@@ -29,7 +29,7 @@ import { sigOf } from './sig'
 import { even, forgetShown, shownOf, truthOf } from './even'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
-import { band, ROOMY } from './band'
+import { AWAY, band, ROOMY, topLine } from './band'
 import { terminalUi } from './term'
 import { picturesIn, takePictures, type Pic } from './pictures'
 import { newPane, tabsForAll, toFront, wish2Key, type Wish2 } from './terminal'
@@ -64,7 +64,7 @@ import { hasHandedOff, hearPrompt, lastWordAt, ledgerNote, noteWords, sumLine, s
 import { isNotice, plain as forReader, plainStep, spoken, typedIn } from './plain'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.43'
+const VERSION = '0.12.44'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -4995,6 +4995,14 @@ export const register: Register = (on: any) => {
   // A terminal too narrow for the panel beside it, as one of several panes in a window: a strip above the prompt
   // says how every session stands, and opens the panel.
   on('ui.render', { component: 'AbovePrompt' }, async ($: any, e: any, next: any) => {
+    if (!e.props.hasSurvey && !e.props.isCollapsed && offset >= AWAY && isShown && (await $.clock.now()) - hookAt < 60_000) {
+      try {
+        const line = topLine($.ui.resolve(e), look, e.props.bodyColumns ?? 60, { ...actsFor($), top: () => void $.ui.scroll({ to: 'start', in: PANE }).catch((err: unknown) => log($, 'scroll: ' + String(err))) }, e.surface === 'terminal')
+        if (line) return line
+      } catch (err) {
+        log($, 'top line: ' + String(err))
+      }
+    }
     if (e.surface !== 'terminal' || !isTerm || !isBand || !isAuto || !isStarted || e.props.hasSurvey || e.props.isCollapsed) return next(e)
     try {
       const pane = ((await $.ui.panes().catch(() => [])) as { id: string; isPlaced?: boolean }[]).find(p => p.id === PANE)
@@ -5012,6 +5020,16 @@ export const register: Register = (on: any) => {
     }
   })
 
+  // Its top goes out of sight, or comes back: the line above the prompt comes and goes with it, in that same moment.
+  on('ui.scroll', async ($: any, e: any, next: any) => {
+    const r = await next(e)
+    if (e.component === 'Pane' && e.requestId === PANE) {
+      const was = offset >= AWAY
+      offset = Number(e.offset ?? offset)
+      if (was !== offset >= AWAY) $.ui.invalidate('ui.render')
+    }
+    return r
+  })
   on('ui.render', { component: 'Pane' }, async ($: any, e: any, next: any) => {
     care($)
     if (e.requestId !== PANE) return next(e)

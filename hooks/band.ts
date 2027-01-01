@@ -10,7 +10,7 @@ import { percentOf, inWords } from './percent'
 import { STALE } from './roster'
 import { tally, whereOf } from './stepsview'
 import { aheadOf, bar, BOXED, GOLD, orangeBox, purpleBox } from './term'
-import { agree, assign, INK, moodOf, pressOf, type Acts, type Model } from './view'
+import { agree, assign, heading, INK, moodOf, pressOf, type Acts, type Model } from './view'
 import { brief, clockBy } from './words'
 
 /** From this many columns on, Claude Code places the panel by itself, and no strip is drawn. */
@@ -103,4 +103,25 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
     // What you have just added, until it stands in the session's own list.
     ...(field ? [...last_.filter(d => isOpenDemand(d) && d.state !== 'listed' && !main.b.due?.took?.includes(d.id) && m.now - d.at < 60_000).slice(-1).map(d => row([fixed(T('[+]', { color: c.ask, weight: 'bold' })), grow(T(d.text.replace(/\s+/g, ' '), { color: c.text })), fixed(T(d.state === 'taken' ? 'it has it' : 'on its way', { color: c.soft }))], { key: 'band-new', paddingLeft: 2 })), firstField, field].filter(Boolean) : []),
   ] })
+}
+
+/** From this many rows down the top of the panel, with its totals and its two buttons, is out of sight. */
+export const AWAY = 6
+/**
+ * While the panel is scrolled down, its totals, Pause all and Resume all stand in one line above the prompt: that place never
+ * scrolls. It says and does what the top itself would, and goes when you are back there.
+ */
+export function topLine(ui: any, look: 'dark' | 'light', columns: number, acts: Pick<Acts, 'hold' | 'run'> & { top: () => void }, isTerm: boolean): any {
+  const h = heading.now
+  if (!h) return undefined
+  const c = INK[look], back = isTerm ? { backgroundColor: c.lift } : {}
+  const T = (text: string, p: Record<string, unknown> = {}) => ui.Text({ color: c.soft, wrap: 'truncate-end', ...p, children: [text] })
+  const key = (id: string, label: string, text: string, onPress: () => void, color: string) => ui.Box({ flexShrink: 0, children: [ui.Button({ key: id, label, plain: true, onPress, children: [ui.Box({ ...back, ...(isTerm ? { paddingX: 1 } : { paddingX: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line }), children: [T(text, { color, weight: 'bold' })] })] })] })
+  const isSlim = columns < 90
+  return ui.Box({ key: 'top-line', flexDirection: 'row', alignItems: isTerm ? undefined : 'center', columnGap: isTerm ? 1 : 'sm', children: [
+    ui.Box({ flexShrink: 1, flexGrow: 1, minWidth: 0, children: [T(isSlim ? h.text : `${h.text}  ${h.sub}`, { color: h.asks ? c.ask : c.text, weight: 'bold' })] }),
+    h.hold.length > 0 && key('top-hold', 'Pause all sessions', h.nHold > 1 ? `║ Pause all ${h.nHold}` : '║ Pause all', () => acts.hold(h.hold), c.text),
+    h.run.length > 0 && key('top-run', 'Resume all sessions', h.nRun > 1 ? `► Resume all ${h.nRun}` : '► Resume all', () => acts.run(h.run), c.ok),
+    key('top-up', 'Back to the top of the panel', '↑ Top', acts.top, c.hold),
+  ].filter(Boolean) })
 }

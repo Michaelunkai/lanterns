@@ -210,6 +210,9 @@ export function moodOf(b: Beat, now: number): { mood: Mood; isGone: boolean } {
   return { mood: 'work', isGone }
 }
 
+/** What the top of the panel said and could do when it was last drawn: the line that stands for it while it is scrolled away. */
+export const heading: { now?: { text: string; sub: string; asks: number; hold: Beat[]; run: Beat[]; nHold: number; nRun: number } } = {}
+
 /** Gives each session its own spirit, and never the same one twice while there are enough. */
 export function assign(beats: Beat[]): Map<string, number> {
   const out = new Map<string, number>()
@@ -403,6 +406,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // Both stand there whenever each has something to act on: one running session is enough for Pause all, one paused for Resume all.
   const holdAll = allHold.length > 0 ? big('all', 'pause', canHold.length > 1 ? `Pause all ${canHold.length}${isTerm ? ' sessions' : ''}` : 'Pause all', () => acts.hold(allHold)) : undefined
   const runAll = allRun.length > 0 ? big(holdAll ? 'resume-all' : 'all', 'run', canRun.length > 1 ? `Resume all ${canRun.length}${isTerm ? ' sessions' : ''}` : 'Resume all', () => acts.run(allRun)) : undefined
+  heading.now = m.isDemo || seen.length === 0 ? undefined : { text: headline, sub, asks, hold: allHold, run: allRun, nHold: canHold.length, nRun: canRun.length }
   const half = (x: any) => Box({ flexGrow: 1, flexShrink: 1, width: '50%', minWidth: 0, flexDirection: 'column', children: [x] })
   const allButton = holdAll && runAll ? Box({ flexDirection: isNarrow ? 'column' : 'row', columnGap: 'sm', rowGap: 'sm', children: isNarrow ? [holdAll, runAll] : [half(holdAll), half(runAll)] }) : holdAll ?? runAll
 
