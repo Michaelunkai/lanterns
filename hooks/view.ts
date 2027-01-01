@@ -577,7 +577,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const archive = m.archiving.has(b.id) ? action(`arch-${b.id}`, `Archiving ${b.title}`, 'box', 'Archiving…', undefined) : action(`arch-${b.id}`, `Archive ${b.title}`, 'box', 'Archive', () => acts.archive(b))
     const w = working(b, m.now)
     const sign = { done: '✓', now: '●', todo: '○', skip: '–' }
-    const view = nav.views.get(b.id) ?? 'near'
+    const view = nav.views.get(b.id) ?? 'all'
     const folds = (key: string, byItself: boolean) => isUnfolded(nav, key, byItself)
     /** A line that folds or unfolds what stands under or above it. */
     const fold = (key: string, isUp: boolean, text: string, more: string, press: () => void, isBold = false) => Button({ key, label: `${text} ${more}. ${isUp ? 'Fold' : 'Show'}`, plain: true, onPress: press, children: [row([
@@ -636,7 +636,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         ]
       }
       const shut = view === 'open' ? chapters.filter(x => x.done >= x.of) : []
+      const live = b.steps.filter(x => x.status !== 'skip'), at0 = live.findIndex(x => x.status === 'now')
       return [
+        live.length > 0 && L(`${at0 >= 0 ? `Step ${at0 + 1} of ${live.length}` : countWord(live.length, 'step')} · ${live.filter(x => x.status === 'done').length} done · ${at0 >= 0 ? '1 under way · ' : ''}${live.filter(x => x.status === 'todo').length} to do`, { room: half, size: 'footnote', color: c.text, weight: 'semibold' }),
         ...(isGrouped ? chapters.filter(x => !shut.includes(x)).map(x => {
           const key = `c:in:${b.id}-${x.key.trim()}`
           const isIn = folds(key, view === 'all' || (view === 'open' ? x.done < x.of : x === first))
