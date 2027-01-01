@@ -13,6 +13,8 @@ import { cardRoom, cardText } from './cardtext'
 import { byPlace, lineOf, MANY } from './rows'
 /** From this many steps on, an opened card folds the ones already done into one line. */
 const FOLD = 30
+/** The panel's own polls of the app, which a session still on older panel code records as its actions. */
+const OWN_POLL = /^Using ccd session mgmt: (get session|list sessions)$/
 import { dial, exactName } from './dial'
 import { isSame, levelName, modelLabel, type Choice } from './models'
 import type { Ask, Order } from './pause'
@@ -191,7 +193,15 @@ const ORDER: Record<Mood, number> = { ask: 0, work: 1, plain: 2, hold: 2, rest: 
 
 const BOX = new Set('key,hover,position,top,left,right,bottom,anchor,flexDirection,flexGrow,flexShrink,flexWrap,alignItems,alignSelf,justifyContent,gap,columnGap,rowGap,width,height,minWidth,minHeight,margin,marginX,marginY,marginTop,marginBottom,marginLeft,marginRight,padding,paddingX,paddingY,paddingTop,paddingBottom,paddingLeft,paddingRight,borderStyle,borderColor,borderDimColor,backgroundColor,overflow,overflowX,overflowY,display,mono,blur,children'.split(','))
 
+/** A record without the panel's own polls, so no card ever shows them as what a session does. */
+function sansPolls(b: Beat): Beat {
+  const doing = b.doing && OWN_POLL.test(b.doing.what) ? undefined : b.doing
+  const list = b.acts?.list.filter(y => !OWN_POLL.test(y.what))
+  if (!b.acts || !list || list.length === b.acts.list.length) return doing === b.doing ? b : { ...b, doing }
+  return { ...b, doing, acts: { ...b.acts, list, n: Math.max(list.length, b.acts.n - (b.acts.list.length - list.length)) } }
+}
 export function draw(ui: any, m: Model, columns: number, placement: string, acts: Acts): any {
+  m = { ...m, beats: m.beats.map(sansPolls) }
   const { Text, Button, Svg, Input, Select } = ui
   // The app refuses a whole panel for one prop it does not know, and the panel then stays empty. So a Box
   // only ever gets the props the app takes; anything else is left out here.
@@ -684,10 +694,18 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const said = b.says?.[b.says.length - 1]
       const isTrouble = mine.some(d => d.state === 'failed' || d.isUnsure) || m.unsaved.some(x => x.sid === b.id)
       const doing = isBusy && !isAsk ? b.doing?.what : undefined
+      // What it does this very moment, from its own tool calls: never a sentence it wrote a while ago.
+      const acts_ = b.acts?.list ?? [], top = acts_[acts_.length - 1]
+      const live = !isBusy || isAsk ? undefined
+        : top && top.ms === undefined ? `▸ Now: ${top.what}${b.doing ? ` · ${ticking(Math.max(0, m.now - b.doing.since))}` : ''}`
+        : top ? `▸ Thinking after: ${top.what} (took ${ticking(top.ms!)})`
+        : doing ? `▸ Now: ${doing}` : '▸ Thinking or writing'
+      const before = live && acts_.length > 1 ? `Before: ${acts_.slice(-4, -1).reverse().map(y => y.what).join(' · ')}` : undefined
       return lineOf({
+        live, before,
         id: b.id, title: b.title, kind: s.kind, mood, pct: s.pct, big, small: small || more || '',
         tone: staleFor(b, m.now) !== undefined ? c.faint : isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : c.text,
-        step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${line}` : line, latest: said ? `${clock(said.at)}  ${said.text.replace(/\s+/g, ' ').slice(0, 300)}` : doing && doing !== line ? doing : third,
+        step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${line}` : line, latest: said ? `${clock(said.at)}  ${said.text.replace(/\s+/g, ' ').slice(0, 300)}` : third,
         press: () => acts.toggle(openKey),
       }, [archive, handoff, toggle], isMine && visit, [...wanting.map(ask), again, isTrouble && demands()], { ui, T: N, L, c, look: m.look, columns, letter, canSvg })
     }

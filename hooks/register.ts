@@ -68,6 +68,8 @@ let lastAnswer = 'not asked yet'
 let look: 'dark' | 'light' = 'dark'
 let open = ''
 let demoSince = 0
+/** Not the panel's or another mod's own question to the app (its id begins toolu_plugin_): only these are the session's work. */
+const isSessionCall = (e: any) => !!e.tool_use_id && !String(e.tool_use_id).startsWith('toolu_plugin_')
 let isShown = false
 /** The last drawing and how many cards it had, so the panel never gets shorter for a moment. */
 let heldDraw: Held | undefined
@@ -3370,19 +3372,19 @@ export const register: Register = (on: any) => {
   on('tool.check', async ($: any, e: any, next: any) => {
     const r = await next(e)
     // A question or a plan has said what it wants already, in its own words.
-    if (r?.decision === 'ask' && e.approver !== 'host' && e.tool_use_id && !HUMAN.has(e.tool)) try { waitSoon($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`, e.tool, e.input) } catch { /* replaced in the middle */ }
+    if (r?.decision === 'ask' && e.approver !== 'host' && isSessionCall(e) && !HUMAN.has(e.tool)) try { waitSoon($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`, e.tool, e.input) } catch { /* replaced in the middle */ }
     return r
   })
   on('tool.run', async ($: any, e: any, next: any) => {
-    if (e.tool_use_id) await setUp($)
-    if (isHeld && !isLet && e.tool_use_id) return { deny: 'Paused by the user.' }
-    if (e.tool_use_id && !HUMAN.has(e.tool)) await go($, e.tool_use_id)
+    if (isSessionCall(e)) await setUp($)
+    if (isHeld && !isLet && isSessionCall(e)) return { deny: 'Paused by the user.' }
+    if (isSessionCall(e) && !HUMAN.has(e.tool)) await go($, e.tool_use_id)
     return next(e)
   })
   on('tool.call', async ($: any, e: any, next: any) => {
     care($)
     // The panel's own questions to the app are not the session's work.
-    if (!e.tool_use_id) return next(e)
+    if (!isSessionCall(e)) return next(e)
     await setUp($)
     if (!me) return next(e)
     if (isHeld && !isLet) return { deny: 'Paused by the user. Stop here; you will be told when to carry on.' }

@@ -17,6 +17,8 @@ export type Brief = {
   big: string; small: string; tone: string
   /** What it does now, and its own latest words. */
   step: string; latest: string
+  /** Working sessions only: the action under way this very moment, and the ones just before it. */
+  live?: string; before?: string
   press: () => void
 }
 type Kit = { ui: any; T: any; L: any; c: Record<string, string>; look: Look; columns: number; letter: number; canSvg: boolean }
@@ -49,7 +51,9 @@ export function lineOf(r: Brief, buttons: any[], first: any, more: any[], { ui, 
       lantern,
       col([
         row([cell(name, Svg(letters(r.title, { size: nameSize, width: name, color: c.text! }))), Box({ ...grow, minWidth: 0, flexDirection: 'row', columnGap: 'xs', children: line }), pct], { columnGap: 'md' }),
-        row([cell(name, L(r.step || ' ', { room: name, color: isAsk ? c.ask : c.text, size: 'footnote', wrap: 'truncate-end' })), r.latest !== '' && L(r.latest, { room: middle - name - 16, color: c.soft, size: 'footnote', wrap: 'truncate-end' })], { columnGap: 'md' }),
+        row([cell(name, L(r.step || ' ', { room: name, color: isAsk ? c.ask : c.text, size: 'footnote', wrap: 'truncate-end' })), r.latest !== '' && L(r.latest, { room: middle - name - 16, color: c.soft, size: 'footnote', maxLines: 3 })], { columnGap: 'md', alignItems: 'flex-start' }),
+        r.live && L(r.live, { room: middle - 16, color: c.text, size: 'footnote', weight: 'semibold', maxLines: 2 }),
+        r.before && L(r.before, { room: middle - 16, color: c.soft, size: 'caption', maxLines: 2 }),
       ], { ...grow, rowGap: 'xs' }),
       Box({ width: Math.ceil(end / 8), flexShrink: 0, flexDirection: 'column', alignItems: 'flex-end', children: [
         L(r.big, { room: end, end: true, size: 'heading', weight: 'bold', color: r.tone, wrap: 'truncate-end' }),
@@ -69,7 +73,9 @@ export function lineOf(r: Brief, buttons: any[], first: any, more: any[], { ui, 
         ], { ...grow, rowGap: 'xs' }),
       ]),
       r.step !== '' && T(r.step, { size: 'footnote', color: isAsk ? c.ask : c.text, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
-      r.latest !== '' && T(r.latest, { size: 'footnote', color: c.soft, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
+      r.live && T(r.live, { size: 'footnote', color: c.text, weight: 'semibold', maxLines: 2 }),
+      r.before && T(r.before, { size: 'caption', color: c.soft, maxLines: 2 }),
+      r.latest !== '' && T(r.latest, { size: 'footnote', color: c.soft, maxLines: 3 }),
     ], { rowGap: 'xs' })
   }
   const press = Button({ key: `card-${r.id}`, label: `${r.title}: ${inWords(r.pct)} done, ${r.big}. Show all of it`, plain: true, onPress: r.press, children: [head] })
