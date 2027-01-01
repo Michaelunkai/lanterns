@@ -10,7 +10,7 @@ import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due, floored } from './due'
 import { again, byAge, demandText, fileSteps, FINE_ALL, ruleSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
 import { moreExact } from './dial'
-import { heed, newHeed, SPEED } from './speed'
+import { heed, heldUp, newHeed, SPEED } from './speed'
 import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
 import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
@@ -3475,9 +3475,14 @@ export const register: Register = (on: any) => {
         const added = await selfNote($).catch(() => '')
         if (added) r = { ...r, context: [...(r.context ?? []), added] }
       }
+      // The time this call held the session up, shown on its card.
+      if (isMain && r && !r.deny) {
+        const held = heldUp(e.tool, e, (await $.clock.now()) - began)
+        if (held > 0) { me.waited = (me.waited ?? 0) + held; dirty = true }
+      }
       // About to wait idle, or going round the same call: one word, once.
       if (isMain && isFine && commandTurn === undefined && !me.handoff && r && !r.deny) {
-        const word = heed(heeded, e.tool, e, me.steps.filter(s => s.status === 'todo').length)
+        const word = heed(heeded, e.tool, e, me.steps.filter(s => s.status === 'todo').length, (await $.clock.now()) - began)
         if (word) r = { ...r, context: [...(r.context ?? []), word] }
       }
       // A step far past its time: asked once to cut it finer, so progress shows and a real block is named.

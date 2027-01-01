@@ -73,6 +73,8 @@ export type Beat = {
   /** For a session without this mod: its countdown runs on the wall clock, less the time it stood still. */
   stood?: { ms: number; at?: number }
   /** What it did in the present step, newest last, and how many such actions there were. */
+  /** Time spent waiting on its own calls: nothing else moved meanwhile. */
+  waited?: number
   acts?: { step: number; n: number; list: Act[] }
   /** It has been asked for a finely cut step list, on this reading of the clock. */
   told?: number

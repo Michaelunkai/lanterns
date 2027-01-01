@@ -122,7 +122,7 @@ export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: G
 
 const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
 /** The terms, given once per conversation: about 130 tokens. Later goes are about 45. */
-export const TERMS = `This message is automatic. It answers nothing you asked me and approves nothing you hold for my word. If all that is left waits for me, ask me in one question and stop there. Otherwise do not stop to report or to ask whether to go on. Tick a step only once it is really done and checked, and never tick, drop or merge steps to be finished sooner. If something blocks a step, say in one line what, and do the others.`
+export const TERMS = `If you have a task-list tool, publish the remaining steps with it in your first message. This message is automatic. It answers nothing you asked me and approves nothing you hold for my word. If all that is left waits for me, ask me in one question and stop there. Otherwise do not stop to report or to ask whether to go on. Tick a step only once it is really done and checked, and never tick, drop or merge steps to be finished sooner. If something blocks a step, say in one line what, and do the others.`
 
 /** Rides along with the first request for a detailed list: a reply that never stops early costs less than one started again. */
 export const WHOLE = ' Work through the whole list before you end a reply; stop early only for a question that only I can answer.'

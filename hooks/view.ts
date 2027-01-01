@@ -586,7 +586,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : due.basis === 'history' ? `Timed from ${due.history} steps in past sessions.`
       : due.basis === 'turns' ? `No step list, so this goes by ${due.history} past replies.`
       : due.basis === 'guess' ? 'A first guess from a common length for such work. Your own pace takes over as steps and replies finish.' : ''
-    const facts = [b.folder, b.ctx !== undefined ? `context ${Math.round(b.ctx)}% full` : '', b.helpers > 0 ? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'} running` : ''].filter(Boolean).join(' · ')
+    const facts = [b.folder, b.ctx !== undefined ? `context ${Math.round(b.ctx)}% full` : '', (b.waited ?? 0) >= 60_000 ? `waited ${left(b.waited!)} on its own commands` : '', b.helpers > 0 ? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'} running` : ''].filter(Boolean).join(' · ')
     const isSelf = b.id === m.self
     // What it runs on, with a waiting change named as one.
     const engine = () => {
