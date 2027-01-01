@@ -70,6 +70,10 @@ export type Beat = {
   /** When the step under way was last named as standing still. */
   nudgedAt?: number
   helpers: number
+  /** The id Claude Code has for it now: another one than its own after a /resume. */
+  sid?: string
+  /** It wrote no record here: it is known from Claude Code's own list of open sessions. */
+  isListed?: boolean
   /** What it started and what became of it: sub-agents and background jobs. They stand under it on the panel. */
   kids?: Kid[]
   /** The app's id of the session that started this one. */

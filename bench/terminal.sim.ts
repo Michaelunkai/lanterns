@@ -32,5 +32,5 @@ test('no picture is asked of it, no button has a frame, and every field is one r
 })
 test('time left, steps, percent and live words stand there as text', async () => {
   const { panel } = await stage(); const t = words(await panel.term(100))
-  expect(t).toMatch(/\d+ min/); expect(t).toContain('Who finishes when'); expect(t).toMatch(/\d+%/); expect(t).toMatch(/Step 3 of 7/i)
+  expect(t).toMatch(/\d+ min/); expect(t).not.toContain('Who finishes when'); expect(t).toMatch(/All done (around|after)/); expect(t).toMatch(/\d+%/); expect(t).toMatch(/Step 3 of 7/i)
 })

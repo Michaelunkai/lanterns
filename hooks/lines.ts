@@ -17,6 +17,10 @@ export type RunLine = {
   model: string; ctx?: number; jobs: number
   /** Another session started it. */
   isChild?: boolean
+  /** The one the field under the lines sends to, and the press that picks it. */
+  isPicked?: boolean
+  spot?: string
+  press?: () => void
 }
 const two = (n: number) => String(n).padStart(2, '0')
 /** "3 h 28 min 05 s": what is left to the second, falling with the clock. A card rounds the same figure to minutes. */
@@ -29,16 +33,17 @@ export function countdown(ms: number, isShort = false): string {
 }
 const SIGNS: Partial<Record<Mood, string>> = { work: '▶', plain: '◔', ask: '!', hold: '║' }
 
-type Kit = { Box: any; T: (text: string, p?: Record<string, unknown>) => any; c: Record<string, string>; look: Look; columns: number; now: number; red: string; gold: string }
-export function runLines(list: RunLine[], { Box, T, c, look, columns, now, red, gold }: Kit): any {
+const STATES: Partial<Record<Mood, string>> = { ask: 'needs you', hold: 'paused', done: 'done', rest: 'at rest' }
+type Kit = { Box: any; Button?: any; T: (text: string, p?: Record<string, unknown>) => any; c: Record<string, string>; look: Look; columns: number; now: number; red: string; gold: string }
+export function runLines(list: RunLine[], { Box, Button, T, c, look, columns, now, red, gold }: Kit): any {
   if (list.length === 0) return undefined
   // In a narrow panel the figures keep their places and the words give way.
   const isTiny = columns < 48, isNarrow = columns < 64, isBroad = columns >= 100, isWide = columns >= 128
   const fixed = (x: any, width?: number, isEnd = false) => Box({ flexShrink: 0, ...(width ? { width } : {}), ...(isEnd ? { flexDirection: 'row', justifyContent: 'flex-end' } : {}), children: [x] })
   const grow = (x: any) => Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [x] })
   const row = (key: string, kids: any[], p: Record<string, unknown> = {}) => Box({ key, flexDirection: 'row', columnGap: 1, ...p, children: kids.filter(Boolean) })
-  const timeOf = (r: RunLine) => (r.mood === 'ask' ? 'needs you' : r.shown === undefined ? 'timing it' : `${r.isLeast && r.shown > 0 ? '≥ ' : ''}${countdown(r.exact ?? r.shown, isTiny)}`)
-  const endOf = (r: RunLine) => (r.shown === undefined || r.shown <= 0 || r.mood === 'ask' ? '' : clockBy(now + (r.exact ?? r.shown), now))
+  const timeOf = (r: RunLine) => (STATES[r.mood] ?? (r.shown === undefined ? 'timing it' : `${r.isLeast && r.shown > 0 ? '≥ ' : ''}${countdown(r.exact ?? r.shown, isTiny)}`))
+  const endOf = (r: RunLine) => (r.shown === undefined || r.shown <= 0 || STATES[r.mood] !== undefined ? '' : clockBy(now + (r.exact ?? r.shown), now))
   const wide = (f: (r: RunLine) => string, least: number, most: number) => Math.max(least, Math.min(most, Math.max(...list.map(r => f(r).length))))
   const agentsOf = (r: RunLine) => (isNarrow ? `● ${r.agents ?? 0}` : `● ${r.agents ?? 0} ${r.agents === 1 ? 'agent' : 'agents'}`)
   const stepsOf = (r: RunLine) => (r.of > 0 ? `${r.done}/${r.of}` : 'no list')
@@ -49,10 +54,10 @@ export function runLines(list: RunLine[], { Box, T, c, look, columns, now, red, 
   return Box({ key: 'run-lines', flexDirection: 'column', children: list.map(r => {
     const s = SPIRITS[r.kind % SPIRITS.length]!, hue = look === 'dark' ? s.b : s.c
     const facts = [r.jobs > 0 ? `${r.jobs} ${r.jobs === 1 ? 'job' : 'jobs'}` : '', r.ctx !== undefined ? `ctx ${Math.round(r.ctx)}%` : ''].filter(Boolean).join(' ')
-    return row(`run-${r.id}`, [
+    const tree = row(`run-${r.id}`, [
       fixed(T(SIGNS[r.mood] ?? '●', { color: r.mood === 'ask' ? c.ask : hue, weight: 'bold' })),
       fixed(T((r.isChild ? '└ ' : '') + r.title, { color: hue, weight: 'bold', wrap: 'truncate-end' }), name),
-      fixed(T(timeOf(r), { color: r.mood === 'ask' ? c.ask : gold, weight: 'bold', tabular: true }), time, true),
+      fixed(T(timeOf(r), { color: r.mood === 'ask' ? c.ask : STATES[r.mood] ? c.soft : gold, weight: 'bold', tabular: true }), time, true),
       fixed(T(agentsOf(r), { color: r.agents === undefined ? c.faint : red, weight: r.agents === undefined ? 'regular' : 'bold', tabular: true }), agents),
       fixed(T(stepsOf(r), { color: r.of > 0 ? c.ok : c.faint, weight: 'semibold', tabular: true }), steps, true),
       !isTiny && (r.of > 0 || isBroad) ? fixed(T(r.of > 0 ? inWords(r.pct) : '', { color: c.text, tabular: true }), 4, true) : undefined,
@@ -60,6 +65,7 @@ export function runLines(list: RunLine[], { Box, T, c, look, columns, now, red, 
       isWide && facts !== '' && fixed(T(facts, { color: c.faint, tabular: true })),
       isBroad && model > 0 && fixed(T(r.model || ' ', { color: c.faint, wrap: 'truncate-end' }), model),
       !isNarrow && end > 0 && fixed(T(endOf(r) || ' ', { color: c.hold, tabular: true }), end, true),
-    ])
+    ], r.isPicked ? { backgroundColor: c.lift } : {})
+    return Button && r.press ? Button({ key: `q-${r.spot ?? r.id}`, label: `${r.isPicked ? 'Picked: ' : ''}${r.title}, ${STATES[r.mood] ?? 'running'}, ${timeOf(r)}, ${stepsOf(r)} steps`, plain: true, onPress: r.press, children: [tree] }) : tree
   }) })
 }

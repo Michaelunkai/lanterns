@@ -23,7 +23,7 @@ function desk(n: number, over: any = {}) {
   m.beats = Array.from({ length: n }, (_, i) => ({ ...structuredClone(base[i % base.length]), id: `s${i}`, title: `Session ${i}`, lid: undefined, at: NOW, helpers: 0, agents: { n: 3 }, kids: Array.from({ length: i % 4 }, (_, k) => kid(10 * i + k)), jobs: undefined, startedAt: NOW - 1000 * (100 - i) }))
   return m
 }
-const runs = (m: any) => m.beats.filter((b: any) => ['work', 'plain', 'ask'].includes(moodOf(b, NOW).mood) || b.kids.length > 0)
+const runs = (m: any) => m.beats
 
 test('the seconds fall with the clock, to the second', () => {
   for (const [ms, a, b] of [[90_000, '1 min 30 s', '1:30'], [31_000, '31 s', '0:31'], [3_600_000 * 3 + 65_000, '3 h 01 min 05 s', '3:01:05'], [0, 'finishing', 'finishing']] as const) { expect(countdown(ms)).toBe(a); expect(countdown(ms, true)).toBe(b) }
@@ -41,12 +41,12 @@ for (const isTerm of [true, false]) for (const look of ['dark', 'light'] as cons
     for (const b of list) {
       const row = at(tree, `run-${b.id}`), text = says(row), live = b.steps.filter((s: any) => s.status !== 'skip')
       expect(text).toContain(b.title)
-      expect(text).toContain(cols < 64 ? `● ${b.kids.length}` : `● ${b.kids.length} agent${b.kids.length === 1 ? '' : 's'}`)
+      expect(text).toContain(cols < 70 ? `● ${b.kids.length}` : `● ${b.kids.length} agent${b.kids.length === 1 ? '' : 's'}`)
       expect(text).toContain(live.length === 0 ? "no list" : `${live.filter((s: any) => s.status === 'done').length}/${live.length}`)
       const colors = JSON.stringify(row)
       for (const x of [LIVE_RED[look], ...(moodOf(b, NOW).mood === 'ask' ? [] : [GOLD[look]])]) expect(colors).toContain(x)
       const hue = SPIRITS.map(s => (look === 'dark' ? s.b : s.c)).find(x => row.c[1].c[0].p.color === x); expect(hue).toBeDefined(); hues.add(hue!)
-      if (isTerm) expect(room(row)).toBeLessThanOrEqual(cols - 2)
+      if (isTerm) expect(room(row)).toBeLessThanOrEqual(cols - 6)
     }
     expect(hues.size).toBe(Math.min(list.length, SPIRITS.length))
   }
@@ -54,7 +54,7 @@ for (const isTerm of [true, false]) for (const look of ['dark', 'light'] as cons
 test('all done is when the last of all running sessions is done, also one another session started', () => {
   for (const n of [2, 3, 5]) {
     const m = desk(n), ms = m.beats.filter((b: any) => b.due && ['work', 'plain'].includes(moodOf(b, NOW).mood)).map((b: any) => { const t = leftOf(b.due, reading(b, NOW)); return t.total })
-    const head = () => says(at(draw(terminalUi(easel().ui), m, 120, 'dock', acts), 'sec-top')).replace(/\s+/g, ' ')
+    const head = () => says(at(draw(terminalUi(easel().ui), m, 120, 'dock', acts), 'sec-top')).concat(' ', says(at(draw(terminalUi(easel().ui), m, 120, 'dock', acts), 'run-lines'))).replace(/\s+/g, ' ')
     expect(head()).toMatch(new RegExp(`All done (around|after) (\\w+ )?${clock(NOW + Math.max(...ms))}`))
     // The longest one stands under another session: it counts all the same.
     const i = m.beats.findIndex((b: any) => b.due && ['work', 'plain'].includes(moodOf(b, NOW).mood) && leftOf(b.due, reading(b, NOW)).total === Math.max(...ms)), up = m.beats.find((_: any, k: number) => k !== i)

@@ -35,6 +35,7 @@ import { newPane, tabsForAll, toFront, wish2Key, type Wish2 } from './terminal'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
 import { runOf, topsOf, type Run } from './groups'
 import { bareCmd, kidName } from './kids'
+import { beatOf, listedIn, missingIn, type Listed } from './listed'
 import { heardRequest, isFromHere, isShort, nameWith, newNaming, owedName, tickName, type NameSeat, type Whose } from './naming'
 import { CLOSED, endedIn, outputOf } from './bg'
 import { newest, soon } from './linefile'
@@ -1476,6 +1477,7 @@ const nameSeat = ($: any): NameSeat => ({
 async function readTitle($: any) {
   if (!me || (await $.clock.now()) - namedAt < 60_000) return
   const path = slash(String((await $.session.info().catch(() => undefined))?.transcriptPath ?? ''))
+  me.sid = /([^/]+)\.jsonl$/.exec(path)?.[1] ?? me.sid
   const size = path === '' ? 0 : Number((await $.fs.stat(path).catch(() => undefined))?.size ?? 0)
   if (size === 0 || size === titledSize) return
   titledSize = size
@@ -2940,9 +2942,38 @@ async function readBeats($: any): Promise<void> {
   looking = mine
   return mine.done
 }
+let listedAt = 0
+let unlisted: Listed[] = []
+/** Whether a process still runs: a file of one that crashed can lie there for long. */
+const pids = new Map<number, { at: number; is: boolean }>()
+async function isAliveHere($: any, pid: number, now: number): Promise<boolean> {
+  const old = pids.get(pid)
+  if (old && now - old.at < 30_000) return old.is
+  const r = await $.process.run(platform === 'windows' ? ['C:\\Windows\\System32\\tasklist.exe', '/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'] : ['/bin/kill', '-0', String(pid)], { timeoutMs: 8000 }).catch(() => undefined)
+  const is = platform === 'windows' ? /"(?:claude|node|bun)[^"]*"/i.test(String(r?.stdout ?? '')) : r?.exitCode === 0
+  pids.set(pid, { at: now, is })
+  return is
+}
+/** The sessions that work in a terminal and left no record here, from Claude Code's own list. None is ever missing on the panel. */
+async function readListed($: any, now: number) {
+  if (!isTerm || now - listedAt < 4000) return
+  listedAt = now
+  const dir = (await rootOfConfig($)) + '/sessions'
+  const files = ((await $.fs.list(dir).catch(() => [])) as { name: string; kind: string }[]).filter(f => f.kind === 'file' && /^\d+\.json$/.test(f.name))
+  const list = (await Promise.all(files.map(async f => listedIn(String(await $.fs.read(`${dir}/${f.name}`).catch(() => '')))))).filter((x): x is Listed => x !== undefined)
+  const out: Listed[] = []
+  for (const l of missingIn(list, [...(me ? [{ ...me, at: now }] : []), ...beats], now, STALE)) if (await isAliveHere($, l.pid, now)) out.push(l)
+  unlisted = out
+}
+const withListed = (l: Beat[], now: number): Beat[] => {
+  const own = l.filter(b => !b.isListed), missing = missingIn(unlisted, [...(me ? [{ ...me, at: now }] : []), ...own], now, STALE)
+  return missing.length === 0 ? own : [...own.filter(b => !missing.some(x => x.sessionId === b.id)), ...missing.map(x => beatOf(x, now, runs.find(r => r.id === x.sessionId)))]
+}
 /** What the sessions wrote in their own files, on the panel without a word from the store. */
 async function readOwn($: any) {
-  beats = fresher(beats, await filedBeats($), await $.clock.now())
+  const at = await $.clock.now()
+  await readListed($, at).catch((err: unknown) => log($, 'listed: ' + String(err)))
+  beats = withListed(fresher(beats.filter(b => !b.isListed), await filedBeats($), at), at)
   allBeats = beats
 }
 async function readAll($: any): Promise<void> {
@@ -2970,7 +3001,7 @@ async function readAll($: any): Promise<void> {
     else out.push(b)
   }
   // Never this session's own: that one is in hand.
-  beats = heldOn(beats.filter(b => b.id !== me?.id), out, now)
+  beats = withListed(heldOn(beats.filter(b => b.id !== me?.id && !b.isListed), out, now), now)
   allBeats = beats
   out.splice(0, out.length, ...beats)
   runs = []
@@ -3709,6 +3740,7 @@ async function begin($: any, g: number) {
   me.cwd = cwd
   isTerm = await isInTerminal($)
   me.term = isTerm || undefined
+  me.sid = undefined
   me.away = undefined
   if (isTerm) {
     me.lid = undefined
