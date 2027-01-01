@@ -703,7 +703,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : due.basis === 'history' ? `Timed from ${due.history} steps in past sessions.`
       : due.basis === 'turns' ? `No step list, so this goes by ${due.history} past replies.`
       : due.basis === 'guess' ? 'A first guess from a common length for such work. Your own pace takes over as steps and replies finish.' : ''
-    const facts = [b.folder, b.ctx !== undefined ? `context ${Math.round(b.ctx)}% full` : '', (b.waited ?? 0) >= 60_000 ? `waited ${left(b.waited!)} on its own commands` : '', b.helpers > 0 ? `${b.helpers} ${b.helpers === 1 ? 'helper' : 'helpers'} running` : ''].filter(Boolean).join(' · ')
+    const facts = [b.folder, b.ctx !== undefined ? `context ${Math.round(b.ctx)}% full` : '', (b.waited ?? 0) >= 60_000 ? `waited ${left(b.waited!)} on its own commands` : '', b.helpers > 0 ? `${b.helpers} ${b.helpers === 1 ? 'sub-agent' : 'sub-agents'} running` : ''].filter(Boolean).join(' · ')
     const isSelf = b.id === m.self
     // What it runs on, with a waiting change named as one.
     const engine = () => {
@@ -877,7 +877,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       ...(w.of ? { done: w.done, of: w.of } : {}),
     }
   }
-  function kidsUnder(s: Seen, cols: number): any {
+  function kidsUnder(s: Seen, cols: number, isBrief = false): any {
     if (s.kids.length === 0) return undefined
     const by = new Map(childrenOf(s.b.id).map(x => [x.b.id, x])), key = 'k:' + s.b.id
     const isOpen = nav.find !== '' || isUnfolded(nav, key, true)
@@ -894,13 +894,13 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           { key: `hold-${k.id}`, label: `${isRun ? 'Resume' : 'Pause'} ${k.name}`, text: x.press === 'pausing' ? 'Pausing…' : x.press === 'resuming' ? 'Resuming…' : isRun ? 'Resume' : 'Pause', press: x.press === 'pause' ? () => acts.hold([x.b]) : x.press === 'run' ? () => acts.run([x.b]) : undefined },
         ]
       },
-    }, { ui: { Box, Button, Svg }, T: N, c, look: m.look, now: m.now, columns: cols, canSvg, isDrawn, letter })
+    }, { ui: { Box, Button, Svg, Text }, T: N, c, look: m.look, now: m.now, columns: cols, canSvg, isDrawn, letter, isBrief })
   }
   for (const s of seen) s.kids = [...childrenOf(s.b.id).map(kidOf), ...kidsOf(s.b, m.runs)]
   const share = shareOf(seen.map(s => s.b.title), columns, letter)
   const one = (s: Seen) => {
     const isLow = isMany && !nav.cards.has(s.b.id)
-    return Box({ key: `fam-${s.b.id}`, flexDirection: 'column', rowGap: 'xs', children: [card(s), isLow && kidsUnder(s, columns)].filter(Boolean) })
+    return Box({ key: `fam-${s.b.id}`, flexDirection: 'column', rowGap: 'xs', children: [card(s), isLow && kidsUnder(s, columns, true)].filter(Boolean) })
   }
 
   // ---- groups ----

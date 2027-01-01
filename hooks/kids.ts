@@ -2,6 +2,7 @@
 // low rows with icons of their own, so none of them is ever taken for a session. Plain data and plain functions.
 import type { Look } from './figures'
 import { breadth, letters } from './letters'
+import { levelName } from './models'
 import { left, modelName, ticking } from './words'
 
 export type Kid = {
@@ -10,6 +11,8 @@ export type Kid = {
   name: string
   state: 'work' | 'wait' | 'done' | 'failed' | 'stopped'
   model?: string
+  /** How hard it was asked to think, where its requests carry that. */
+  effort?: string
   /** When it began, on the wall clock. */
   since?: number
   /** What it does now, in a few words. */
@@ -97,7 +100,7 @@ export function distinct(kids: Kid[]): Kid[] {
 
 // ---------- the sum over them ----------
 
-const WORD: Record<KidKind, [string, string]> = { agent: ['helper', 'helpers'], session: ['started session', 'started sessions'], run: ['helper run', 'helper runs'], job: ['background job', 'background jobs'] }
+const WORD: Record<KidKind, [string, string]> = { agent: ['sub-agent', 'sub-agents'], session: ['started session', 'started sessions'], run: ['helper run', 'helper runs'], job: ['background job', 'background jobs'] }
 export const stateWord = (k: Pick<Kid, 'kind' | 'state'>): string =>
   k.state === 'work' ? 'working' : k.state === 'wait' ? (k.kind === 'session' ? 'needs you' : 'waiting') : k.state === 'stopped' ? (k.kind === 'session' ? 'paused' : 'stopped') : k.state
 /** "10 helpers: 7 working, 3 done". */
@@ -113,7 +116,7 @@ export function sumUp(kids: Kid[]): string {
 // ---------- icons, used for nothing else ----------
 
 const HUE: Record<KidKind, { dark: string; light: string }> = {
-  agent: { dark: '#7FE7C4', light: '#0B7F68' }, session: { dark: '#9DB8FF', light: '#3A5BC7' }, run: { dark: '#F4A6E2', light: '#A03A8C' }, job: { dark: '#E3C48F', light: '#86602A' },
+  agent: { dark: '#C6E65C', light: '#5B6E00' }, session: { dark: '#9DB8FF', light: '#3A5BC7' }, run: { dark: '#F4A6E2', light: '#A03A8C' }, job: { dark: '#E3C48F', light: '#86602A' },
 }
 export const kidColor = (kind: KidKind, look: Look) => HUE[kind][look]
 /** A firefly for a sub-agent, a kite on its string for a started session, a comet for a helper run, a cog for a job. */
@@ -152,6 +155,8 @@ export type KidKit = {
   /** Letters are drawn, and how large the session lines have them. */
   isDrawn: boolean
   letter: number
+  /** The card above is closed or a single line: of the sub-agents only those that run get a row. */
+  isBrief?: boolean
 }
 export type KidPress = {
   /** Folds or unfolds them all. */
@@ -166,16 +171,22 @@ export type KidPress = {
 /** So many rows at once. Of more, the ones that are over fold into a count. */
 export const MOST_KIDS = 14
 
+/** A sub-agent at work: its row is never folded away or left out. */
+const isRunning = (k: Kid) => k.kind === 'agent' && (k.state === 'work' || k.state === 'wait')
+/** How large the letters of a sub-agent's row are, beside those of a session's line. */
+export const subSize = (letter: number) => Math.max(12, Math.round(letter * 0.66))
+/** "Sonnet 5.6 · medium". What is not known is left out. */
+export const engineWords = (k: Pick<Kid, 'model' | 'effort'>): string => [modelName(k.model), levelName(k.effort).toLowerCase()].filter(Boolean).join(' · ')
 /** Which rows are drawn, in their own order, and how many are left out. */
 export function shownKids(kids: Kid[], most = MOST_KIDS): { list: Kid[]; more: Kid[] } {
   if (kids.length <= most) return { list: kids, more: [] }
   const isOver = (k: Kid) => k.state === 'done' || k.state === 'stopped'
-  const first = [...kids.filter(k => !isOver(k)), ...kids.filter(isOver)].slice(0, most)
+  const first = [...kids.filter(isRunning), ...kids.filter(k => !isRunning(k) && !isOver(k)), ...kids.filter(isOver)].slice(0, Math.max(most, kids.filter(isRunning).length))
   return { list: kids.filter(k => first.includes(k)), more: kids.filter(k => !first.includes(k)) }
 }
 
 /** The line that sums them up and folds them, and under it one low row for each, along a thin guide line. */
-export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidPress, { ui, T, c, look, now, columns, canSvg, isDrawn, letter }: KidKit): any {
+export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidPress, { ui, T, c, look, now, columns, canSvg, isDrawn, letter, isBrief }: KidKit): any {
   if (all.length === 0) return undefined
   const { Box, Button, Svg } = ui
   const kids = distinct(all)
@@ -201,11 +212,44 @@ export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidP
     children: [row([canSvg ? Svg({ source: turn, alt: '', width: Math.round(size * 0.8), height: Math.round(size * 0.8) }) : T(isOpen ? '▾' : '▸', { color: tone }), say(words, Math.min(inner, breadth(words, size)), { color: tone, weight: 600 })], { columnGap: 'xs' })],
   })
   const wide = (text: string) => Math.ceil(breadth(text, size) / 8) * 8
-  const { list, more } = isOpen || isAlone ? shownKids(kids) : { list: [], more: [] }
+  // Folded, only the sub-agents at work stay. Under a closed card, those that are over go into the count.
+  const open_ = isOpen || isAlone
+  const drawn = kids.filter(k => isRunning(k) || (open_ && !(isBrief && k.kind === 'agent')))
+  const { list, more: cut } = shownKids(drawn)
+  const more = open_ ? kids.filter(k => cut.includes(k) || (isBrief === true && k.kind === 'agent' && !isRunning(k))) : cut
+
+  // A sub-agent's own row: small letters, its own colour, the word itself, and no card around it.
+  const small = subSize(letter), pic = Math.round(small * 1.25), hueSub = kidColor('agent', look)
+  const tiny = (text: string, room: number, p: { color?: string; weight?: number; end?: boolean } = {}) =>
+    isDrawn ? Svg(letters(text, { size: small, width: Math.max(24, Math.floor(room)), color: p.color ?? c.soft!, weight: p.weight ?? 400, end: p.end }))
+      : ui.Text({ children: [text], size: isWide ? 'footnote' : 'caption', color: p.color ?? c.soft, weight: (p.weight ?? 400) >= 600 ? 'semibold' : 'regular', wrap: 'truncate-end', tabular: true })
+  const snug = (text: string) => Math.ceil(breadth(text, small) / 8) * 8
+  const subRow = (k: Kid) => {
+    const isLive = isRunning(k), on = engineWords(k)
+    const hue = k.state === 'wait' ? c.ask! : k.state === 'failed' ? c.slow! : k.state === 'done' ? c.ok! : k.state === 'stopped' ? c.hold! : c.soft!
+    const time = isLive ? (k.since !== undefined ? ticking(now - k.since) : stateWord(k)) : stateWord(k)
+    const doing = k.doing && k.doing !== k.name ? k.doing : k.state === 'work' ? '' : k.state === 'done' ? 'Finished' : big(stateWord(k))
+    const count = k.of ? `${k.done ?? 0} of ${k.of}` : ''
+    const icon = fixed(canSvg ? Svg({ source: kidIcon('agent', k.state, look, pic), alt: `Sub-agent, ${stateWord(k)}`, width: pic, height: pic }) : T('◦', { color: hueSub }))
+    const tag = fixed(tiny('Sub-agent', snug('Sub-agent'), { color: hueSub, weight: 700 }))
+    const nameRoom = Math.round(inner * (isWide ? 0.2 : 0.5)), timeRoom = isDrawn ? snug('59 min 59 s') : 80, countRoom = isDrawn ? snug('10 of 10') : 56
+    const modelRoom = isDrawn ? Math.min(snug('Sonnet 5.6 · extra high'), Math.round(inner * 0.3)) : 150
+    const doingRoom = isWide ? inner - pic - snug('Sub-agent') - nameRoom - timeRoom - countRoom - modelRoom - 60 : inner - pic - (count ? snug(count) : 0) - (on ? snug(on) : 0) - 30
+    const at = (room: number) => Math.floor(room / 8) * 8
+    if (isWide) {
+      return row([icon, tag, cell(nameRoom, tiny(k.name, nameRoom, { color: c.text })), flex(tiny(doing || '\u00a0', doingRoom, { color: k.state === 'wait' ? c.ask : c.soft })),
+        cell(countRoom, tiny(count || '\u00a0', at(countRoom))), cell(modelRoom, tiny(on || '\u00a0', at(modelRoom))), cell(timeRoom, tiny(time, at(timeRoom), { color: hue, end: true }), true)], { key: `kid-${k.id}` })
+    }
+    return row([icon, col([
+      row([tag, flex(tiny(k.name, inner - pic - snug('Sub-agent') - snug(time) - 30, { color: c.text })), fixed(tiny(time, snug(time), { color: hue }))]),
+      row([flex(tiny(doing || '\u00a0', doingRoom, { color: k.state === 'wait' ? c.ask : c.soft })), count !== '' && fixed(tiny(count, snug(count))), on !== '' && fixed(tiny(on, snug(on), { color: c.faint }))]),
+    ], { flexGrow: 1, flexShrink: 1 })], { key: `kid-${k.id}` })
+  }
 
   // Rows with buttons and rows without keep the same columns.
   const keysRoom = isWide && list.some(k => (press.buttons?.(k) ?? []).length > 0) ? (isDrawn ? wide('Archiving…') + wide('Resuming…') + 48 : 200) : 0
   const one = (k: Kid) => {
+    if (k.kind === 'agent') return subRow(k)
     const own = press.instead?.(k)
     if (own) return Box({ key: `kid-${k.id}`, flexDirection: 'column', children: [own] })
     const isOver = k.state === 'done' || k.state === 'stopped'
@@ -245,7 +289,7 @@ export function kidRows(parent: string, all: Kid[], isOpen: boolean, press: KidP
       list.length > 0 && Box({ key: 'rows', flexDirection: 'row', columnGap: isWide ? 'md' : 'sm', alignItems: 'stretch', paddingLeft: 'xs', children: [
         // The guide line: a strip as tall as the rows beside it.
         Box({ flexShrink: 0, flexDirection: 'column', width: canSvg ? undefined : 1, backgroundColor: c.line, children: canSvg ? [Svg({ source: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2" width="2" height="2"></svg>', alt: '', width: 2, height: 2 })] : [] }),
-        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', rowGap: 'xs', children: [...list.map(one), more.length > 0 && say(`and ${sumUp(more)}`, inner, { color: c.faint })].filter(Boolean) }),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', rowGap: 'xs', children: [...list.map(one), more.length > 0 && (more.every(k => k.kind === 'agent') ? tiny : say)(`${list.length > 0 ? 'and ' : ''}${sumUp(more)}`, inner, { color: c.faint })].filter(Boolean) }),
       ] }),
     ].filter(Boolean),
   })

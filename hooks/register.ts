@@ -50,7 +50,7 @@ import { answerable, heldFor, questionsIn, TOOL as QUESTION_TOOL } from './asked
 import { closingOf, decisionOf, needKey, needOf, replyKey, type Need, type Reply } from './needs'
 import { still, type Held } from './still'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
-import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardFrom, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
+import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, heardChunk, heardFrom, heardStep, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf } from './ledger'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
@@ -3837,7 +3837,20 @@ export const register: Register = (on: any) => {
       }
       dirty = true
     }
-    const r2: any = yield* next(e)
+    let r2: any
+    if (main(e)) r2 = yield* next(e)
+    else {
+      heardStep(crew, e)
+      const run = next(e)
+      let got = await run.next()
+      while (!got.done) {
+        heardChunk(crew, e.agentId, got.value)
+        yield got.value
+        got = await run.next()
+      }
+      r2 = got.value
+      heardAnswer(crew, e.agentId, r2?.usage?.model)
+    }
     if (r2?.usage) await readLimits($)
     if (me && r2?.usage) me.spent = spend(me.spent, r2.usage, await $.clock.now().catch(() => beatAt))
     return r2

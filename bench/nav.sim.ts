@@ -233,7 +233,7 @@ test('names are a few clear words, never a cut prompt and never an id', () => {
   expect(distinct([kid({ name: 'Review' }), kid({ name: 'Test' }), kid({ name: 'Review' })]).map(k => k.name)).toEqual(['Review 1', 'Test', 'Review 2'])
 })
 test('they are summed up in words', () => {
-  expect(sumUp([...Array(7).fill(kid({})), ...Array(3).fill(kid({ state: 'done' }))])).toBe('10 helpers: 7 working, 3 done')
+  expect(sumUp([...Array(7).fill(kid({})), ...Array(3).fill(kid({ state: 'done' }))])).toBe('10 sub-agents: 7 working, 3 done')
   expect(sumUp([kid({ kind: 'session', state: 'wait' }), kid({ kind: 'session', state: 'stopped' }), kid({ kind: 'job' })])).toBe('2 started sessions and 1 background job: 1 needs you, 1 working, 1 paused')
   const many = Array.from({ length: 30 }, (_, i) => kid({ id: 'k' + i, state: i < 20 ? 'done' : 'work' })), s = shownKids(many); expect(s.list).toHaveLength(MOST_KIDS); expect(s.list.filter(k => k.state === 'work')).toHaveLength(10); expect(s.more.every(k => k.state === 'done')).toBe(true)
   const icons = new Set((['agent', 'session', 'run', 'job'] as const).map(k => kidIcon(k, 'work', 'dark', 24))); expect(icons.size).toBe(4)
