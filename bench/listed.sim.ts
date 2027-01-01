@@ -1,6 +1,6 @@
 // A session that works is on the panel, also where this mod wrote nothing in it: Claude Code's own list names it.
 import { expect, test } from 'bun:test'
-import { beatOf, listedIn, missingIn, type Listed } from '../hooks/listed'
+import { beatOf, listedIn, missingIn, withShells, type Listed } from '../hooks/listed'
 import { easel } from '../hooks/relay'
 import { roster } from '../hooks/roster'
 import { terminalUi } from '../hooks/term'
@@ -36,4 +36,11 @@ test('it stands in the pile and has a card, with its name, its steps and a time 
   for (const w of ['lanterns', '1/3', 'Running']) expect(line).toContain(w)
   expect(find(tree, 'box-lost')).toBeDefined()
   expect(beatOf(one({ status: 'waiting' }), NOW).state).toBe('ask')
+})
+test('one whose panel was loaded anew while a command of it runs in the background stays on the panel', () => {
+  const b = beat({ id: 'lost', state: 'rest', jobs: undefined, moved: NOW - 300_000, doing: undefined }), on = [one({ status: 'shell' })]
+  const show = (beats: any[]) => roster({ now: NOW, self: 'me', beats, rows: undefined, idle: new Map(), busy: new Map(), verdicts: new Map(), orders: new Map(), holds: new Map() }).show.map(x => x.id)
+  expect(show([b])).toEqual([]); expect(show(withShells([b], on))).toEqual(['lost']); expect(show(withShells([{ ...b, id: 'old', sid: 'lost' }], on))).toEqual(['old'])
+  // Idle by Claude Code's word, paused, or put away: left as it is.
+  for (const x of [withShells([b], [one({ status: 'idle' })])[0], withShells([{ ...b, hold: {} }], on)[0], withShells([{ ...b, away: 1 }], on)[0]]) expect(x!.jobs).toBeUndefined()
 })

@@ -29,3 +29,8 @@ export function beatOf(l: Listed, now: number, run?: { doing?: string; model?: s
     ...(isAsk ? { ask: 'It waits for you' } : { doing: { what: run?.doing || 'At work', since } }), ...(run?.model ? { model: run.model } : {}),
   } as Beat
 }
+/** A panel that was loaded anew has forgotten the commands its session left running. Claude Code has not: such a session is not idle. */
+export function withShells(beats: Beat[], list: Listed[]): Beat[] {
+  const on = new Set(list.filter(l => l.status === 'shell').map(l => l.sessionId))
+  return on.size === 0 ? beats : beats.map(b => ((on.has(b.id) || (b.sid !== undefined && on.has(b.sid))) && (b.state === 'rest' || b.state === 'done') && !b.jobs?.length && !b.hold && b.away === undefined ? { ...b, jobs: ['A command in the background'] } : b))
+}
