@@ -19,11 +19,10 @@ export type RunLine = {
   isChild?: boolean
 }
 const two = (n: number) => String(n).padStart(2, '0')
-/** "3 h 28 min 05 s": the minutes are those of the card, and the seconds fall with the clock. */
-export function countdown(shown: number, exact = shown, isShort = false): string {
-  if (shown <= 0) return 'finishing'
-  const half = exact + 30_000, isSame = Math.floor(half / 60_000) === Math.round(shown / 60_000)
-  const s = Math.floor((shown < 60_000 ? Math.max(1000, Math.min(exact, shown)) : isSame ? half : shown + (half % 60_000)) / 1000)
+/** "3 h 28 min 05 s": what is left to the second, falling with the clock. A card rounds the same figure to minutes. */
+export function countdown(ms: number, isShort = false): string {
+  if (ms <= 0) return 'finishing'
+  const s = Math.max(1, Math.round(ms / 1000))
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60)
   if (isShort) return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`
   return h > 0 ? `${h} h ${two(m)} min ${two(s % 60)} s` : m > 0 ? `${m} min ${two(s % 60)} s` : `${s} s`
@@ -38,8 +37,8 @@ export function runLines(list: RunLine[], { Box, T, c, look, columns, now, red, 
   const fixed = (x: any, width?: number, isEnd = false) => Box({ flexShrink: 0, ...(width ? { width } : {}), ...(isEnd ? { flexDirection: 'row', justifyContent: 'flex-end' } : {}), children: [x] })
   const grow = (x: any) => Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [x] })
   const row = (key: string, kids: any[], p: Record<string, unknown> = {}) => Box({ key, flexDirection: 'row', columnGap: 1, ...p, children: kids.filter(Boolean) })
-  const timeOf = (r: RunLine) => (r.mood === 'ask' ? 'needs you' : r.shown === undefined ? 'timing it' : `${r.isLeast && r.shown > 0 ? '≥ ' : ''}${countdown(r.shown, r.exact, isTiny)}`)
-  const endOf = (r: RunLine) => (r.shown === undefined || r.shown <= 0 || r.mood === 'ask' ? '' : clockBy(now + r.shown, now))
+  const timeOf = (r: RunLine) => (r.mood === 'ask' ? 'needs you' : r.shown === undefined ? 'timing it' : `${r.isLeast && r.shown > 0 ? '≥ ' : ''}${countdown(r.exact ?? r.shown, isTiny)}`)
+  const endOf = (r: RunLine) => (r.shown === undefined || r.shown <= 0 || r.mood === 'ask' ? '' : clockBy(now + (r.exact ?? r.shown), now))
   const wide = (f: (r: RunLine) => string, least: number, most: number) => Math.max(least, Math.min(most, Math.max(...list.map(r => f(r).length))))
   const agentsOf = (r: RunLine) => (isNarrow ? `● ${r.agents ?? 0}` : `● ${r.agents ?? 0} ${r.agents === 1 ? 'agent' : 'agents'}`)
   const stepsOf = (r: RunLine) => (r.of > 0 ? `${r.done}/${r.of}` : 'no list')

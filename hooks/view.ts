@@ -311,6 +311,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const timed = everyone.filter(s => s.time && !s.isGone && (s.mood === 'work' || s.mood === 'plain'))
   const shownBy = new Map(timed.map(s => [s.b.id, s.time!.total <= 0 ? 0 : agree(s.time!, s.b.steps, addedOf(s.b, s.due, s.time)).total]))
   const last = timed.length ? Math.max(...shownBy.values()) : undefined
+  /** The same to the second: every finish on the panel is told from it, so none is a minute off the other. */
+  const lastExact = Math.max(0, ...timed.map(s => s.time!.total))
   // One whose present step outlasts its time stands still at the least that is left. One that works and has no time yet may take longer than all.
   const isLeast = timed.some(s => s.time!.isHeld) || everyone.some(s => s.mood === 'work' && !s.isGone && !s.time)
   const asks = seen.filter(s => s.mood === 'ask').length
@@ -339,7 +341,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // ---- top ----
   const askLeft = seen.filter(s => s.mood === 'ask' && s.time && s.time.total > 0).reduce((n, s) => Math.max(n, s.time!.total), 0)
   const headline =
-    last !== undefined ? (last <= 0 ? 'Finishing now' : `${isNarrow ? 'Done' : 'All done'} ${isLeast ? 'after' : 'around'} ${clockBy(m.now + last, m.now)}`)
+    last !== undefined ? (last <= 0 ? 'Finishing now' : `${isNarrow ? 'Done' : 'All done'} ${isLeast ? 'after' : 'around'} ${clockBy(m.now + lastExact, m.now)}`)
     : asks ? 'Waiting for you'
     : busy.length ? `${busy.length} ${busy.length === 1 ? 'session' : 'sessions'} at work`
     : helds ? `${helds} ${helds === 1 ? 'session' : 'sessions'} paused`

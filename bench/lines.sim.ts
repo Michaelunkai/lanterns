@@ -7,7 +7,7 @@ import { SPIRITS } from '../hooks/figures'
 import { countdown } from '../hooks/lines'
 import { easel } from '../hooks/relay'
 import { GOLD, terminalUi } from '../hooks/term'
-import { agree, draw, moodOf } from '../hooks/view'
+import { draw, moodOf } from '../hooks/view'
 import { clock, clockBy } from '../hooks/words'
 import { model, NOW } from './drawn'
 
@@ -25,14 +25,9 @@ function desk(n: number, over: any = {}) {
 }
 const runs = (m: any) => m.beats.filter((b: any) => ['work', 'plain', 'ask'].includes(moodOf(b, NOW).mood) || b.kids.length > 0)
 
-test('the seconds fall with the clock, and the minutes are those of the card', () => {
-  const M = 60_000
-  for (let ms = 90_000; ms < 4 * 3_600_000; ms += 7_777) {
-    const shown = Math.round(ms / M) * M, text = countdown(shown, ms), h = Math.floor(shown / 3_600_000), min = Math.round((shown % 3_600_000) / M)
-    expect(text).toMatch(h > 0 ? new RegExp(`^${h} h ${String(min).padStart(2, '0')} min \\d\\d s$`) : new RegExp(`^${min} min \\d\\d s$`))
-  }
-  expect(countdown(40_000, 31_000)).toBe('31 s'); expect(countdown(0)).toBe('finishing')
-  expect(countdown(5 * M, 5 * M)).not.toBe(countdown(5 * M, 5 * M - 1000))
+test('the seconds fall with the clock, to the second', () => {
+  for (const [ms, a, b] of [[90_000, '1 min 30 s', '1:30'], [31_000, '31 s', '0:31'], [3_600_000 * 3 + 65_000, '3 h 01 min 05 s', '3:01:05'], [0, 'finishing', 'finishing']] as const) { expect(countdown(ms)).toBe(a); expect(countdown(ms, true)).toBe(b) }
+  expect(countdown(300_000)).not.toBe(countdown(299_000))
 })
 test('a finish on another day says which', () => {
   const noon = new Date(2027, 0, 1, 12).getTime()
@@ -58,11 +53,11 @@ for (const isTerm of [true, false]) for (const look of ['dark', 'light'] as cons
 })
 test('all done is when the last of all running sessions is done, also one another session started', () => {
   for (const n of [2, 3, 5]) {
-    const m = desk(n), ms = m.beats.filter((b: any) => b.due && ['work', 'plain'].includes(moodOf(b, NOW).mood)).map((b: any) => { const t = leftOf(b.due, reading(b, NOW)); return t.total <= 0 ? 0 : agree(t, b.steps, []).total })
+    const m = desk(n), ms = m.beats.filter((b: any) => b.due && ['work', 'plain'].includes(moodOf(b, NOW).mood)).map((b: any) => { const t = leftOf(b.due, reading(b, NOW)); return t.total })
     const head = () => says(at(draw(terminalUi(easel().ui), m, 120, 'dock', acts), 'sec-top')).replace(/\s+/g, ' ')
     expect(head()).toMatch(new RegExp(`All done (around|after) (\\w+ )?${clock(NOW + Math.max(...ms))}`))
     // The longest one stands under another session: it counts all the same.
-    const i = m.beats.findIndex((b: any) => b.due && ['work', 'plain'].includes(moodOf(b, NOW).mood) && agree(leftOf(b.due, reading(b, NOW)), b.steps, []).total === Math.max(...ms)), up = m.beats.find((_: any, k: number) => k !== i)
+    const i = m.beats.findIndex((b: any) => b.due && ['work', 'plain'].includes(moodOf(b, NOW).mood) && leftOf(b.due, reading(b, NOW)).total === Math.max(...ms)), up = m.beats.find((_: any, k: number) => k !== i)
     m.beats[i].parent = 'local_up'; up.lid = 'local_up'
     expect(head()).toContain(clock(NOW + Math.max(...ms)))
     // One at work without a time yet: it may be later.
