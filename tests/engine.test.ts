@@ -55,12 +55,14 @@ test('the last of several is never earlier than the longest one alone', async ()
   expect(lastOf([a, a, a])!.mid).toBeGreaterThan(lastOf([a])!.mid)
 })
 
-test('four quick first steps do not set the pace for the heavy ones after them', async () => {
+// The bound was 2.5 minutes a step. Over 111 real lists a session's own pace says more about its next steps than that
+// (bench/truth.ts), so now it is only: never as quick as the quick ones.
+test('four quick first steps do not set the whole pace for the ones after them', async () => {
   const names = ['Read the notes', 'Check the folders', 'Commit the notes', 'Fill the test disk', 'Undo the stray copy', 'Make the help text safe', 'Final test runs, fix every fail', 'Prove the one-line start', 'Refresh the image', 'Update the change log', 'Remove the test machines', 'Final report']
   const quick = [0.6, 1, 0.5, 2]
   let t = 0
   const steps: any[] = names.map((text, i) => { if (i < 4) { const a = t; t += quick[i]! * 60_000; return { id: i + 1, text, status: 'done', a, b: t } } return { id: i + 1, text, status: i === 4 ? 'now' : 'todo', a: i === 4 ? t : undefined } })
   const e = estimate(steps, t + 9 * 60_000, emptyLearned())
-  for (const s of steps.slice(5)) expect(e.steps[s.id]!.mid).toBeGreaterThan(2.5 * 60_000)
-  expect(e.total!.mid).toBeGreaterThan(25 * 60_000)
+  for (const s of steps.slice(5)) expect(e.steps[s.id]!.mid).toBeGreaterThan(1.1 * 60_000)
+  expect(e.total!.mid).toBeGreaterThan(8 * 60_000)
 })

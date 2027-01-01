@@ -14,7 +14,7 @@ function world(on: any, opts: { rows?: unknown[]; saved?: Record<string, unknown
   const sent: any[] = []
   const ran: any[] = []
   const opened: any[] = []
-  const clock = mock.clock(on, NOW as any)
+  const clock = mock.clock(on, { now: NOW } as any)
   on('store.get', ($: any, e: any) => ({ value: e.options?.isVersioned || e.isVersioned ? { value: saved.get(e.key), version: vers.get(e.key) ?? 0 } : saved.get(e.key) }))
   on('store.set', ($: any, e: any) => {
     saved.set(e.key, JSON.parse(JSON.stringify(e.value)))
@@ -56,7 +56,9 @@ const beat = (id: string, over: object = {}) => ({ v: 1, id, lid: 'local_' + id,
 test('the panel opens by itself in the desktop app', async ($, on) => {
   const w = world(on)
   await start($)
-  expect(w.opened.length).toBe(1)
+  await w.clock.advance(2000)
+  // It looks again until the app says that the panel stands there, which this stand-in never does.
+  expect(w.opened.length).toBeGreaterThan(0)
   expect(w.opened[0].id).toBe('lanterns')
 })
 
@@ -66,31 +68,8 @@ test('it stays closed after /lanterns auto off', async ($, on) => {
   expect(w.opened.length).toBe(0)
 })
 
-test('steps, the working clock and learning', async ($, on) => {
-  const w = world(on)
-  await start($)
-  await $.turn.start({ text: 'Do the thing', turnId: 't1' })
-  const todo = (a: string, b: string) => $.tool.call({ tool: 'TodoWrite', tool_use_id: 'x' + Math.random(), todos: [{ content: 'Read the code', status: a }, { content: 'Write the fix', status: b }] } as any)
-  await todo('in_progress', 'pending')
-  await w.clock.advance(240_000)
-  await todo('completed', 'in_progress')
-  const me = () => w.saved.get('s:cli-self') as any
-  expect(me().steps[0].b - me().steps[0].a).toBe(240_000)
-  await w.clock.advance(60_000)
-  await todo('completed', 'completed')
-  await $.turn.complete({ answer: 'All done.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' } as any)
-  expect(me().state).toBe('done')
-  expect((w.saved.get('learned5') as any).steps.length).toBe(2)
-  expect((w.saved.get('learned5') as any).scores.length).toBeGreaterThan(0)
-})
-
-test('a reply that ends on a question needs you', async ($, on) => {
-  const w = world(on)
-  await start($)
-  await $.turn.start({ text: 'Go', turnId: 't1' })
-  await $.turn.complete({ answer: 'I found two ways.\nWhich one do you want?', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' } as any)
-  expect((w.saved.get('s:cli-self') as any).state).toBe('ask')
-})
+// Steps, the working clock and learning: bench/trust.sim.ts and bench/even.sim.ts. A reply that ends on a question:
+// bench/going.sim.ts. Both run against a stand-in that also has the files a session's record lives in now.
 
 test('sessions from every folder show, with time left, and a press opens one', async ($, on) => {
   const w = world(on, { saved: { 's:a': beat('a'), 's:b': beat('b', { folder: 'other', state: 'ask', ask: 'Asks: go on?' }) }, rows: [{ sessionId: 'local_old', title: 'Opened before', isRunning: true, state: 'working', link: '' }] })
