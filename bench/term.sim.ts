@@ -4,7 +4,8 @@ import type { Beat } from '../hooks/beat'
 import { band, rowsFor } from '../hooks/band'
 import { easel } from '../hooks/relay'
 import { roster, type Row, type World } from '../hooks/roster'
-import { aheadOf, bar, sprite, stepBar, terminalUi, termRace } from '../hooks/term'
+import { typedSteps } from '../hooks/demand'
+import { aheadOf, bar, sprite, stepBar, terminalUi, termRace, toneOf } from '../hooks/term'
 import { draw } from '../hooks/view'
 import { model, NOW } from './drawn'
 
@@ -105,7 +106,8 @@ test('a terminal gets no Svg, and the face of a button loses its border', () => 
   expect(ui.Svg).toBeUndefined()
   expect(ui.isTerminal).toBe(true)
   const face = ui.Box({ flexDirection: 'row', justifyContent: 'center', borderStyle: 'round', borderColor: 'x', paddingY: 'sm', paddingX: 'md' })
-  expect(face.p).toEqual({ flexDirection: 'row', justifyContent: 'center', paddingX: 1 })
+  // With nothing or a sign of a letter or two in it, it is made wide enough to hit.
+  expect(face.p).toEqual({ flexDirection: 'row', justifyContent: 'center', paddingX: 3 })
   expect(ui.Box({ flexDirection: 'column', borderStyle: 'round' }).p.borderStyle).toBe('round')
 })
 test('the finish chart names every session, and needs two of them', () => {
@@ -203,4 +205,23 @@ test('a strip with room shows the steps around the one under way and a field to 
   expect(got[0]).toContain('Test it too')
   expect(words(tree)).toContain('[x]')
   expect(all(tree).filter(x => x.t === 'Box' && String(x.p.key).startsWith('band-')).length).toBeLessThanOrEqual(20)
+})
+
+// ---------- demands typed in the session, tones, the gold line ----------
+
+test('what you type is cut into steps, a few words, a command or a question is not', () => {
+  expect(typedSteps('Add a dark mode. Then write its test.').slice(0, 2)).toEqual(['Add a dark mode', 'Then write its test'])
+  expect(typedSteps('[Image #3] Make the title larger and blue').some(s => s.includes('Image'))).toBe(false)
+  for (const t of ['yes', 'go on please', '/handoff now and then', 'what is the size of it?']) expect(typedSteps(t)).toEqual([])
+})
+test('each button on top has a look no other has', () => {
+  const looks = ['all', 'resume-all', 'all-handall', 'all-alloff', 'sweep', 'clean', 'look', 'mv-start', 'mv-many', 'mv-sort', 'crew-more-all', 'crew-five-all', 'crew-less-all', 'crew-stop-all'].map(k => JSON.stringify(toneOf(k)))
+  expect(looks.every(x => x !== undefined)).toBe(true)
+  expect(new Set(looks).size).toBe(looks.length)
+})
+test('every working session has its gold line with the time to its next step, and both all-buttons stand there always', () => {
+  const tree = draw(terminalUi(easel().ui), model(5), 90, 'dock', acts), gold = all(tree).filter(x => x.t === 'Box' && String(x.p.key).startsWith('gold-'))
+  expect(gold.length).toBe(5)
+  expect(gold.filter(x => /(to step \d+|to the end|finishing|timing it)$/.test(textOf(x))).length).toBeGreaterThanOrEqual(3)
+  for (const [a, b] of [['all', 'pause-none'], ['resume-all', 'resume-none']]) expect(buttons(tree).some(k => k === a || k === b)).toBe(true)
 })

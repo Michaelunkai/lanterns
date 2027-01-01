@@ -7,7 +7,7 @@ import { SPIRITS, TONE } from './figures'
 import { rootsOf } from './groups'
 import { percentOf, inWords } from './percent'
 import { whereOf } from './stepsview'
-import { aheadOf, bar, BOXED } from './term'
+import { aheadOf, bar, BOXED, GOLD } from './term'
 import { agree, assign, INK, moodOf, pressOf, type Acts, type Model } from './view'
 import { brief, clock } from './words'
 
@@ -58,9 +58,11 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
   const field = (height ?? 40) >= 22 && most >= list.length + 3 && ui.Box({ key: 'band-add', flexDirection: 'row', children: [ui.Input({ key: `band-add-${main.b.id}-${last_.length ? last_[last_.length - 1]!.id : 0}`, label: '+', placeholder: `Add a step to ${main.b.title.slice(0, 40)}`, submitLabel: 'Add', onSubmit: (text: string) => { if (text.trim()) acts.add(main.b, text) } })] })
   const told = (x: (typeof all)[number]) => {
     if (!isTold || x.mood === 'rest' || x.mood === 'done') return undefined
-    const does = x.mood === 'ask' ? x.b.ask ?? 'Waits for your answer' : x.mood === 'hold' ? 'Nothing runs until you resume' : x.b.doing ? `Now: ${x.b.doing.what}` : 'Now: thinking or writing'
-    const ahead = aheadOf(x.b.steps)
-    return ui.Box({ key: `band-now-${x.b.id}`, flexDirection: 'row', columnGap: 1, paddingLeft: 2, children: [ui.Box({ flexShrink: 1, flexGrow: 1, minWidth: 0, width: '50%', children: [T(does, { color: x.mood === 'ask' ? c.ask : c.text })] }), ahead !== '' && ui.Box({ flexShrink: 1, flexGrow: 1, minWidth: 0, width: '50%', children: [T(ahead)] })].filter(Boolean) })
+    const does = x.mood === 'ask' ? x.b.ask ?? 'Waits for your answer' : x.mood === 'hold' ? 'Nothing runs until you resume' : x.b.doing ? x.b.doing.what : 'Thinking or writing'
+    const ahead = isBroad ? aheadOf(x.b.steps) : ''
+    const at = x.b.steps.find(s => s.status === 'now'), ms = at ? x.time?.steps[at.id] : undefined
+    const stepEnd = x.mood === 'ask' || x.mood === 'hold' || ms === undefined ? '' : `${brief(ms)} to next`
+    return ui.Box({ key: `band-now-${x.b.id}`, flexDirection: 'row', columnGap: 1, paddingLeft: 2, children: [ui.Box({ flexShrink: 1, flexGrow: 1, minWidth: 0, width: '50%', children: [T(`► ${does}`, { color: GOLD[m.look], weight: 'bold' })] }), stepEnd !== '' && fixed(T(stepEnd, { color: GOLD[m.look], weight: 'bold' })), ahead !== '' && ui.Box({ flexShrink: 1, flexGrow: 1, minWidth: 0, width: '50%', children: [T(ahead)] })].filter(Boolean) })
   }
   const lane = (x: (typeof all)[number]) => {
     const { b, mood } = x

@@ -11,12 +11,58 @@ import { clock, left } from './words'
 /** The face of a button: a framed row with its word in the middle, or one of the small ones at the end of a row. */
 const isFace = (p: Record<string, unknown>) => p.borderStyle !== undefined && p.flexDirection === 'row' && (p.justifyContent === 'center' || (p.paddingY === undefined && p.paddingX === 'sm'))
 
+/** A look of its own for each button: the colour behind it, its letters, and how they stand. `l`: letters on light ground. */
+type Tone = { bg?: string; fg: string; l?: string; weight?: string; italic?: boolean; underline?: boolean }
+const TONES: [RegExp, Tone][] = [
+  // For all sessions: solid colours.
+  [/^all$|^pause-all$/, { bg: '#A3B0FF', fg: '#10164A', weight: 'bold' }],
+  [/^resume-all$/, { bg: '#4FDDA0', fg: '#06331F', weight: 'bold', underline: true }],
+  [/^all-handall$/, { bg: '#3FC6D6', fg: '#04272C', weight: 'bold', italic: true }],
+  [/^all-alloff$/, { bg: '#FF7A7A', fg: '#3A0808', weight: 'bold', underline: true }],
+  [/^sweep$/, { bg: '#FFB36B', fg: '#3B1C00', italic: true }],
+  [/^clean$/, { bg: '#C6A8FF', fg: '#24104D', underline: true }],
+  [/^look$/, { bg: '#E9ECF8', fg: '#1B1E2C', italic: true }],
+  [/^mv-start$/, { bg: '#F48FC4', fg: '#4A1035', weight: 'bold' }],
+  [/^mv-many$/, { bg: '#FFE066', fg: '#3A2E00', italic: true }],
+  [/^mv-sort$/, { bg: '#9BD66B', fg: '#17330A', underline: true }],
+  [/^crew-more-all$/, { bg: '#7C5CE0', fg: '#FFFFFF', weight: 'bold' }],
+  [/^crew-five-all$/, { bg: '#9C7BFF', fg: '#FFFFFF', weight: 'bold', underline: true }],
+  [/^crew-less-all$/, { bg: '#56429A', fg: '#FFFFFF', weight: 'bold' }],
+  [/^crew-stop-/, { bg: '#B3353F', fg: '#FFFFFF', weight: 'bold' }],
+  // On each session: the same hues in the letters, on the card's own ground.
+  [/^hold-/, { fg: '#AAB5FF', l: '#3F4DB8', weight: 'bold' }],
+  [/^hand-/, { fg: '#6FE3E1', l: '#0C7C80', italic: true }],
+  [/^arch-/, { fg: '#FFB36B', l: '#A8481C', underline: true }],
+  [/^go-/, { fg: '#7FD0FF', l: '#1C5FA0', weight: 'bold', underline: true }],
+  [/^copy-said-/, { fg: '#9BD66B', l: '#2F6E1B', italic: true }],
+  [/^mv-more-/, { fg: '#F48FC4', l: '#A12A6F', weight: 'bold', italic: true }],
+  [/^q-card-/, { fg: '#F48FC4', l: '#A12A6F', underline: true }],
+]
+export const toneOf = (key: string): Tone | undefined => TONES.find(([k]) => k.test(key))?.[1]
+/** The gold of what a session does this very moment. */
+export const GOLD = { dark: '#FFD24A', light: '#8A5300' }
+/** The same elements in another tone. */
+function painted(x: any, t: Tone, isLight: boolean): any {
+  if (!x || typeof x !== 'object') return x
+  const type = x.type ?? x.t, p = x.props ?? x.p ?? {}, kids = x.children ?? x.c ?? p.children
+  const q: Record<string, unknown> = { ...p }
+  if (type === 'Box' && p.backgroundColor !== undefined && t.bg) q.backgroundColor = t.bg
+  if (type === 'Text') { q.color = isLight && !t.bg ? t.l ?? t.fg : t.fg; q.weight = t.weight ?? 'regular'; if (t.italic) q.italic = true; if (t.underline) q.underline = true }
+  const list = Array.isArray(kids) ? kids.map(k => painted(k, t, isLight)) : kids
+  if (p.children !== undefined) q.children = list
+  const out: any = { ...x, [x.props ? 'props' : 'p']: q }
+  if (x.children !== undefined) out.children = list
+  if (x.c !== undefined) out.c = list
+  return out
+}
+const lettersIn = (x: any): number => typeof x === 'string' ? x.length : Array.isArray(x) ? x.reduce((n, y) => n + lettersIn(y), 0) : x && typeof x === 'object' ? lettersIn(x.children ?? x.c ?? x.props?.children) : 0
 /** The same elements, as a terminal can draw them. */
 export function terminalUi(ui: any): any {
   const Box = (p: Record<string, unknown>) => {
     if (!isFace(p)) return ui.Box(p)
     const { borderStyle: _s, borderColor: _c, paddingY: _y, ...rest } = p
-    return ui.Box({ ...rest, paddingX: 1 })
+    // A sign of one or two letters would be a target of three cells: it gets seven.
+    return ui.Box({ ...rest, paddingX: lettersIn(p.children) <= 3 ? 3 : 1 })
   }
   // Faces of another make, such as an answer with its note, lose their frame here.
   const bare = (x: any): any => {
@@ -25,9 +71,13 @@ export function terminalUi(ui: any): any {
     const { borderStyle: _s, borderColor: _c, paddingY: _y, ...rest } = p, q = { ...rest, paddingX: 1 }
     return x.props ? { ...x, props: q } : { ...x, p: q }
   }
-  const Button = (p: Record<string, unknown>) => ui.Button(Array.isArray(p.children) ? { ...p, children: p.children.map(bare) } : p)
-  return { Box, Text: ui.Text, Button, // Enter sends from a field of one row; in a taller one it would only begin a new line.
-    Input: ({ rows: _r, ...p }: Record<string, unknown>) => ui.Input(p), Select: ui.Select, isTerminal: true }
+  const out: any = {}
+  const Button = ({ isPlainTone, ...p }: Record<string, unknown>) => {
+    const tone = isPlainTone ? undefined : toneOf(String(p.key))
+    return ui.Button(Array.isArray(p.children) ? { ...p, children: p.children.map(bare).map(x => (tone ? painted(x, tone, out.look === 'light') : x)) } : p)
+  }
+  return Object.assign(out, { Box, Text: ui.Text, Button, // Enter sends from a field of one row; in a taller one it would only begin a new line.
+    Input: ({ rows: _r, ...p }: Record<string, unknown>) => ui.Input(p), Select: ui.Select, isTerminal: true })
 }
 
 const whole = (n: number, most: number) => Math.max(0, Math.min(most, Math.round(n)))

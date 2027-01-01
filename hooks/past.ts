@@ -23,7 +23,8 @@ export function voiceOf(text: string, hasPicture = false): { is: 'prompt' | 'sto
 }
 
 /** Takes a session file line by line, so a long one can be read in small portions. */
-export function pastReader(l: Learned, id: string) {
+/** `saw`: told every step list as it changes, with the working clock. */
+export function pastReader(l: Learned, id: string, saw?: (steps: Step[], ms: number) => void) {
   let steps: Step[] = []
   let ms = 0
   let last = 0
@@ -77,6 +78,7 @@ export function pastReader(l: Learned, id: string) {
     const open = steps.filter(s => s.status === 'now' || s.status === 'todo').length
     if (steps.length > 0 && !isStopped && open <= 1) {
       steps = steps.map(s => (s.status === 'now' ? { ...s, status: 'done' as const, b: ms } : s))
+      saw?.(steps, ms)
       close(true)
     } else learn()
     guesses = []
@@ -129,6 +131,7 @@ export function pastReader(l: Learned, id: string) {
       if (before.length > 0 && !next.some(s => before.some(x => x.id === s.id))) close(false)
       const old = steps
       steps = next
+      saw?.(steps, ms)
       if (steps.some(s => s.status === 'done' && old.find(x => x.id === s.id)?.status !== 'done')) since = 0
       if (first === 0) first = steps.length
       learn()

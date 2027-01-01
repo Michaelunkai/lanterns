@@ -10,8 +10,8 @@ export type Shown = { total: number; t: number; adds: string; why: string; targe
 const shown = new Map<string, Shown>()
 export const forgetShown = () => shown.clear()
 export const shownOf = (id: string) => shown.get(id)
-/** A surplus is walked off with this time constant: most of a drop is through in about three minutes. */
-const WALK = 75_000
+/** A surplus is walked off with this time constant: most of a drop is through in half a minute. Over 109 real lists, 75 seconds left the figure at 1.7 times the truth near their end, this at 1.35. */
+const WALK = 12_000
 
 /** What to show after `dt` ms of work, where `total` stood before and the estimate now says `target`. */
 export function walked(total: number, target: number, dt: number, coming = 0): number {

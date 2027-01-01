@@ -3,7 +3,7 @@
 // forward. Only added work may push it back, and then the card says how much and why.
 import type { Demand } from './demand'
 import { leastOf } from './stated'
-import { wordsOf, type Basis, type Estimate, type Step } from './estimate'
+import { paceOf as ownPace, wordsOf, type Basis, type Estimate, type Step } from './estimate'
 const MIN = 60_000
 
 export type Plus = { ms: number; n: number; at: number; why: 'plan' | 'steps' | 'message' | 'demand' | 'job' | /** Given by versions before this one, which raised a time that ran out. */ 'long' }
@@ -47,7 +47,7 @@ export type Left = { total: number; isOver: boolean; /** The last thing under wa
 export const ENOUGH = { list: 0.5, reply: 0.5 }
 /** New facts bring the finish forward once this share of cases would be done sooner. */
 export const SOONER = 0.5
-export const CLOSING = 20_000
+export const CLOSING = 10_000
 /** What outlasts its time holds at this share of the time it had, a minute at least. */
 export const HOLD = 0.25
 const keepOf = (own: number) => Math.min(own, Math.max(MIN, HOLD * own))
@@ -243,6 +243,8 @@ export function floored(d: Due, steps: Step[], t: number, truth: (guess: number)
   if (d.kind !== 'list') return d
   // Guesses run long: what one of that length has really meant here counts, and then how this session compares to it.
   const pace = paceOf(steps.map(s => (s.h ? { ...s, h: truth(s.h) } : s)))
+  // Three finished steps of this very list say more than every guess: then no floor stands above what they took.
+  const own = ownPace(steps)
   const left = leftOf(d, t)
   const todo = { ...d.todo }
   let now = d.now
@@ -250,7 +252,7 @@ export function floored(d: Due, steps: Step[], t: number, truth: (guess: number)
   let under = 0
   for (const s of steps) {
     if (!s.h) continue
-    const want = truth(s.h) * pace
+    const want = own ? Math.min(truth(s.h) * pace, 0.9 * own.of(s)) : truth(s.h) * pace
     if (s.status === 'todo' && todo[s.id] !== undefined && todo[s.id]! < want) {
       add += want - todo[s.id]!
       todo[s.id] = want
