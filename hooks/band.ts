@@ -1,11 +1,13 @@
 // The strip above the prompt of a terminal that is too narrow for the panel beside it: a few rows that say how every
 // session stands, at any width, and a press that opens the whole panel. Takes plain data, returns a tree.
+import { atWork, crewCount, doingOf, LIVE_RED } from './agentsview'
 import { reading } from './beat'
 import { isOpenDemand } from './demand'
 import { leftOf } from './due'
 import { SPIRITS, TONE } from './figures'
-import { rootsOf } from './groups'
+import { kidsOf, rootsOf } from './groups'
 import { percentOf, inWords } from './percent'
+import { STALE } from './roster'
 import { whereOf } from './stepsview'
 import { aheadOf, bar, BOXED, GOLD } from './term'
 import { agree, assign, INK, moodOf, pressOf, type Acts, type Model } from './view'
@@ -47,9 +49,15 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
   // With room for it, a second row says what it does this moment and what is left.
   const isTold = (height ?? 40) >= 26 && list.length * 2 + 1 <= most
   // What is left of the room goes to the steps of the first one at work: what was done last, what is under way, what comes.
-  const spare = Math.max(0, Math.min((height ?? 40) >= 40 ? 7 : (height ?? 40) >= 26 ? 3 : 0, most - 2 - list.length * (isTold ? 2 : 1)))
+  const room = Math.max(0, Math.min((height ?? 40) >= 40 ? 7 : (height ?? 40) >= 26 ? 3 : 0, most - 2 - list.length * (isTold ? 2 : 1)))
+  const spare = room
   const main = list.find(x => x.mood === 'work' || x.mood === 'plain' || x.mood === 'ask') ?? list[0]!
+  // Its sub-agents at work come before its steps, each with what it does right now.
+  const crew = atWork(main.b, kidsOf(main.b, m.runs), m.now - main.b.at > STALE).slice(0, spare)
+  const helpers = () => crew.map(k => row([fixed(T('●', { color: LIVE_RED[m.look] })), grow(T(`${k.name}: ${doingOf(k)}`, { color: c.text }))], { key: `band-kid-${k.id}`, paddingLeft: 2 }))
   const near = () => {
+    const spare = room - crew.length
+    if (spare <= 0) return []
     const live = main.b.steps.filter(s => s.status !== 'skip'), i = live.findIndex(s => s.status === 'now'), at = i >= 0 ? i : Math.max(0, live.findIndex(s => s.status === 'todo'))
     const from = Math.max(0, Math.min(at - Math.floor((spare - 1) / 2), live.length - spare))
     return live.slice(from, from + spare).map((s, k) => row([fixed(T(BOXED[s.status]!, { color: s.status === 'done' ? c.ok : s.status === 'now' ? c.text : c.faint, weight: 'bold' })), grow(T(`${from + k + 1}. ${s.text}`, { color: s.status === 'done' ? c.ok : s.status === 'now' ? c.text : c.soft, weight: s.status === 'now' ? 'bold' : 'regular' }))], { key: `band-step-${s.id}`, paddingLeft: 2 }))
@@ -65,7 +73,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
     return ui.Box({ key: `band-now-${x.b.id}`, flexDirection: 'row', columnGap: 1, paddingLeft: 2, children: [ui.Box({ flexShrink: 1, flexGrow: 1, minWidth: 0, width: '50%', children: [T(`► ${does}`, { color: GOLD[m.look], weight: 'bold' })] }), stepEnd !== '' && fixed(T(stepEnd, { color: GOLD[m.look], weight: 'bold' })), ahead !== '' && ui.Box({ flexShrink: 1, flexGrow: 1, minWidth: 0, width: '50%', children: [T(ahead)] })].filter(Boolean) })
   }
   const lane = (x: (typeof all)[number]) => {
-    const { b, mood } = x
+    const { b, mood } = x, live = crewCount(m.crew, b, m.now, STALE)
     const color = mood === 'ask' ? TONE.ask : mood === 'hold' ? TONE.hold : mood === 'done' ? TONE.done : m.look === 'dark' ? SPIRITS[x.kind]!.b : SPIRITS[x.kind]!.c
     const end = x.press === 'pausing' ? 'pausing' : x.press === 'resuming' ? 'resuming' : mood === 'ask' ? 'needs you' : mood === 'hold' ? 'paused' : mood === 'done' ? 'done' : x.ms !== undefined ? (x.ms <= 0 ? 'finishing' : isTiny ? brief(x.ms) : `${brief(x.ms)} left`) : mood === 'work' ? 'timing' : 'at rest'
     const w = isBroad ? 16 : 10, { on, off } = bar(x.pct ?? 0, w)
@@ -76,6 +84,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
       isBroad ? ui.Box({ width: name, flexShrink: 0, children: [T(b.title, { color: c.text, weight: 'semibold' })] }) : grow(T(b.title, { color: c.text, weight: 'semibold' })),
       !isTiny && fixed(ui.Box({ flexDirection: 'row', children: [on !== '' && T(on, { color }), off !== '' && T(off, { color: c.faint })].filter(Boolean) })),
       x.pct !== undefined && fixed(T(inWords(x.pct).padStart(4), { color: c.text })),
+      live !== undefined && fixed(T(isTiny ? `●${live}` : `● ${live} ${live === 1 ? 'agent' : 'agents'}`, { color: LIVE_RED[m.look], weight: 'bold' })),
       isBroad && grow(T(step || ' ', { color: mood === 'ask' ? c.ask : c.soft })),
       fixed(T(end, { color: mood === 'ask' ? c.ask : mood === 'hold' ? c.hold : c.text, weight: 'bold' })),
       !isTiny && (x.press === 'pause' && !b.isNew ? key(`band-hold-${b.id}`, `Pause ${b.title}`, '║ pause', () => acts.hold([b])) : x.press === 'run' ? key(`band-hold-${b.id}`, `Resume ${b.title}`, '► resume', () => acts.run([b]), c.ok) : undefined),
@@ -87,7 +96,7 @@ export function band(ui: any, m: Model, columns: number, most: number, acts: Act
   ].filter(Boolean).join(' · ')
   return ui.Box({ flexDirection: 'column', children: [
     row([grow(T(words, { color: asks ? c.ask : c.text, weight: 'bold' })), key('band-full', 'Open the whole Lanterns panel', isTiny ? '[open]' : '[open panel]', acts.full, c.hold)], { key: 'band-top' }),
-    ...list.flatMap(x => [lane(x), told(x), ...(x === main && spare > 0 ? near() : [])]).filter(Boolean),
+    ...list.flatMap(x => [lane(x), told(x), ...(x === main && spare > 0 ? [...helpers(), ...near()] : [])]).filter(Boolean),
     // What you have just added, until it stands in the session's own list.
     ...(field ? [...last_.filter(d => isOpenDemand(d) && d.state !== 'listed' && !main.b.due?.took?.includes(d.id) && m.now - d.at < 60_000).slice(-1).map(d => row([fixed(T('[+]', { color: c.ask, weight: 'bold' })), grow(T(d.text.replace(/\s+/g, ' '), { color: c.text })), fixed(T(d.state === 'taken' ? 'it has it' : 'on its way', { color: c.soft }))], { key: 'band-new', paddingLeft: 2 })), field] : []),
   ] })
