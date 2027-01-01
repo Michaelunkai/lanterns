@@ -2,7 +2,7 @@
 // a request that never came back, or a process that closed. What it decides on stands in going.ts.
 import type { Beat } from './beat'
 import { drop, keysIn, put, take } from './store'
-import { decide, fresh, goText, MOST, isGoText, isWanted, leftWork, openOf, type Facts, type Going, type Next } from './going'
+import { decide, fresh, goText, MOST, isGoText, isHandOff, isWanted, leftWork, openOf, type End, type Facts, type Going, type Next } from './going'
 import type { Job } from './pause'
 
 /** The session as register.ts holds it. */
@@ -56,6 +56,12 @@ export type State = {
   isIdleTurn?: string
   idleSince: number
   lookedAt: number
+  /** A message handed over that the app has not answered: never handed over a second time meanwhile. */
+  pending?: { end: End; at: number }
+  /** What stands in the prompt box, and since when: one that still changes is you typing. */
+  draft?: { text: string; since: number }
+  /** This loaded copy, to tell its claim on a go from another copy's. */
+  who?: string
   agentsAt: number
   missing: Map<string, number>
   visible: Set<string>
@@ -126,10 +132,11 @@ export function turnBegins(seat: Seat, text: unknown, turnId: string): boolean {
   k.failed = undefined
   k.stoppedAt = 0
   k.isQuietCut = false
+  const handed = g.handed || isHandOff(me) || undefined
   me.go = isOurs
     ? { ...g, n: g.n + 1, isOn: true, isTold: true, end: undefined, sent: undefined, no: undefined, check: g.check === 'due' ? 'asked' : g.check, miss: undefined }
     // You wrote, or something it waited for came in: it starts afresh.
-    : { ...fresh(), done: g.done, open: openOf(me.steps), isTold: g.isTold }
+    : { ...fresh(), done: g.done, open: openOf(me.steps), isTold: g.isTold, handed }
   return false
 }
 export const isIdle = (k: State, turnId: string) => k.isIdleTurn === turnId
@@ -149,7 +156,7 @@ export async function turnEnds($: any, seat: Seat, e: { reason: string; isAborte
   // A failure is not the session's doing: it counts as a failure, not as a go that finished nothing.
   if (why === 'answer') k.isAlive = true
   const base = why === 'error' && error !== 'max_output_tokens' ? { ...g, isOn: undefined, tried: g.tried + 1 } : { ...count(g, me.steps, k.acts), tried: 0 }
-  me.go = { ...base, end: { at: now, why, ...(error ? { error } : {}), ...(k.denied && why === 'answer' ? { denied: k.denied } : {}) } }
+  me.go = { ...base, handed: g.handed || isHandOff(me) || undefined, end: { at: now, why, ...(error ? { error } : {}), ...(k.denied && why === 'answer' ? { denied: k.denied } : {}) } }
 }
 export const forgetTerms = (me: Beat | undefined) => { if (me?.go) me.go.isTold = undefined }
 /** What the first request of a go sent. */
@@ -182,11 +189,21 @@ export async function keepGoing($: any, seat: Seat) {
   const now = await $.clock.now()
   await pressed($, seat, now)
   await notice($, seat, now)
+  await sendOn($, seat)
+}
+
+/** Sends it on when its time has come. Also armed by the end of a reply, so that nothing else the clock does holds it back. */
+export async function sendOn($: any, seat: Seat) {
+  const k = seat.k
+  const me = seat.me()
+  if (!me || me.under !== undefined) return
+  const now = await $.clock.now()
   const g = me.go
   if (!g?.end || seat.turnId() !== undefined || seat.isHeld()) return
   // Ordered to hand off: nothing of this mod sends it on.
   if (await seat.isOrdered()) return tellNext(seat, undefined)
-  const word = decide(me, g, { isOn: mustGo(seat), isAwaited: seat.jobs.size > 0 || seat.helpers.size > 0 || (me.wakes ?? 0) > 0, hasJob: seat.jobs.size > 0 || seat.helpers.size > 0, limits: seat.limits() }, now)
+  const end = g.end
+  const word = decide(me, g, { isOn: mustGo(seat), isAwaited: seat.jobs.size > 0 || seat.helpers.size > 0 || (me.wakes ?? 0) > 0, hasJob: seat.jobs.size > 0 || seat.helpers.size > 0, jobIds: [...seat.jobs.keys(), ...seat.helpers], limits: seat.limits() }, now)
   if (word.do === 'none' || (word.do !== 'stop' && word.kind === 'ask' && seat.isQueueOn?.())) return tellNext(seat, undefined)
   if (word.do === 'stop') {
     const last = me.says?.at(-1)?.text.trim().split('\n').filter(Boolean).pop()
@@ -194,17 +211,51 @@ export async function keepGoing($: any, seat: Seat) {
     g.sent = undefined
     me.state = 'ask'
     me.ask = `${word.why}.${last && g.end.why === 'answer' ? ` It last said: ${last.replace(/[*_`#]/g, '').slice(0, 200)}` : ''}`
-    await tellNext(seat, undefined)
+    me.next = undefined
     return seat.save()
   }
-  await tellNext(seat, { at: word.at, why: word.why })
+  // Written down without waiting for it: a slow store must not hold the message back.
+  void tellNext(seat, { at: word.at, why: word.why }).catch(() => undefined)
   if (word.do === 'later' || seat.isTaken()) return
   // One that was handed over a minute ago and began nothing is handed over again. The first, should it still come, does nothing.
   if (g.sent !== undefined && now - g.sent < 60_000) return
+  // Still waiting in the app's own line: a second one would arrive as well.
+  if (k.pending?.end === end && now - k.pending.at < 10 * MIN) return
+  if (await isTyping($, k, now)) return
+  const still = () => seat.me()?.go === g && g.end === end && seat.turnId() === undefined && !seat.isHeld() && !seat.isTaken()
+  if (!still() || (g.sent !== undefined && now - g.sent < 60_000)) return
+  // Counted only for a message that is really taken: one turned down leaves things as they were.
+  const was = { no: g.no, rounds: g.rounds, idle: g.idle, asked: g.asked, aside: g.aside, asideAt: g.asideAt, asideJobs: g.asideJobs }
+  const state = me.state, ask = me.ask
   if (word.kind === 'round') { g.no = undefined; g.rounds = (g.rounds ?? 0) + 1; g.idle = MOST - 0.5; me.state = 'rest'; me.ask = undefined }
   if (word.kind === 'ask') g.asked = (g.asked ?? 0) + 1
   g.kind = word.kind
-  await go($, seat, now, word.isAside === true)
+  const undo = () => {
+    Object.assign(g, was)
+    if (word.kind === 'round') { me.state = state; me.ask = ask }
+  }
+  await go($, seat, now, word.isAside === true, { still, undo, isPlain: word.isPlain === true })
+}
+/** A draft that changed within the last minute: you are writing, and nothing is sent into that. One left lying holds nothing. */
+async function isTyping($: any, k: State, now: number) {
+  const text = String((await $.prompt.read().catch(() => undefined))?.text ?? '').trim()
+  if (text === '') return (k.draft = undefined, false)
+  if (k.draft?.text !== text) k.draft = { text, since: now }
+  return now - k.draft.since < MIN
+}
+/** At most so long the store may take before a message goes anyway. */
+const within = ($: any, ms: number, p: Promise<unknown>) => Promise.race([p, $.clock.sleep(ms)])
+/** One message for one ending, also where two copies of the mod run. A store that cannot answer does not stop it. */
+async function claim($: any, k: State, id: string, end: End, now: number): Promise<boolean> {
+  const who = (k.who ??= Math.random().toString(36).slice(2))
+  try {
+    const c = await take($, 'gg:' + id, { isVersioned: true })
+    const v = c?.value as { end: number; at: number; by: string } | undefined
+    if (v && v.end === end.at && v.by !== who && now - v.at < MIN) return false
+    return (await put($, 'gg:' + id, { end: end.at, at: now, by: who }, { ifVersion: c?.version ?? 0 }))?.isSet !== false
+  } catch {
+    return true
+  }
 }
 async function tellNext(seat: Seat, n: Next | undefined) {
   const k = seat.k
@@ -213,22 +264,35 @@ async function tellNext(seat: Seat, n: Next | undefined) {
   me.next = n
   await seat.save()
 }
-export async function go($: any, seat: Seat, now: number, isAside = false) {
+export async function go($: any, seat: Seat, now: number, isAside = false, by?: { still: () => boolean; undo: () => void; isPlain: boolean }) {
   const k = seat.k
   const me = seat.me()!
   const g = me.go!
   const end = g.end!
   g.sent = now
-  if (isAside) g.aside = (g.aside ?? 0) + 1
-  g.wasAside = isAside || undefined
+  if (isAside) { g.aside = (g.aside ?? 0) + 1; g.asideAt = now; g.asideJobs = [...seat.jobs.keys(), ...seat.helpers] }
+  g.wasAside = isAside || by?.isPlain || undefined
   const mine = ++k.flying
+  const isFirst = await Promise.race([claim($, k, me.id, end, now), $.clock.sleep(700).then(() => true)])
+  // Another copy sends it: looked at again in a minute.
+  if (!isFirst) return by?.undo()
   // On the disk first: should the process close right here, the next one finds what it was about to do.
-  await seat.save()
+  await within($, 500, seat.save())
+  // A reply, a word of yours or a demand may have come meanwhile.
+  if (by && !by.still()) {
+    by.undo()
+    if (g.sent === now) g.sent = undefined
+    return
+  }
+  k.pending = { end, at: now }
   // Its own words, under the panel's name. They are not yours, so they approve nothing.
   void $.prompt.submit({ text: goText(me, g, isAside) }).then((r: any) => (r?.drop === undefined ? undefined : String(r.drop)), (err: unknown) => String(err)).then(async (no: string | undefined) => {
     const h = seat.me()?.go
+    if (k.pending?.end === end && k.pending.at === now) k.pending = undefined
     if (no === undefined || mine !== k.flying || !h || h.end !== end) return
     h.sent = undefined
+    by?.undo()
+    await drop($, 'gg:' + me.id).catch(() => undefined)
     const at = await $.clock.now()
     if (isYourStop(no)) h.end = { at, why: 'stopped' }
     else h.end = { ...end, at: at + 5000 }

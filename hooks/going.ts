@@ -34,6 +34,13 @@ export type Going = {
   isTold?: boolean
   /** Sent on while a background job of its own ran, since its last finished step: once, so it never goes in circles. */
   aside?: number
+  /** When it was last told to work beside a job, and the jobs that ran then. A finished step does not clear these. */
+  asideAt?: number
+  asideJobs?: string[]
+  /** The last reply finished a step with work behind it: steps are free. */
+  ticked?: boolean
+  /** It has handed off. Nothing of this mod sends it on again, whatever you write there. Only a press on Go on or Restart lifts it. */
+  handed?: boolean
   /** The last go was one of those beside a running job: a reply that only waits on is then no failure. */
   wasAside?: boolean
   /** Steps were ticked with no action behind them: asked about once. */
@@ -89,18 +96,20 @@ export type Facts = {
   isAwaited: boolean
   /** One of them is a job or a helper, not only a wake-up it has set. */
   hasJob?: boolean
+  /** The jobs and helpers that run now. */
+  jobIds?: string[]
   limits: { kind: string; pct: number; resets?: number }[]
 }
-export type Word = { do: 'none' } | { do: 'go' | 'later'; at: number; why: string; /** A job of its own still runs: it works on the rest meanwhile. */ isAside?: boolean; kind?: 'ask' | 'round' } | { do: 'stop'; why: string; isRound?: boolean }
+export type Word = { do: 'none' } | { do: 'go' | 'later'; at: number; why: string; /** A job of its own still runs: it works on the rest meanwhile. */ isAside?: boolean; /** The short message, beside a running job. */ isPlain?: boolean; kind?: 'ask' | 'round' } | { do: 'stop'; why: string; isRound?: boolean }
 
 /** What follows from how the last reply ended. The same facts always give the same word, in whichever copy asks. */
 export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: Going | undefined, f: Facts, now: number): Word {
   const end = g?.end
-  if (f.isOn && g?.no?.isRound && !b.handoff && openOf(b.steps) > 0) {
+  if (f.isOn && g?.no?.isRound && !g.handed && !b.handoff && openOf(b.steps) > 0) {
     const t = g.no.at + later((g.rounds ?? 0), ROUNDS) * MIN
     return { do: now >= t ? 'go' : 'later', at: t, why: 'It made no progress. It tries another way', kind: 'round' }
   }
-  if (!f.isOn || !g || !end || g.no || end.why === 'stopped' || b.handoff) return { do: 'none' }
+  if (!f.isOn || !g || !end || g.no || end.why === 'stopped' || g.handed || b.handoff) return { do: 'none' }
   const open = openOf(b.steps)
   if (end.why === 'refusal') return { do: 'stop', why: 'Claude declined to go on with this. Its last message says why' }
   const at = (ms: number, why: string): Word => (now >= end.at + ms ? { do: 'go', at: end.at + ms, why } : { do: 'later', at: end.at + ms, why })
@@ -132,6 +141,12 @@ export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: G
     // hangs or has failed quietly would otherwise hold it for ever, and its time left would be a guess.
     const n = g.aside ?? 0
     if ((n > 0 || open < 2) && !f.hasJob) return { do: 'none' }
+    // Told so a short while ago, and no job has ended since: not said again yet. Where the last reply finished a step
+    // there is free work, and the short message does; else it waits until the ten minutes are over.
+    if (n === 0 && open >= 2 && g.asideAt !== undefined && end.at < g.asideAt + ASIDE && !(g.asideJobs ?? []).some(id => !f.jobIds?.includes(id))) {
+      const w = g.ticked ? at(PAUSE, 'Going on') : at(g.asideAt + ASIDE - end.at, 'Waiting for its background job. It looks at it again')
+      return w.do === 'none' || w.do === 'stop' ? w : { ...w, ...(g.ticked ? { isPlain: true } : { isAside: true }) }
+    }
     const w = n > 0 || open < 2 ? at(later(n - 1, LOOKS) * MIN + spread(b.id), 'Waiting for its background job. It looks at it again') : at(PAUSE, 'A job runs in the background: working on the other steps meanwhile')
     return w.do === 'none' || w.do === 'stop' ? w : { ...w, isAside: true }
   }
@@ -142,6 +157,8 @@ export function decide(b: Pick<Beat, 'id' | 'steps' | 'state' | 'handoff'>, g: G
 const LOOKS = [10, 15, 20, 30]
 /** Minutes until one that went in circles tries another way: seldom enough to cost next to nothing. */
 const ROUNDS = [20, 60, 120, 240]
+/** So long after one message to work beside a job the next one waits. */
+const ASIDE = 10 * MIN
 /** So long a question is left to you alone. */
 export const ASKED = 2 * MIN
 
@@ -176,8 +193,10 @@ export function goText(b: Pick<Beat, 'steps'>, g: Going, isAside = false): strin
   return `${out.join('\n')} ${MARK}`
 }
 /** Whether a message of this kind still has something to do here. One that comes late starts nothing. */
-export const isWanted = (b: Pick<Beat, 'steps' | 'state'>, g: Going | undefined): boolean =>
-  !g || (!g.no && g.end?.why !== 'stopped' && (g.sent !== undefined || (g.end !== undefined && (b.state !== 'ask' || g.kind === 'ask' || g.kind === 'round') && (g.end.why !== 'answer' || openOf(b.steps) > 0 || !!g.miss?.length))))
+export const isWanted = (b: Pick<Beat, 'steps' | 'state' | 'handoff'>, g: Going | undefined): boolean =>
+  !isHandOff(b) && !g?.handed && (!g || (!g.no && g.end?.why !== 'stopped' && (g.sent !== undefined || (g.end !== undefined && (b.state !== 'ask' || g.kind === 'ask' || g.kind === 'round') && (g.end.why !== 'answer' || openOf(b.steps) > 0 || !!g.miss?.length)))))
+/** A hand-off runs here, or has been done. */
+export const isHandOff = (b: Pick<Beat, 'handoff'>) => b.handoff?.state === 'running' || b.handoff?.state === 'done'
 export const isGoText = (text: unknown) => typeof text === 'string' && text.includes(MARK)
 
 // ---- what a reply leaves ----
@@ -197,6 +216,7 @@ export function counted(g: Going, steps: Step[], acts: number): Going {
   const done = doneOf(steps)
   const open = openOf(steps)
   const next: Going = { ...g, isOn: undefined, done, open }
+  next.ticked = done > g.done && acts > 0 || undefined
   if (done > g.done) { next.aside = undefined; next.asked = undefined; next.rounds = undefined }
   if (!g.isOn || done > g.done) next.idle = 0
   // A go that did nothing at all counts whole: two of those and it stops. One that worked on a long step counts a third.
@@ -208,7 +228,7 @@ export function counted(g: Going, steps: Step[], acts: number): Going {
 
 /** Whether a session whose process is gone left work behind that nobody told it to leave. */
 export function leftWork(b: Beat, now: number): boolean {
-  if (!b.go || b.go.no || b.go.end?.why === 'stopped' || b.handoff || now - b.moved > 24 * 3_600_000) return false
+  if (!b.go || b.go.no || b.go.end?.why === 'stopped' || b.go.handed || b.handoff || now - b.moved > 24 * 3_600_000) return false
   if (b.hold) return b.hold.by === 'line'
   if (b.isMid || b.isCut || b.go.sent !== undefined) return true
   if (b.state === 'ask') return false
