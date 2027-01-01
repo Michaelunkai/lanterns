@@ -224,7 +224,18 @@ function sansPolls(b: Beat): Beat {
 }
 export function draw(ui: any, m: Model, columns: number, placement: string, acts: Acts): any {
   m = { ...m, beats: m.beats.map(sansPolls) }
-  const { Text, Button, Svg, Input, Select } = ui
+  const { Text, Select } = ui
+  /** Drawn in a terminal: rows are few, and there are no pictures. */
+  const isTerm = ui.isTerminal === true, Svg = isTerm ? undefined : ui.Svg
+  // In a terminal a frame costs two rows of the few there are: a button there is one row with a colour behind it.
+  // Enter sends from a field of one row; in one of several it would only begin a new line, and no button to send is drawn.
+  const Input = !isTerm ? ui.Input : (p: any) => { const { rows: _r, ...q } = p; return ui.Input(q) }
+  const bare = (x: any): any => {
+    if (x?.type !== 'Box' || !x.props?.borderStyle) return x
+    const { borderStyle: _s, borderColor: _c, paddingY: _y, ...p } = x.props
+    return { ...x, props: { ...p, paddingX: 1 } }
+  }
+  const Button = !isTerm ? ui.Button : (p: any) => ui.Button({ ...p, ...(Array.isArray(p.children) ? { children: p.children.map(bare) } : {}) })
   // The app refuses a whole panel for one prop it does not know, and the panel then stays empty. So a Box
   // only ever gets the props the app takes; anything else is left out here.
   const Box = (p: Record<string, unknown>) => { const q: Record<string, unknown> = {}; for (const k of Object.keys(p)) if (BOX.has(k)) q[k] = p[k]; return ui.Box(q) }

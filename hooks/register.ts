@@ -4354,7 +4354,7 @@ export const register: Register = (on: any) => {
     const now = await $.clock.now()
     const cols = e.props.bodyColumns ?? 50
     void askFace($, now, cols, String(e.props.placement)).catch((err: unknown) => log($, 'relay: ' + String(err)))
-    site = { ui: $.ui.resolve(e), cols, placement: e.props.placement }
+    site = { ui: e.surface === 'terminal' ? { ...$.ui.resolve(e), isTerminal: true } : $.ui.resolve(e), cols, placement: e.props.placement }
     offset = Number(e.props.scroll?.offset ?? 0)
     drawn = compose($, now)
     drawnSig = sigOf(drawn)
