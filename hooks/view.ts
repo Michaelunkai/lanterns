@@ -66,6 +66,8 @@ export type Model = {
   broken: string[]
   /** What planning has used so far, as reported by the model. */
   plans?: { n: number; in: number; out: number }
+  /** Why a Resume just pressed has not happened, by card. */
+  unresumed?: Map<string, string>
   /** Demands whose session has gone. */
   lost: { id: string; d: Demand; isThere?: boolean }[]
   /** What each session could change to. */
@@ -454,7 +456,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : b.doing?.what ?? (isBusy ? 'Thinking' : 'Waiting for your next message')
     const nowLeft = now && time?.steps[now.id] !== undefined ? whole!.now : undefined
     const third =
-      isHeld && hand?.state === 'done' ? 'Handed off, still paused'
+      m.unresumed?.get(b.id) ? m.unresumed.get(b.id)!
+      : isHeld && hand?.state === 'done' ? 'Handed off, still paused'
       : isLined(b) ? (now ? waitWords(spot(b)) : '')
       : isHeld ? (b.hold!.stuck ? 'Open it and press Stop if this stays' : [b.hold!.jobs.length ? `ended ${b.hold!.jobs.length} background ${b.hold!.jobs.length === 1 ? 'job' : 'jobs'}, named to it again on Resume` : '', b.hold!.aside ? `set aside ${b.hold!.aside} automatic messages` : '', b.hold!.held ? `${b.hold!.held} waiting for you to resume` : ''].filter(Boolean).join(' · '))
       : m.revivals.get(b.id)?.no ? `${m.revivals.get(b.id)!.no}.`

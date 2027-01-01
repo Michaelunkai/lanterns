@@ -1324,6 +1324,7 @@ async function pressArchive($: any, b: Beat) {
   if (!b.lid) return tell($, `"${b.title}" has no link to the app yet, so it was not archived. Try again in a few seconds.`, true)
   const lid = b.lid
   archiving.set(b.id, at)
+  reviving.delete(lid)
   try {
     const row = rows?.find(r => r.lid === lid)
     const isOn = b.id === me?.id ? turnId !== undefined || jobs.size > 0 || helpers.size > 0 || (me.wakes ?? 0) > 0 : isLive(b, at) || b.state === 'ask' || (row !== undefined && isAtWork(row))
@@ -1457,6 +1458,7 @@ async function sweep($: any, isTrial = false) {
           no = await archiveFar($, r.lid)
         }
         if (no === undefined) {
+          reviving.delete(r.lid)
           gone.push({ lid: r.lid, title: r.title })
           sweeping!.done++
         } else if (LIVE.test(no)) kept.set(r.lid, 'running')
@@ -1824,6 +1826,45 @@ async function bringOver($: any, sid: string, to: string, lid: string | undefine
 
 // ---------- pause and resume, seen from the panel ----------
 
+/** Sessions being resumed, by app id: until then no read of the app may drop their records or their cards. */
+const reviving = new Map<string, number>()
+/** Why a Resume did not happen, by card: the card says it for a minute. */
+let unresumed = new Map<string, { why: string; at: number }>()
+/**
+ * Brings back one session that was archived in the app, asking the app about that one alone, never for its list.
+ * Says whether it was archived, and why not where it cannot be brought back.
+ */
+async function unarchive($: any, b: Beat): Promise<{ was: boolean; no?: string }> {
+  if (!b.lid) return { was: false }
+  const text = await askApp($, 'get_session', { session_id: b.lid })
+  const s = jsonIn(text, '{')
+  if (!s?.sessionId) return /session not found|no such session|unknown session/i.test(text) ? { was: true, no: 'the app no longer has this session' } : { was: false }
+  if (s.isArchived !== true) return { was: false }
+  // The app may ask you first, and the call stands until you answer: the card says what it waits for.
+  const slow = $.clock.after(1500, () => {
+    void $.clock.now().then((now: number) => { unresumed.set(b.id, { why: 'Waiting for the app to unarchive it. If it shows a question, answer it.', at: now }); $.ui.invalidate('ui.render') })
+  })
+  const r = await $.tool.call({ tool: APP + 'unarchive_session', session_id: b.lid, ...(s.label ? { session: s.label } : {}) }).catch((err: unknown) => ({ deny: String(err) }))
+  slow.cancel()
+  unresumed.delete(b.id)
+  const no = r?.deny ?? (r?.isError || r?.result?.isError ? textOf(r) || 'the app said no' : undefined)
+  return no === undefined ? { was: true } : { was: true, no: `it is archived and the app did not unarchive it: ${String(no).replace(/\s+/g, ' ').slice(0, 140)}` }
+}
+async function notResumed($: any, b: Beat, why: string) {
+  unresumed.set(b.id, { why: `Not resumed: ${why}.`, at: await $.clock.now() })
+  await tell($, `"${b.title}" was not resumed: ${why}.`, true)
+  $.ui.invalidate('ui.render')
+}
+/**
+ * A Resume on a session with this mod: an archived one has no process left to hear it, so it is not waited for.
+ * The order is taken on by `wake` alone, here or from its timer, so it is acted on once.
+ */
+async function resumeArchived($: any, b: Beat, at: number) {
+  if (!b.lid) return
+  const text = await askApp($, 'get_session', { session_id: b.lid })
+  if (jsonIn(text, '{')?.isArchived === true || /session not found|no such session|unknown session/i.test(text)) await wake($, b, at)
+}
+
 async function press($: any, list: Beat[], want: 'pause' | 'run') {
   if (demoSince > 0) {
     for (const b of list) want === 'pause' ? demoHeld.add(b.id) : demoHeld.delete(b.id)
@@ -1831,7 +1872,14 @@ async function press($: any, list: Beat[], want: 'pause' | 'run') {
   }
   const at = await $.clock.now()
   quickUntil = at + 20_000
-  for (const b of list) orders.set(b.id, { want, at })
+  for (const b of list) {
+    orders.set(b.id, { want, at })
+    unresumed.delete(b.id)
+    if (!b.lid || b.id === me?.id) continue
+    if (want === 'pause') { reviving.delete(b.lid); continue }
+    reviving.set(b.lid, at + 60_000)
+    verdicts.set(b.lid, { word: 'open', at })
+  }
   $.ui.invalidate('ui.render')
   // Sessions without this mod cannot hear a button. The app stops them and sets them going.
   const far = list.filter(b => b.ver === undefined)
@@ -1840,8 +1888,10 @@ async function press($: any, list: Beat[], want: 'pause' | 'run') {
   if (me && near.some(b => b.id === me!.id)) await obey($)
   for (const b of near) {
     if (b.id === me?.id) continue
-    if (want === 'run') $.clock.after(at - b.at > STALE ? 100 : 5000, () => void wake($, b, at).catch((err: unknown) => log($, String(err))))
-    else $.clock.after(6000, () => void insist($, b, at).catch((err: unknown) => log($, String(err))))
+    if (want === 'run') {
+      $.clock.after(at - b.at > STALE ? 100 : 5000, () => void wake($, b, at).catch((err: unknown) => log($, String(err))))
+      void resumeArchived($, b, at).catch((err: unknown) => log($, 'resume archived: ' + String(err)))
+    } else $.clock.after(6000, () => void insist($, b, at).catch((err: unknown) => log($, String(err))))
   }
   await Promise.all(far.map(b => (want === 'pause' ? holdFar($, b, at) : runFar($, b))))
   void readApp($)
@@ -2084,6 +2134,11 @@ async function keepClocks($: any, now: number, show: Beat[]) {
   clocks = live
 }
 async function runFar($: any, b: Beat) {
+  const back = await unarchive($, b)
+  if (back.no !== undefined) {
+    orders.delete(b.id)
+    return notResumed($, b, back.no)
+  }
   const old = b.lid ? holds.get(b.lid) : undefined
   // Taken off first: the message may start the session with this mod in it, which would pause itself again.
   if (b.lid) await drop($, 'l:' + b.lid)
@@ -2096,6 +2151,7 @@ async function runFar($: any, b: Beat) {
   }
   if (b.lid && old) await put($, 'l:' + b.lid, old)
   orders.delete(b.id)
+  unresumed.set(b.id, { why: `Not resumed: ${no}.`, at: await $.clock.now() })
   await tell($, `"${b.title}" was not resumed: ${no}. Open it and write "continue".`, true)
 }
 /** A session that has not answered the pause by itself: the app stops it. */
@@ -2158,13 +2214,17 @@ async function wake($: any, old: Beat, at: number) {
   const mine = await put($, key, { ...order, isTaken: true }, { ifVersion: held.version })
   if (mine?.isSet === false) return
   const b = ((await take($, 's:' + old.id)) as Beat | undefined) ?? old
-  if (needsWord(b)) {
-    const no = await message($, b, resumeText(b, true))
+  const back = await unarchive($, b)
+  // One brought back out of the archive is told to go on, whatever it had under way.
+  if (back.was || needsWord(b)) {
+    const no = back.no ?? (await message($, b, resumeText(b, true)))
     if (no !== undefined) {
       // Still paused, and shown so.
       await put($, key, b.hold ? { want: 'pause', at } : { ...order, isTaken: true })
       orders.set(b.id, { want: 'pause', at })
-      $.ui.toast(`"${b.title}" is closed and could not be opened from here. Open it, then press Resume.`)
+      unresumed.set(b.id, { why: `Not resumed: ${no}.`, at: await $.clock.now() })
+      if (back.was) await notResumed($, b, no)
+      else $.ui.toast(`"${b.title}" is closed and could not be opened from here. Open it, then press Resume.`)
       return
     }
   }
@@ -2494,6 +2554,7 @@ async function readApp($: any) {
       }
     }
     for (const lid of roster(world(now)).ask) {
+      if ((reviving.get(lid) ?? 0) > now) continue
       const old = verdicts.get(lid)
       if (old && old.word !== 'unknown' && now - old.at < 60_000) continue
       const word = verdictOf(await $.tool.call({ tool: APP + 'get_session', session_id: lid }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err)))
@@ -2509,6 +2570,7 @@ async function readApp($: any) {
 }
 /** An archived or deleted session leaves nothing here that could bring its card back. */
 async function forget($: any, lid: string) {
+  if ((reviving.get(lid) ?? 0) > (await $.clock.now())) return
   await logDay($, [...beats, me].filter(b => b?.lid === lid), 'archived')
   for (const b of beats.filter(b => b.lid === lid && b.id !== me?.id)) for (const k of ['s:', 'p:', 'c:']) await drop($, k + b.id)
   await drop($, 'l:' + lid)
@@ -2892,7 +2954,7 @@ function modelNow(now: number): Model {
   // Demands for a session that has left the panel are shown until you have seen them.
   const all = me ? [me, ...beatsAll()] : beatsAll()
   const lost = [...demands].filter(([id]) => !beats.some(b => b.id === id)).flatMap(([id, l]) => l.filter(d => d.state === 'failed' || d.isUnsure || (isDue(d, now) && now - d.at > 15_000)).map(d => ({ id, d, isThere: all.some(b => b.id === id && now - b.at < STALE) })))
-  return { ...common, orders, asks, demands, lost, beats, learned, limits, day: today(dayLog, now), self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos', keeping: { isOn: keeper.isOn, cost: keeper.cost }, revivals, line: queue.line }
+  return { ...common, orders, asks, demands, lost, beats, learned, limits, day: today(dayLog, now), self: me?.id ?? '', isDemo: false, canOpen: platform === 'windows' || platform === 'macos', keeping: { isOn: keeper.isOn, cost: keeper.cost }, revivals, unresumed: new Map([...unresumed].filter(([, u]) => now - u.at < 60_000).map(([id, u]) => [id, u.why])), line: queue.line }
 }
 
 async function catchUp($: any, cwd: string) {
