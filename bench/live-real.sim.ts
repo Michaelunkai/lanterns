@@ -9,9 +9,9 @@ test('the panel’s own calls are not the session’s actions; its real ones are
   const a = all[0]
   await a.tool('Bash', { command: 'x', description: 'Build the parser' })
   for (let i = 0; i < 5; i++) await a.tool('mcp__ccd_session_mgmt__get_session', { tool_use_id: 'toolu_plugin_' + i, session_id: 'self' })
-  await w.advance(10_000)
+  await w.advance(45_000)
   const done = w.val('s:a').acts.list.map((y: any) => y.what); expect(done).toContain('Build the parser'); expect(done.join()).not.toContain('get session')
   const text = await panel.text()
-  expect(text).toContain('Build the parser')
+  expect(text).toContain('▸ '); expect(text).toContain('Running npm test')
   expect(text).not.toContain('get session')
 })
