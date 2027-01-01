@@ -542,7 +542,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       const live = b.steps.filter(x => x.status !== 'skip')
       const at0 = live.findIndex(x => x.status === 'now')
       const counts = isOpen && live.length > 0 && row([
-        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [L(`${at0 >= 0 ? `Step ${at0 + 1} of ${live.length}` : `${live.length} ${live.length === 1 ? 'step' : 'steps'}`} · ${past.length} done · ${at0 >= 0 ? '1 under way · ' : ''}${next.length} to do`, { room: inner - 16 * letter, size: 'footnote', weight: 'semibold', color: c.text })] }),
+        Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [L(`${at0 >= 0 ? `Step ${past.length + 1} of ${live.length}` : `${live.length} ${live.length === 1 ? 'step' : 'steps'}`} · ${past.length} done · ${at0 >= 0 ? '1 under way · ' : ''}${next.length} to do`, { room: inner - 16 * letter, size: 'footnote', weight: 'semibold', color: c.text })] }),
         (isFolded || (isAll && b.steps.length > FOLD)) && pill(`fold-${b.id}`, isFolded ? `Show the ${past.length - 2} done before` : 'Fold the done ones', () => acts.toggle(b.id + '|all')),
       ], { key: `count-${b.id}`, alignItems: 'center' } as any)
       const acted = (x: Beat['steps'][number]) => {
