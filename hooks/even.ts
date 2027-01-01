@@ -32,6 +32,9 @@ export function walked(total: number, target: number, dt: number, coming = 0): n
   return total
 }
 
+/** New work since then. A demand that has gone into the list is none: its time was there already. */
+const isMoreThan = (x: Pick<Shown, 'adds' | 'why'>, was: Pick<Shown, 'adds' | 'why'>) => (x.why !== '' && x.why !== was.why) || (x.adds !== was.adds && x.adds.length > was.adds.length)
+
 /** `t` is the reading of the session's own clock: it stands while the session is paused or waits for you. */
 export function even(id: string, due: Due, t: number, open: number, kept?: Shown): Due {
   const left = leftOf(due, t), target = left.total
@@ -41,13 +44,16 @@ export function even(id: string, due: Due, t: number, open: number, kept?: Shown
   // A drawing may be dated a few seconds before the last figure: that is no new clock. One far back is.
   const BACK = 60_000
   let was = mine && t >= mine.t - BACK ? mine : undefined
-  if (kept && kept.t <= t + BACK && (!was || kept.t > was.t)) was = was && kept.adds === was.adds && kept.why === was.why ? { ...kept, total: Math.min(kept.total, was.total), k: Math.min(kept.k, was.k) } : kept
+  if (kept && kept.t <= t + BACK && (!was || kept.t > was.t)) was = was && !isMoreThan(kept, was) ? { ...kept, total: Math.min(kept.total, was.total), k: Math.min(kept.k, was.k) } : kept
+  // A drawing between two writes may lack the reason for a moment. The session's own record has it in its figure already,
+  // so that is where it goes on from: nothing is added a second time.
+  if (kept && was && kept.t <= t + BACK && kept.why === why && kept.adds === adds && (was.why !== why || was.adds !== adds)) was = kept
   const coming = Object.values(due.todo).reduce((s, x) => s + x, 0) + (due.adds ?? []).reduce((s, a) => s + a.ms, 0)
   const keep = (total: number, k: number) => void shown.set(id, { total, t: was ? Math.max(t, was.t) : t, adds, why, target, k })
   if (!was || due.kind === 'reply' || open === 0) { keep(target, 1); return due }
   // The last thing under way has outlasted its time: the card says "about" and stands at the least it may still need.
   let total = left.isAbout && target >= was.total - 1000 ? was.total : walked(was.total, target, Math.max(0, t - was.t), coming)
-  const isMore = (why !== '' && why !== was.why) || (adds !== was.adds && adds.length > was.adds.length)
+  const isMore = isMoreThan({ adds, why }, was)
   // New work with its reason beside it lifts it at once, by what it adds.
   if (isMore) total = Math.min(Math.max(total, target), total + Math.max(0, target - was.target))
   // The coming steps keep their figures as long as the total has room for them, and never get more again by themselves.
