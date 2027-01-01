@@ -25,7 +25,8 @@ export function heed(h: Heed, tool: string, input: Shell & { file_path?: unknown
   if (EDITS.test(tool)) h.edits++
   const command = commandOf(input)
   const once = (key: string, text: string) => (h.told.has(key) ? undefined : (h.told.add(key), 'From the Lanterns panel: ' + text))
-  if (command && !input.run_in_background && open > 0 && WAITS.test(command))
+  // One that came back at once did not wait: it was refused, or what it looked for was there.
+  if (command && !input.run_in_background && open > 0 && WAITS.test(command) && !(ms > 0 && ms < 5000))
     // Said again at every fifth one: a session that polls forgets the first word.
     return h.waits++ % 5 === 0 ? `From the Lanterns panel: that call only waited. ${open} other ${open === 1 ? 'step is' : 'steps are'} open: run long jobs in the background and work those meanwhile.` : undefined
   if (command && !input.run_in_background && open > 0 && ms >= LONG && h.long++ % 3 === 0)
