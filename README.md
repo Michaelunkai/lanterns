@@ -18,6 +18,8 @@ You need Claude Code 2.1.335 or newer (type `/status` in the Code tab to see it)
 
 It runs [`install.ps1.txt`](install.ps1.txt), which downloads the panel into that folder, checks every file, replaces an older copy, and removes what it downloaded. What the panel learned about your pace stays.
 
+0.12.45 came without a signature, so a copy you already have takes it by running the line once more.
+
 **From 0.7.0 on, new versions install themselves.** Once a minute one of your sessions looks at this repository, and at nothing else. It takes a release only if that is newer, signed with the release key and complete, and swaps it in while your sessions go on. One that does not load is taken back. This uses no tokens. Turn it off at the bottom of the panel or with `/lanterns update off`.
 
 **No restart is needed.** Claude Code reloads a mod in `~/.claude/skills` when its code changes. In each running session the new version takes over from the one before and goes on where that one was: replies, pauses, countdowns and demands under way carry on. A session at rest may switch only with its next message. The bottom of the panel shows the version and in how many running sessions it is. If a session does not switch, type `/reload-plugins` in it. If a new version fails to load, the one before goes on and the panel says so.

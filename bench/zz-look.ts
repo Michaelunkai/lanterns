@@ -1,6 +1,6 @@
 import { World } from './world'
 import { writeFileSync } from 'node:fs'
-const OUT = 'F:/study/lanterns-team/tools/look/trees/'
+const OUT = (process.env.LOOK_OUT ?? './look') + '/'
 const clean = (x: any): any => { if (typeof x === 'string') return x; if (x == null || x === false) return null; const { children: _c, onPress, onSubmit, onInput, onSelect, ...props } = x.props ?? {}; const r: any = { type: x.type, props, children: (x.children ?? []).map(clean).filter((y: any) => y !== null) }; if (onPress || onSubmit || onSelect) r.press = { plugin: 'lanterns', handle: 'h-' + props.key }; return r }
 const NAMES = ['Recipe site: faster search', 'Weather app: installer and updates', 'Photo album: smart covers', 'Router firmware backup and a full restore test on the spare one', 'Invoice export', 'Game library sync', 'Phone widget for tasks', 'Disk cleanup report', 'Mail rules tidy-up', 'Video subtitles', 'Budget sheet import', 'Home server monitor']
 const todos = (n: number, done: number) => Array.from({ length: n }, (_, i) => ({ content: `Step number ${i + 1} of the plan${i % 3 ? '' : ', with some more words that say what it is about'}`, status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' }))
