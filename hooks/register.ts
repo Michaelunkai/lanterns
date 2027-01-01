@@ -837,6 +837,7 @@ const seatOf = ($: any): Seat => ({
   me: () => me, turnId: () => turnId, isHeld: () => isHeld, jobs, helpers, waits, limits: () => limits, wokeAt: () => wokeAt, loadedAt: () => loadedAt,
   isTaken: () => commandTurn !== undefined || errand !== undefined || isExpected || carry !== '' || me?.isCut === true || (demands.get(me?.id ?? '') ?? []).some(d => d.state === 'waiting' || d.state === 'sending'),
   save: () => save($), close: now => closeUnseen($, now), say: text => log($, text), isLined: () => isRunning(queue, me?.id),
+  isOrdered: async () => me?.lid !== undefined && (await orderedOff($)).has(me.lid),
 })
 /** This session, as line.ts sees it. */
 const queue = newLine()
@@ -896,6 +897,16 @@ async function closeUnseen($: any, now: number) {
 }
 const QUESTION = /\?["'”*_)\s]*$/
 let revivals = new Map<string, Revival>()
+/** App ids of the sessions a fresh /alloff order names: those are never sent on or opened again by themselves. */
+async function orderedOff($: any): Promise<Set<string>> {
+  const raw = await $.fs.read(`${await rootOfConfig($)}/skills/alloff/order.json`).catch(() => '')
+  try {
+    const o = JSON.parse(String(raw)) as { epoch: number; targets: string[] }
+    return (await $.clock.now()) - o.epoch < 30 * 60_000 ? new Set(o.targets) : new Set()
+  } catch {
+    return new Set()
+  }
+}
 let revivedAt = 0
 /** Sessions that closed in the middle are opened again, one at a time, by whichever open one looks first. */
 async function bringBack($: any, now: number) {
@@ -903,7 +914,9 @@ async function bringBack($: any, now: number) {
   revivedAt = now
   const keys = ((await keysIn($)) as string[]).filter(k => k.startsWith('s:') && k !== 's:' + me!.id)
   const list = ((await Promise.all(keys.map(k => take($, k)))) as (Beat | undefined)[]).filter((b): b is Beat => b?.v === 1)
-  revivals = await reviveOthers($, keeper, list, now, STALE, id => !hasPlace(queue, id), b => stillThere($, b), async (b, text) => {
+  const off = await orderedOff($).catch(() => new Set<string>())
+  const held = new Set(list.filter(b => b.lid && off.has(b.lid)).map(b => b.id))
+  revivals = await reviveOthers($, keeper, list, now, STALE, id => !hasPlace(queue, id) && !held.has(id), b => stillThere($, b), async (b, text) => {
     const row = rows?.find(r => r.lid === b.lid)
     if (row && isAtWork(row)) await stopFar($, row.lid, b.title)
     const no = await message($, b, text)
