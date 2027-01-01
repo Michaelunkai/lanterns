@@ -925,6 +925,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         tone: staleFor(b, m.now) !== undefined ? c.faint : isAsk ? c.ask : isHeld ? c.hold : mood === 'done' ? c.ok : c.text,
         step: oldWords(b, m.now) ? `${oldWords(b, m.now)}. ${stepLine || where.word}` : stepLine || where.word, marks, latest: latest!, latestTone, ...(isTerm ? { ahead: aheadOf(b.steps, added.length) } : {}),
         press: () => acts.toggle(b.id),
+        ...(liveN => (liveN === undefined ? {} : { live: liveWords(liveN) }))(crewCount(m.crew, b, m.now, STALE)),
       }, [archive, handoff, toggle], { ui, T: N, L, c, look: m.look, columns, letter, canSvg, share })
       const below = [...wanting.map(ask), addBox(), ...told, extra, ...(isTerm ? [Box({ key: `every-${b.id}`, flexDirection: 'column', paddingLeft: 2, children: everyStep() })] : [])].filter(Boolean)
       return below.length > 0 ? Box({ key: `low-${b.id}`, flexDirection: 'column', rowGap: 'xs', children: [lined, ...below] }) : lined
@@ -990,9 +991,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const share = shareOf(seen.map(s => s.b.title), columns, letter)
   const one = (s: Seen) => {
     const isLow = isMany && !isTerm && !nav.cards.has(s.b.id)
-    // A single line has no control for sub-agents: the figure stands under it.
-    const live = isLow ? crewCount(m.crew, s.b, m.now, STALE) : undefined
-    return Box({ key: `fam-${s.b.id}`, flexDirection: 'column', rowGap: 'xs', children: [isLow ? roomy(`low-${s.b.id}`, card(s)) : card(s), live !== undefined && Box({ key: `crew-live-${s.b.id}`, paddingLeft: isNarrow ? 'sm' : 'lg', children: [L(`● Sub-agents: ${liveWords(live)}`, { color: LIVE_RED[m.look], size: 'footnote', weight: 'bold', tabular: true })] }), isLow && roomy(`lowkids-${s.b.id}`, kidsUnder(s, columns, true), 2 * (letter + 12))].filter(Boolean) })
+    return Box({ key: `fam-${s.b.id}`, flexDirection: 'column', rowGap: 'xs', children: [isLow ? roomy(`low-${s.b.id}`, card(s)) : card(s), isLow && roomy(`lowkids-${s.b.id}`, kidsUnder(s, columns, true), 2 * (letter + 12))].filter(Boolean) })
   }
 
   // ---- groups ----

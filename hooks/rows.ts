@@ -8,6 +8,7 @@ import { inWords } from './percent'
 import { runner } from './race'
 import { strip, tally, type Mark } from './stepsview'
 import { barOf, sprite } from './term'
+import { LIVE_RED } from './agentsview'
 
 /** From this many sessions on, lines take the place of the chart and the cards. */
 export const MANY = 4
@@ -27,6 +28,8 @@ export type Brief = {
   latest: string; latestTone?: string
   /** What is still to come, for a terminal. */
   ahead?: string
+  /** Sub-agents at work right now, in words. In the line and not under it, so a line never changes its height. */
+  live?: string
   press: () => void
 }
 type Kit = { ui: any; T: any; L: any; c: Record<string, string>; look: Look; columns: number; letter: number; canSvg: boolean; /** The room the names of all lines share, as a part of the middle. */ share?: number }
@@ -68,6 +71,9 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
   // A name that has no room even in smaller letters stands whole above its line while the pointer is on it.
   let isCut = false
 
+  const agents = r.live ? Box({ key: `crew-live-${r.id}`, flexShrink: 0, children: [(isBroad ? L : T)(`● ${r.live}`, { color: LIVE_RED[look], size: 'footnote', weight: 'bold', tabular: true })] }) : undefined
+  const withAgents = (x: any) => (agents ? row([agents, Box({ ...grow, children: [x] })]) : x)
+
   let head: any
   if (isBroad) {
     // Every line has the same columns, so the eye goes straight down: names, marks, percents, times, buttons.
@@ -80,7 +86,7 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
       lantern,
       col([
         row([cell(name, Svg(letters(r.title, { size: nameSize, width: name, color: c.text! }))), cell(marks, marksIn(marks, Math.round(letter * 0.8), true)), Box({ flexShrink: 0, children: [Svg(letters(inWords(r.pct), { size: pctSize, width: pctRoom, color: c.text!, end: true }))] })], { columnGap: 'md' }),
-        row([cell(step, L(r.step || ' ', { room: step, color: c.text, size: 'footnote', wrap: 'truncate-end' })), L(r.latest || ' ', { room: middle - step - 16, color: latestTone, size: 'footnote', wrap: 'truncate-end' })], { columnGap: 'md' }),
+        row([agents, cell(step - (r.live ? Math.ceil(breadth('● ' + r.live, letter) / 8) * 8 + 16 : 0), L(r.step || ' ', { room: step - (r.live ? breadth('● ' + r.live, letter) + 12 : 0), color: c.text, size: 'footnote', wrap: 'truncate-end' })), L(r.latest || ' ', { room: middle - step - 16, color: latestTone, size: 'footnote', wrap: 'truncate-end' })], { columnGap: 'md' }),
       ], { ...grow, rowGap: 'xs' }),
       Box({ width: Math.ceil(end / 8), flexShrink: 0, flexDirection: 'column', alignItems: 'flex-end', children: [
         row([L(tallied || ' ', { end: true, size: 'footnote', weight: 'bold', color: gold, tabular: true, wrap: 'truncate-end' }), L(r.big, { end: true, size: 'heading', weight: 'bold', color: r.tone, wrap: 'truncate-end' })], { columnGap: 'md' }),
@@ -102,7 +108,7 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
         : T(`${'━'.repeat(Math.round(r.pct * cells))}${'─'.repeat(cells - Math.round(r.pct * cells))} ${inWords(r.pct)}`, { size: 'footnote', color }),
     ]
     const under = [
-      T(r.step || '\u00a0', { size: 'footnote', color: c.text, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
+      withAgents(T(r.step || '\u00a0', { size: 'footnote', color: c.text, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) })),
       T(r.latest || '\u00a0', { size: 'footnote', color: latestTone, ...(isNarrow ? { maxLines: 2 } : { wrap: 'truncate-end' }) }),
     ]
     if (ui.isTerminal && r.ahead) under.push(T(r.ahead, { color: c.soft, wrap: 'truncate-end' }))
