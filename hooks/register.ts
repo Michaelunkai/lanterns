@@ -19,9 +19,9 @@ import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, 
 import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
 import { easel, faceKey, FRESH, hang, isOwn, LOOKED, touchKey, wishKey, type Face, type Touch, type Wish } from './relay'
 import { after, fromAnswer, fromApp, isNews, isOvertaken, isTurned, merged, TURN, type Asking, type Limit } from './limits'
-import { counted as countReply, isGoText, waitsForYou, WHOLE } from './going'
+import { PAUSE, counted as countReply, isGoText, waitsForYou, WHOLE } from './going'
 import { asksLeave, missing, putBack, track, untold, wordsOf as missedAs } from './pace'
-import { acted, apiFailed, costs, flip, forgetTerms, go as goNow, idleOver, isIdle, keepGoing, newState, readSwitch, reopened, requestBegins, requestEnds, requestMoves, reviveOthers, stepDone, stopPressed, turnBegins, turnEnds, type Revival, type Seat } from './keeper'
+import { sendOn, acted, apiFailed, costs, flip, forgetTerms, go as goNow, idleOver, isIdle, keepGoing, newState, readSwitch, reopened, requestBegins, requestEnds, requestMoves, reviveOthers, stepDone, stopPressed, turnBegins, turnEnds, type Revival, type Seat } from './keeper'
 import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
 import { newStream, streamed } from './stream'
@@ -4363,6 +4363,8 @@ export const register: Register = (on: any) => {
           me.state = 'rest'
         }
       }
+      // The next message has a clock of its own: saving, limits and the queue's ticks do not hold it back.
+      $.clock.after(PAUSE + 20, () => void sendOn($, seatOf($)).catch((err: unknown) => log($, 'going on: ' + String(err))))
       await settleNeeds($, () => true)
       uses.clear()
       if (isAsk) await put($, needKey(me.id + '-reply'), { v: 1, id: me.id + '-reply', sid: me.id, kind: 'reply', tool: '', head: 'Asks you', body: held ?? closingOf(String(e.answer ?? '')), at: now } satisfies Need)
