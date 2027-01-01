@@ -64,7 +64,7 @@ import { hasHandedOff, hearPrompt, lastWordAt, ledgerNote, noteWords, sumLine, s
 import { isNotice, plain as forReader, plainStep, spoken, typedIn } from './plain'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.40'
+const VERSION = '0.12.41'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
