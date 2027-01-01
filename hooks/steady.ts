@@ -9,10 +9,11 @@ const last = new Map<string, Seen>()
 export const forget = () => last.clear()
 
 const reasonOf = (d: Due) => (d.plus && d.plus.why !== 'long' ? `${d.plus.why}${d.plus.n}:${Math.round(d.plus.ms / 1000)}` : undefined)
-/** The same clock with less on it: every part shrinks alike. */
-function squeezed(d: Due, t: number, total: number): Due {
+/** The same clock with more or less on it: every part changes alike. */
+export const scaled = (d: Due, t: number, total: number): Due => squeezed(d, t, total, 20)
+function squeezed(d: Due, t: number, total: number, most = 1): Due {
   const l = leftOf(d, t)
-  const k = l.total > 0 ? Math.min(1, total / l.total) : 0
+  const k = l.total > 0 ? Math.min(most, total / l.total) : 0
   const todo: Record<number, number> = {}
   for (const id of Object.keys(d.todo)) todo[Number(id)] = d.todo[Number(id)]! * k
   const end = t + total

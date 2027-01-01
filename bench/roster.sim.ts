@@ -124,8 +124,8 @@ test('a job runs in the background and other steps are open: sent on once to wor
   expect(counted({ ...g, aside: 1, isOn: true }, [{ ...steps[0]!, status: 'done' as const }, { ...steps[1]!, status: 'now' as const }, { id: 3, text: 'c', status: 'todo' as const }], 2).aside).toBeUndefined()
   // Only the step that waits is open: nothing to do meanwhile.
   expect(decide({ ...b, steps: [steps[0]!] }, { ...g, open: 1 }, facts, 10_000).do).toBe('none')
-  // A question is the user's, job or not. Going on switched off: nothing.
-  expect(decide({ ...b, state: 'ask' as const }, g, facts, 10_000).do).toBe('none')
+  // A question is the user's for two minutes, job or not. Going on switched off: nothing.
+  expect(decide({ ...b, state: 'ask' as const }, g, facts, 10_000).do).toBe('later')
   expect(decide(b, g, { ...facts, isOn: false }, 10_000).do).toBe('none')
   // The job ended and nobody told it: it goes on.
   expect(decide(b, { ...g, aside: 1, end: { at: 0, why: 'answer' as const, lost: ['bun test'] } }, facts, 10_000).do).toBe('go')

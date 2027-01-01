@@ -1,7 +1,11 @@
 // What you have folded, opened and typed in the search box. It lives in memory, so a press shows at once; only the
 // folds that last go to the store, together and a moment later. Plain data and plain functions.
+import { newRooms, type Rooms } from './tall'
 import { newPlaces, type Places } from './groups'
 import type { View } from './stepsview'
+
+/** The session picked at the top of the panel, the order its buttons first came in, and the last demand sent there. */
+export type Quick = { pick: string; name: string; order: string[]; said?: { spot: string; at: number }; n: number }
 
 export type Nav = {
   /** Your own choice for a part that folds, by its key. Nothing here: as it comes. */
@@ -15,8 +19,11 @@ export type Nav = {
   findNo: number
   places: Places
   pressedAt: number
+  /** The room each part of the panel has needed, see tall.ts. */
+  rooms: Rooms
+  quick: Quick
 }
-export const newNav = (from?: Nav): Nav => ({ folds: new Map(from?.folds), cards: new Set(), views: new Map(), find: '', findNo: 0, places: newPlaces(), pressedAt: 0 })
+export const newNav = (from?: Nav): Nav => ({ folds: new Map(from?.folds), cards: new Set(), views: new Map(), find: '', findNo: 0, places: newPlaces(), pressedAt: 0, quick: { pick: '', name: '', order: [], n: 0 }, rooms: newRooms() })
 
 export const isUnfolded = (n: Nav, key: string, byItself: boolean) => n.folds.get(key) ?? byItself
 
@@ -41,6 +48,10 @@ export type NavActs = {
   view: (id: string, v: View) => void
   /** Brings one element into view. Only ever from a press. */
   show: (key: string) => void
+  /** Picks the session the field at the top sends to. */
+  choose: (spot: string) => void
+  /** A demand has gone from that field. */
+  sent: (spot: string, at: number) => void
 }
 export type Hands = { redraw: () => void; /** Writes the lasting folds, some time soon. */ save: () => void; /** Scrolls this session's own panel; absent where the panel is another session's. */ scroll?: (key: string) => void }
 export const navActs = (n: Nav, h: Hands): NavActs => ({
@@ -50,5 +61,7 @@ export const navActs = (n: Nav, h: Hands): NavActs => ({
   shutAll: () => { n.cards.clear(); h.redraw() },
   view: (id, v) => { n.views.set(id, v); h.redraw() },
   show: key => { h.redraw(); h.scroll?.(key) },
+  choose: spot => { n.quick.pick = spot; n.quick.said = undefined; h.redraw() },
+  sent: (spot, at) => { n.quick.pick = spot; n.quick.said = { spot, at }; n.quick.n++; h.redraw() },
 })
 export const toggleCard = (n: Nav, id: string) => { if (!n.cards.delete(id)) n.cards.add(id); return n.cards.has(id) }

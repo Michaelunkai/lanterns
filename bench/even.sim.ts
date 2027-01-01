@@ -1,0 +1,31 @@
+// Time left falls evenly: an overrunning step does not stop it, and a batch of ticks does not drop it in one moment.
+import { expect, test } from 'bun:test'
+import { even, forgetShown, truthOf, walked } from '../hooks/even'
+import { floored, leftOf, type Due } from '../hooks/due'
+import type { Step } from '../hooks/estimate'
+const MIN = 60_000
+/** Draws every five seconds and keeps what stood there. */
+function play(target: (t: number) => number, minutes: number, n = (_: number) => 5) {
+  forgetShown(); const out: number[] = []
+  for (let t = 0; t <= minutes * MIN; t += 5000) { const end = t + target(t); const d: Due = { kind: 'list', basis: 'history', isRough: false, finished: 3, history: 99, end, todo: {}, close: 0, keep: 0, lo: end, hi: end, ...(n(t) > 5 ? { plus: { ms: 25 * MIN, n: 4, at: 0, why: 'steps' as const } } : {}) }; out.push(leftOf(even('a', d, t, n(t)), t).total) }
+  return out
+}
+const perMin = (l: number[]) => l.slice(12).map((x, i) => (l[i]! - x) / MIN)
+test('on plan it is the plain countdown', () => { const l = play(t => 20 * MIN - t, 15); expect(perMin(l).every(x => Math.abs(x - 1) < 0.02)).toBe(true) })
+test('as on 2027-01-01: 20 min, stands at 20 for five minutes, then 6 at once; shown, it falls all the time and never jumps', () => {
+  const l = play(t => (t < 6 * MIN ? 20 * MIN : Math.max(0, 6 * MIN - (t - 6 * MIN))), 12), f = perMin(l)
+  for (let i = 1; i < l.length; i++) expect(l[i]!).toBeLessThanOrEqual(l[i - 1]!)
+  expect(Math.min(...f)).toBeGreaterThan(0.5); expect(Math.max(...l.slice(1).map((x, i) => l[i]! - x))).toBeLessThan(0.75 * MIN)
+  // Three minutes after the ticks it says what is true.
+  expect(Math.abs(l[9 * 12]! - 3 * MIN)).toBeLessThan(1.1 * MIN)
+})
+test('behind plan for an hour: it slows down and never claims to be nearly done', () => { const l = play(() => 60 * MIN, 60); expect(l.at(-1)!).toBeGreaterThan(18 * MIN); expect(l[120]!).toBeLessThan(51 * MIN) })
+test('added steps lift it at once', () => { const l = play(t => (t < 5 * MIN ? 20 * MIN - t : 45 * MIN - t), 6, t => (t < 5 * MIN ? 5 : 9)); expect(l[60]! - l[59]!).toBeGreaterThan(24 * MIN) })
+test('a guess counts as what such guesses have really meant', () => {
+  const s = Array.from({ length: 200 }, (_, i) => { const g = (1 + (i % 20)) * MIN; return { h: Math.log(g), y: Math.log(g * 0.3) } }), f = truthOf(s)
+  expect(f(10 * MIN) / MIN).toBeCloseTo(3, 0); expect(f(20 * MIN)).toBeGreaterThan(f(10 * MIN)); expect(truthOf(s.slice(0, 10))(10 * MIN)).toBe(10 * MIN)
+  const steps = [{ id: 1, text: 'a', status: 'todo', h: 10 * MIN }, { id: 2, text: 'b', status: 'todo', h: 10 * MIN }] as Step[]
+  const d: Due = { kind: 'list', basis: 'history', isRough: false, finished: 0, history: 9, end: 1000, todo: { 1: 500, 2: 500 }, close: 0, lo: 0, hi: 0 }
+  expect(leftOf(floored(d, steps, 0, f), 0).total / MIN).toBeCloseTo(6, 0)
+})
+test('it only ever walks', () => { expect(walked(20 * MIN, 5 * MIN, 5000)).toBeGreaterThan(18.5 * MIN); expect(walked(10 * MIN, 10 * MIN, 0)).toBe(10 * MIN) })

@@ -118,7 +118,7 @@ export function fileItems(text: string): { content: string; status: string }[] |
   if (out.length === 0) return undefined
   // One step is under way while any is left, as in every list.
   if (!out.some(x => x.status === 'in_progress')) { const first = out.find(x => x.status === 'pending'); if (first) first.status = 'in_progress' }
-  return out.slice(0, 200)
+  return out.slice(0, 1000)
 }
 /**
  * The demands a prompt names itself, as numbered or bulleted lines: a first list that is there the

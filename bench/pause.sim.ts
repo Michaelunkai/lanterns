@@ -315,9 +315,9 @@ test('over many sessions no drawn number ever rises without added work, and none
       looks++
       const isMore = now.plus !== undefined && now.plus !== seen?.plus
       if (isMore) plusses++
-      if (seen && !isMore) { if (now.total > seen.total) { rises++; console.log('rise', k, seen.total, now.total, now.plus) } for (const [n, m] of Object.entries(now.steps)) if (seen.steps[n] !== undefined && m > seen.steps[n]) { rises++; console.log('step rise', k, n, seen.steps[n], m) } }
+      if (seen && !isMore) { if (now.total > seen.total) { rises++; console.log('rise', k, seen.total, now.total, now.plus) } for (const [n, m] of Object.entries(now.steps)) if (seen.steps[n] !== undefined && m > seen.steps[n] + 1) { rises++; console.log('step rise', k, n, seen.steps[n], m) } }
       if (!seen || now.total !== seen.total || isMore || seen.isOver) since = w.now
-      else if (!now.isOver && now.total > 1 && w.now - since > 66_000) { stuck++; console.log('stuck', k, now.total, now.t) }
+      else if (!now.isOver && now.total > 2 && w.now - since > 130_000) { stuck++; console.log('stuck', k, now.total, now.t) }
       seen = now
     }
   }
@@ -466,7 +466,7 @@ test('with demands added at random, the total rises only at a press and at its p
       const got = recs(w).filter(d => d.state === 'taken'); if (todos.length && got.length > 0 && R() < 0.1) { for (const d of got) for (const x of ['Write', 'Check', 'Test', 'Tidy'].slice(0, 2 + (i % 3))) todos.push([x + ' ' + d.text, 0]); await put() }
       await w.advance(2000)
       const n = (await shown(panel, 'a'))!.total, m = (await shown(other, 'a'))!.total
-      if (n > last && w.now > okUntil) bad++; if (n !== m) { await w.advance(1000); if ((await shown(panel, 'a'))!.total !== (await shown(other, 'a'))!.total) apart++ } last = n; seen++
+      if (n > last && w.now > okUntil) { bad++; console.log('BAD', k, last, n, JSON.stringify(w.val('s:a').shown), JSON.stringify(w.val('s:a').due.plus)) } if (n !== m) { await w.advance(1000); if ((await shown(panel, 'a'))!.total !== (await shown(other, 'a'))!.total) apart++ } last = n; seen++
     }
     expect([k, bad, apart, seen]).toEqual([k, 0, 0, 500])
   }

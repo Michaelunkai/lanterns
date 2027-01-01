@@ -18,7 +18,8 @@ export function terminalUi(ui: any): any {
     const { borderStyle: _s, borderColor: _c, paddingY: _y, ...rest } = p
     return ui.Box({ ...rest, paddingX: 1 })
   }
-  return { Box, Text: ui.Text, Button: ui.Button, Input: ui.Input, Select: ui.Select, isTerminal: true }
+  return { Box, Text: ui.Text, Button: ui.Button, // Enter sends from a field of one row; in a taller one it would only begin a new line.
+    Input: ({ rows: _r, ...p }: Record<string, unknown>) => ui.Input(p), Select: ui.Select, isTerminal: true }
 }
 
 const whole = (n: number, most: number) => Math.max(0, Math.min(most, Math.round(n)))

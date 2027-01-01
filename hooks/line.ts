@@ -1,12 +1,12 @@
 // The queue: how many sessions run at once, and in what order. One record in a file of its own says who runs
 // and who waits (linefile.ts says why not in the store). It is changed only by compare-and-set, so no two sessions can take the same place. A session
 // without a place is held at its own door, before its first request, and costs nothing until its turn.
-import { take } from './store'
 import type { Beat } from './beat'
 import { decide, leftWork, openOf, type Facts } from './going'
 import { look, put as write, signOf, signPath, soon, type Look, type Sign } from './linefile'
 import { needsWord, resumeText, type Hold } from './pause'
 import { isApp, STALE } from './roster'
+import { take } from './store'
 
 export type Place = {
   id: string
@@ -380,7 +380,9 @@ async function finishing($: any, d: Desk, me: Beat, p: Place, now: number) {
     return d.hold()
   }
   if (!isOpen && me.isCut) return d.hold()
-  const word = isOpen ? undefined : decide(me, me.go, { isOn: true, isAwaited: d.awaited() > 0, limits: d.limits() }, now)
+  const said = isOpen ? undefined : decide(me, me.go, { isOn: true, isAwaited: d.awaited() > 0, limits: d.limits() }, now)
+  // A question gives its place to the next one; here it is left to you.
+  const word: typeof said = said && said.do !== 'stop' && said.do !== 'none' && said.kind === 'ask' ? { do: 'none' } : said
   if (word && (word.do === 'go' || word.do === 'later')) {
     d.k.idleAt = 0
     // Its message was due a while ago: whatever sends it is stuck behind the store.
@@ -557,7 +559,10 @@ async function farOnes($: any, d: Desk, now: number) {
 
 /** `cards`: the sessions on the panel, for the order while the queue is off. */
 export async function press($: any, d: Hands, p: LinePress, cards: Beat[], isTrial = false): Promise<Line | undefined> {
-  return change($, d, (l, now) => {
+  return change($, d, (l, now) => pressed(l, now, p, cards, isTrial))
+}
+/** What a press makes of the queue. The panel draws this at once, while the queue's file is still being changed. */
+export function pressed(l: Line, now: number, p: LinePress, cards: Beat[], isTrial = false): boolean | void {
     // A trial never touches the queue you have on.
     if (isTrial && l.isOn && !l.isTrial) return false
     if (p.do === 'on') {
@@ -584,5 +589,4 @@ export async function press($: any, d: Hands, p: LinePress, cards: Beat[], isTri
     const x: Line = { ...l, list: planned(l, cards, now) }
     if (p.do === 'first') { const i = x.list.findIndex(q => q.id === p.id); if (i > 0) x.list.unshift(...x.list.splice(i, 1)) } else move(x, p.id, p.do, now)
     l.order = x.list.map(q => q.id).slice(0, 100)
-  })
 }

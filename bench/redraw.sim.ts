@@ -18,3 +18,12 @@ test('what changes is on the panel within two seconds', async () => {
   panel.redraws = 0; const b = w.procs.get('a'); void b.say('work'); await w.advance(2000)
   expect(panel.redraws).toBeGreaterThan(0)
 })
+test('five sessions busy writing: at most one drawing in two seconds, and a press of yours draws at once', async () => {
+  const w = new World() as any
+  const panel = await w.boot('panel'); w.stepMs = 700; w.toolMs = 300
+  for (const id of ['a', 'b', 'c', 'd', 'e']) void (await w.boot(id)).say('work')
+  await w.advance(20_000); panel.isWatched = 100; await panel.tree(100); panel.redraws = 0
+  await w.advance(60_000); console.log('busy redraws in a minute', panel.redraws)
+  expect(panel.redraws).toBeLessThan(35); expect(panel.redraws).toBeGreaterThan(10)
+  panel.redraws = 0; await panel.press('card-a'); expect(panel.redraws).toBeGreaterThan(0)
+})

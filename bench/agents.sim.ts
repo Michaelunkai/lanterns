@@ -166,3 +166,19 @@ test('a sub-agent row says what it does and how far its own list is', async () =
   expect(w.val('s:a').kids[0].doing).toBeTruthy()
   expect(w.val('s:a').steps.length).toBe(3)
 })
+
+test('for all sessions: one at work, one that waits for its own job and one at rest with open steps are all told, each once; a finished one is not woken', async () => {
+  const w = world(); const panel = await w.boot('panel'); await w.advance(3000); await panel.press('goon').catch(() => 0)
+  const a = await busy(w, 'a'), b = await busy(w, 'b'), c = await busy(w, 'c'), d = await busy(w, 'd')
+  await b.shell('s1', 'restore everything'); await b.finish('I wait for the restore.'); await c.finish('That was part one.')
+  await d.tool('TodoWrite', { todos: [{ content: 'Read it', status: 'completed' }] }); await d.finish('All done.'); await w.advance(5000)
+  await panel.press('crew-five-all'); await w.advance(20_000)
+  for (const p of [a, b, c]) { expect([p.id, heard(p, NUMBER).length]).toEqual([p.id, 1]); expect(NUMBER.exec(heard(p, NUMBER)[0])![1]).toBe('5') }
+  expect(b.turn).toBeDefined(); expect(heard(d)).toEqual([])
+})
+test('told beside a result of a reply you then stopped: it is told again with your next message, and a stopped session is not started by it', async () => {
+  const w = world(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(3000)
+  await panel.press('crew-more-a'); await w.advance(8000); expect(heard(a, NUMBER).length).toBe(1)
+  await a.stop(); await w.advance(60_000); expect(heard(a, NUMBER).length).toBe(1); expect(a.turn).toBeUndefined()
+  void a.say('Go on', 1e9, undefined, true); await w.advance(8000); expect(heard(a, NUMBER).length).toBe(2)
+})

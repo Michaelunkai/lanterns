@@ -3,13 +3,33 @@ import { forgetSeen } from '../hooks/steady'
 import { forgetAsked } from '../hooks/asked'
 // Several sessions side by side, each its own copy of the mod, over one store, one clock and
 // one stand-in app. `requests` counts what reaches the model: a pause must keep it still.
+import { plugin } from 'bun'
+import { readFileSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, resolve } from 'node:path'
 const HOOKS = process.env.HOOKS ?? '../hooks'
 let n = 0
+/**
+ * Every session is a process of its own, and so is every copy of the code in it: nothing a module keeps in a variable
+ * may be seen by another session here either. So each copy gets all its modules anew, not register.ts alone.
+ */
+const sources = new Map<string, { m: number; text: string }>()
+plugin({ name: 'own copies', setup(b) {
+  b.onResolve({ filter: /^own-\d+:/ }, a => { const [, k, path] = /^own-(\d+):(.*)$/.exec(a.path)!; return { path: `${k}|${path}`, namespace: 'own' } })
+  b.onLoad({ filter: /.*/, namespace: 'own' }, a => {
+    const [k, path] = [a.path.slice(0, a.path.indexOf('|')), a.path.slice(a.path.indexOf('|') + 1)]
+    const m = statSync(path).mtimeMs, had = sources.get(path), text = had?.m === m ? had.text : new Bun.Transpiler({ loader: 'ts' }).transformSync(readFileSync(path, 'utf8'))
+    sources.set(path, { m, text })
+    return { loader: 'js', contents: text.replace(/(from\s*|import\s*)(["'])(\.[^"']*)\2/g, (_, how, q, to) => `${how}${q}own-${k}:${resolve(dirname(path), to).replace(/\\/g, '/')}.ts${q}`) }
+  })
+} })
+const ownCopy = (dir: string, k: number) => `own-${k}:${(isAbsolute(dir) ? resolve(dir) : resolve(import.meta.dir, dir)).replace(/\\/g, '/')}/register.ts`
 export type Opt = { stubborn?: number; lid?: string; noSelf?: boolean; isDeaf?: boolean; /** The environment it was started with. */ env?: Record<string, string> }
 export class World {
   constructor() { forgetHighs(); forgetSeen(); forgetAsked() }
   now = Date.parse('2026-12-31T12:00:00Z'); timers: any[] = []; store = new Map<string, { v: any; n: number }>([['nav', { v: { v: 1, folds: [['box:queue', true], ['box:set', true]] }, n: 1 }]]); /* The queue and the settings stand open, so that their parts can be pressed. */ procs = new Map<string, any>(); toasts: string[] = []; refuse = false
   /** The app's own figures for your limits: a list of windows, or its refusal. */
+  /** The output files of background commands. */
+  outputs = new Map<string, string>()
   usage: (() => any[]) | string | undefined = undefined; usageMs = 0; usageBy: string[] = []
   async advance(ms: number) {
     const end = this.now + ms
@@ -26,7 +46,12 @@ export class World {
     this.now = end
   }
   after(ms: number, fn: any, every?: number) { const t = { at: this.now + ms, fn, every, dead: false }; this.timers.push(t); return t }
-  val(k: string) { return this.store.get(k)?.v }
+  /** The sessions' own records, each a file of its own beside the store. */
+  beats = new Map<string, { v: string; m: number }>(); beatWrites = 0; noBeats = false
+  isBeat(f: string) { return f.includes('/lanterns/beats/') }
+  beatOf(f: string) { const x = this.beats.get(f); if (!x) throw new Error('fs failed: ENOENT'); return x }
+  /** A record as the other sessions see it: the file, or the store where that is newer. */
+  val(k: string) { const v = this.store.get(k)?.v; const f = this.beats.get(`/c/lanterns/beats/${k.replace(':', '-')}.json`); if (!f) return v; const x = JSON.parse(f.v).value; return v !== undefined && v.at > x.at ? v : x }
   async boot(id: string, opt: Opt = {}) {
     const w = this
     const old = w.procs.get(id)
@@ -62,8 +87,8 @@ export class World {
         delete: async (k: string, o?: any) => { await w.meet(k, true); const c = w.store.get(k); if (o?.ifVersion !== undefined && o.ifVersion !== (c?.n ?? 0)) return { isDeleted: false, version: c?.n ?? 0 }; w.store.delete(k); return { isDeleted: true, version: 0 } }, keys: async () => [...w.store.keys()],
       },
       session: { surfaces: async () => (w.noWindow ? [] : [{ surface: 'desktop' }]), version: async () => ({ base: w.engine }), messages: async () => p.messages.map((text: string) => ({ role: 'user', text })), id: async () => id, cwd: async () => 'C:\\x\\' + id, info: async () => ({ platform: 'windows', transcriptPath: w.noFile ? undefined : '/t/' + id + '.jsonl', configRoot: '/c', state: { status: p.turn ? 'busy' : 'idle' } }), usage: async () => ({ context: { percent: 10 }, rateLimits: p.limits ?? [] }) },
-      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (command === 'reload-plugins') { while (p.turn) await new Promise<void>(r => w.after(200, r)); w.reloads++; w.onReload(p); return { text: 'Reloaded' } } if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, !p.wasCut)) } }, process: { run: (c: string[]) => new Promise<any>(done => { timer(/PING/.test(c[0]!) ? (Number(c[2]) - 1) * 1000 : 50, () => done({ exitCode: 0 })) }) }, http: { fetch: async (url: string) => { w.fetched.push(url); return w.web(url) } }, fs: { write: async (f: string, v: string, o?: any) => { if (w.isOwn(f)) return w.own(f, v, o); if (f.includes('/lanterns/faces/')) return void w.faces.set(f, v); w.mod!.set(w.inMod(f), v) }, rename: async (a: string, b: string) => { const v = w.mod!.get(w.inMod(a)); if (v === undefined) throw new Error('missing'); w.mod!.delete(w.inMod(a)); w.mod!.set(w.inMod(b), v); if (b.endsWith('/hooks/register.ts')) w.onSwap() }, remove: async (f: string) => { if (w.isOwn(f)) { if (!w.owns.delete(f)) throw new Error('fs.remove failed: ENOENT'); return } w.mod!.delete(w.inMod(f)) }, exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => w.isOwn(f) ? (await w.lagFs(), w.owns.has(f) ? { size: w.owns.get(f)!.v.length, version: w.owns.get(f)!.n } : (() => { throw new Error('fs.stat failed: ENOENT') })()) : ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { if (f.includes('/lanterns/faces/')) { const d = w.faces.get(f); if (d === undefined) throw new Error('fs.read failed: ENOENT'); return d } if (w.isOwn(f)) { if (!w.owns.has(f)) throw new Error('fs.read failed: ENOENT'); return w.owns.get(f)!.v } if (w.mod && f.startsWith(w.root)) { const v = w.mod.get(w.inMod(f)); if (v === undefined) throw new Error('missing ' + f); return v } if (f === '/plugin/.claude-plugin/plugin.json') return JSON.stringify({ version: w.onDisk }); const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => w.isOwn(f + '/') ? [...w.owns.keys()].map(k => ({ kind: 'file', name: k.split('/').pop()! })) : (w.mod && f.startsWith(w.root) ? w.modList(f) : w.dir(f)) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : p.env[k]), set: async (k: string, v: string) => { p.env[k] = v; return {} } }, plugin: { name: 'lanterns', root: w.mod ? w.root : '/plugin' }, process: { run: async (argv: any) => /ping/i.test(String(argv?.[0] ?? "")) ? (await new Promise<void>(r => w.after(1000 * Math.max(1, Number(argv?.[2] ?? 2) - 1), r)), { exitCode: 0, stdout: "", stderr: "" }) : (w.processes ? { exitCode: 0, stdout: [...w.processes, ...[...w.procs.values()].flatMap(q => (q.alive ? [...(q.bg?.values() ?? [])].map((c: any) => 'bash -c ' + c) : []))].join('\n') + '\n' + 'svchost.exe -k netsvcs\n'.repeat(12), stderr: '' } : {}) },
-      ui: { copy: async (x: any) => { w.copied.push(x.text); return { isCopied: true } }, open: async (x: any) => { p.panes = [{ id: x.id }]; return { isPlaced: true } }, panes: async () => p.panes, toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => { p.redraws = (p.redraws ?? 0) + 1; if (p.isWatched) void p.tree(p.isWatched); return 0 }, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input'), Select: el('Select') }) },
+      command: { register: async () => ({}), list: async () => w.commands.map(name => ({ name, description: '', source: 'user' })), run: async ({ command }: any) => { if (command === 'reload-plugins') { while (p.turn) await new Promise<void>(r => w.after(200, r)); w.reloads++; w.onReload(p); return { text: 'Reloaded' } } if (!w.commands.includes(command) && !w.files.some(f => f.includes('/' + command + '/'))) throw new Error('unknown'); while (p.turn) await new Promise<void>(r => w.after(200, r)); p.routes.push('plain'); await load(command); void p.say('/' + command, 3, () => effect(command, !p.wasCut)) } }, process: { run: (c: string[]) => new Promise<any>(done => { timer(/PING/.test(c[0]!) ? (Number(c[2]) - 1) * 1000 : 50, () => done({ exitCode: 0 })) }) }, http: { fetch: async (url: string) => { w.fetched.push(url); return w.web(url) } }, fs: { write: async (f: string, v: string, o?: any) => { if (w.isBeat(f)) { if (w.noBeats) throw new Error('fs.write failed: EACCES'); await w.lagFs(); w.beatWrites++; w.beats.set(f, { v, m: w.now + (++n % 1000) / 1000 }); return } if (w.isOwn(f)) return w.own(f, v, o); if (f.includes('/lanterns/faces/')) return void w.faces.set(f, v); w.mod!.set(w.inMod(f), v) }, rename: async (a: string, b: string) => { if (w.isBeat(a)) { const x = w.beatOf(a); w.beats.delete(a); w.beats.set(b, x); return } const v = w.mod!.get(w.inMod(a)); if (v === undefined) throw new Error('missing'); w.mod!.delete(w.inMod(a)); w.mod!.set(w.inMod(b), v); if (b.endsWith('/hooks/register.ts')) w.onSwap() }, remove: async (f: string) => { if (w.isBeat(f)) { w.beatOf(f); w.beats.delete(f); return } if (w.isOwn(f)) { if (!w.owns.delete(f)) throw new Error('fs.remove failed: ENOENT'); return } w.mod!.delete(w.inMod(f)) }, exists: async (f: string) => w.files.includes(f) || (f.startsWith('/t/') && !w.noFile) || w.disk(f) !== undefined, stat: async (f: string) => w.outputs.has(f) ? { size: w.outputs.get(f)!.length } : w.isBeat(f) ? { size: w.beatOf(f).v.length, mtimeMs: w.beatOf(f).m } : w.isOwn(f) ? (await w.lagFs(), w.owns.has(f) ? { size: w.owns.get(f)!.v.length, version: w.owns.get(f)!.n } : (() => { throw new Error('fs.stat failed: ENOENT') })()) : ({ size: Buffer.byteLength(w.fileOf(f)) }), read: async (f: string, o?: any) => { if (w.outputs.has(f)) return w.outputs.get(f)!.slice(o?.offset ?? 0); if (w.isBeat(f)) { await w.lagFs(); return w.beatOf(f).v } if (f.includes('/lanterns/faces/')) { const d = w.faces.get(f); if (d === undefined) throw new Error('fs.read failed: ENOENT'); return d } if (w.isOwn(f)) { if (!w.owns.has(f)) throw new Error('fs.read failed: ENOENT'); return w.owns.get(f)!.v } if (w.mod && f.startsWith(w.root)) { const v = w.mod.get(w.inMod(f)); if (v === undefined) throw new Error('missing ' + f); return v } if (f === '/plugin/.claude-plugin/plugin.json') return JSON.stringify({ version: w.onDisk }); const b = Buffer.from(w.fileOf(f)), at = o?.offset ?? 0, r = b.subarray(at, o?.length === undefined ? undefined : at + o.length); if (r.length > 4 * 1024 * 1024) throw new Error('the answer is over 4 MiB'); return r.toString() }, list: async (f: string) => w.isBeat(f + '/') ? (await w.lagFs(), [...w.beats].map(([k, x]) => ({ kind: 'file', name: k.split('/').pop()!, mtimeMs: x.m, size: x.v.length }))) : w.isOwn(f + '/') ? [...w.owns.keys()].map(k => ({ kind: 'file', name: k.split('/').pop()! })) : (w.mod && f.startsWith(w.root) ? w.modList(f) : w.dir(f)) }, env: { get: async (k: string) => (k === 'LOCALAPPDATA' && w.hasDisk ? '/l' : p.env[k]), set: async (k: string, v: string) => { p.env[k] = v; return {} } }, plugin: { name: 'lanterns', root: w.mod ? w.root : '/plugin' }, process: { run: async (argv: any) => /ping/i.test(String(argv?.[0] ?? "")) ? (await new Promise<void>(r => w.after(1000 * Math.max(1, Number(argv?.[2] ?? 2) - 1), r)), { exitCode: 0, stdout: "", stderr: "" }) : (w.processes ? { exitCode: 0, stdout: [...w.processes, ...[...w.procs.values()].flatMap(q => (q.alive ? [...(q.bg?.values() ?? [])].map((c: any) => 'bash -c ' + c) : []))].join('\n') + '\n' + 'svchost.exe -k netsvcs\n'.repeat(12), stderr: '' } : {}) },
+      ui: { copy: async (x: any) => { w.copied.push(x.text); return { isCopied: true } }, open: async (x: any) => { p.panes = [{ id: x.id }]; return { isPlaced: true } }, panes: async () => p.panes, toast: (t: string) => void w.toasts.push(t), log: (t: string) => { if (process.env.LOUD) console.log(id, t) }, invalidate: () => { p.redraws = (p.redraws ?? 0) + 1; p.onDraw?.(); if (p.isWatched) void p.tree(p.isWatched); return 0 }, resolve: () => ({ Box: el('Box'), Text: el('Text'), Button: el('Button'), Svg: el('Svg'), Input: el('Input'), Select: el('Select') }) },
       config: { list: async () => [] },
       agent: { list: async () => [...p.agents.values()] },
       model: { complete: async (q: any) => {
@@ -167,7 +192,7 @@ export class World {
         }
       }
       w.loading++
-      const mod = await import(dir + '/register.ts?p' + ++n).finally(() => w.loading--)
+      const mod = await import(ownCopy(dir, ++n)).finally(() => w.loading--)
       mod.register((ev: string, m: any, f?: any) => void unit.hooks.push({ ev, m: f ? m : undefined, fn: f ?? m, copy: unit }), {})
       return unit
     }
@@ -230,6 +255,12 @@ export class World {
     p.hear = (text: string, isQueued = false) => { if (!(isQueued && w.isShyOfQueue)) p.messages.push(text); p.file.push(isQueued ? { type: 'attachment', attachment: { type: 'queued_command', prompt: text } } : { type: 'user', message: { role: 'user', content: text } }) }
     p.compact = async () => { p.messages.splice(0, p.messages.length, 'This session is being continued from a previous conversation.'); await fire('classic.PostCompact', {}, async () => ({})) }
     p.fire = fire
+    /** A task's notice that comes while a reply goes on: it enters that reply as a row of its own, and starts none. */
+    p.notify = async (taskId: string, status = 'completed') => {
+      const text = `<task-notification>\n<task-id>${taskId}</task-id>\n<status>${status}</status>\n<summary>Background command ${status}</summary>\n</task-notification>`
+      p.file.push({ type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'task-notification' } })
+      await fire('session.append', { door: 'delivery', origin: { kind: 'task-notification' }, uuid: 'n' + ++n, message: { type: 'attachment', name: 'queued_command', role: 'user', content: [{ type: 'text', text }] } }, async (e: any) => e)
+    }
     p.typed = async (cmd: string) => { await load(cmd); await p.say('/' + cmd, 3) }
     p.tool = (tool: string, args: any, result: any = 'ok') => fire('tool.call', { tool, tool_use_id: 'x' + ++n, ...args }, async () => ({ result })).then((r: any) => { p.notes.push(...(r?.context ?? [])); return r })
     /** You press Stop in the app, or Escape. */
@@ -259,7 +290,7 @@ export class World {
     p.kill = () => { p.alive = false; p.leave(); p.turn?.stop?.(); p.turn = undefined; p.mine.forEach((t: any) => (t.dead = true)); p.agents.clear(); p.bg.clear() }
     p.quit = async () => { await fire('session.end', {}, async () => ({})); p.kill() }
     const draw = () => fire('ui.render', { component: 'Pane', requestId: 'lanterns', surface: 'desktop', props: { bodyColumns: 60, placement: 'dock' } }, async () => 0)
-    p.tree = async (cols = 60) => fire('ui.render', { component: 'Pane', requestId: 'lanterns', surface: 'desktop', props: { bodyColumns: cols, placement: 'dock' } }, async () => 0)
+    p.tree = async (cols = 60) => fire('ui.render', { component: 'Pane', requestId: 'lanterns', surface: 'desktop', props: { bodyColumns: cols, placement: 'dock', ...(p.offset ? { scroll: { offset: p.offset, bodyRows: 40 } } : {}) } }, async () => 0)
     p.text = async () => { const f = (x: any): string => (typeof x === 'string' ? x : (x.children ?? []).map(f).join('\n')); return f(await draw()) }
     p.press = async (key: string) => { const f = (x: any): any => (x?.props?.key === key ? x : (x?.children ?? []).map(f).find(Boolean)); const b = f(await draw()); if (!b) throw new Error('no button ' + key); p.isPressing = true; const done = b.props.onPress(); if (done?.then) void done.then(() => { p.isPressing = false }); else p.isPressing = false; for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); }
     const find = (f: (k: string, x: any) => boolean) => async (cols = 60) => { const g = (x: any): any => (x?.props?.key !== undefined && f(String(x.props.key), x) ? x : (x?.children ?? []).map?.(g).find(Boolean)); return g(await p.tree(cols)) }
