@@ -32,6 +32,13 @@ export function sawModel(id: string | undefined) {
   const p = parse(id)
   if (p?.major !== undefined && v(p) > Number(newest.get(p.family) ?? 0)) newest.set(p.family, `${p.major}${p.minor !== undefined ? '.' + p.minor : ''}`)
 }
+/** The name a request takes: "haiku" alone is no model there. One that is full already stays as it is. */
+export function fullId(id: string): string {
+  const p = parse(id)
+  if (!p || /^claude-/.test(id)) return id
+  const n = p.major === undefined ? newest.get(p.family) : p.minor === undefined ? `${p.major}` : `${p.major}.${p.minor}`
+  return n ? `claude-${p.family}-${n.replace('.', '-')}` : id
+}
 const v = (p: Id) => (p.major === undefined ? 99 : p.major + (p.minor ?? 0) / 10)
 /** The levels a model takes, as Claude Code's own documentation lists them. None: it has no effort setting. */
 export function levelsOf(id: string | undefined, said?: Choice[]): string[] {
