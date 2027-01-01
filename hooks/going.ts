@@ -64,8 +64,8 @@ export const openOf = (l: Step[]) => l.filter(s => s.status === 'now' || s.statu
 export const doneOf = (l: Step[]) => l.filter(s => s.status === 'done').length
 
 const MIN = 60_000
-/** Long enough for your own message or a demand to go first. */
-export const PAUSE = 1500
+/** Long enough for your own message or a demand to go first, and for the last ticks in the step file to be read: 600 was too short for that. */
+export const PAUSE = 1200
 /** So many goes in a row without a finished step, and it asks for you. */
 export const MOST = 2
 /** Stands in every message of this kind, to know it again. */

@@ -22,6 +22,8 @@ function move(s: Step, to: Step['status'], at: number): Step {
   if (s.status === to) return s
   if (to === 'now') return { ...s, status: to, a: s.a ?? at, b: undefined }
   if (to === 'done') return { ...s, status: to, b: at }
+  // Put back among the open ones: it begins anew when it is next taken up, or the hours in between would count as its own.
+  if (to === 'todo') return { ...s, status: to, a: undefined, b: undefined }
   return { ...s, status: to }
 }
 

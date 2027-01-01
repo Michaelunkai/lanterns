@@ -222,7 +222,7 @@ export class World {
     /** A loop as the engine runs it: requests and tools until its work is done or it is cut. */
     const loop = async (t: any, agentId?: string, most = 1e9) => {
       for (let i = 0; i < most && !t.isAborted && p.alive; i++) {
-        const fresh = i === 0 || (!agentId && p.queue.length > 0)
+        /* A reply keeps the level it began with: what a mod sends into it is a note of the system, and carries none. */ const fresh = i === 0
         if (!agentId && !p.isSlow) for (const q of p.queue.splice(0)) { q.done(); await followed(q.text) }
         const gen = fire('turn.step', { turnId: t.id, index: i, ...p.set, agentId }, async function* (x: any) { p.requests++; if (!agentId) { if (w.broken.includes(x.model)) throw new Error('no such model'); if (fresh || !/-5-[56]/.test(x.model)) p.inForce = x.effort; p.ranOn.push({ model: x.model, effort: p.inForce }) } if (!agentId && p.stream) yield { kind: 'text', index: 0, text: p.stream }; await sleep(w.stepMs, t); const answer = agentId ? '' : p.saying ?? ''; if (!agentId) p.saying = undefined; if (answer) p.file.push({ type: 'assistant', timestamp: new Date(w.now).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: answer }] } }); const isEnd = !agentId && !!p.isEnding; if (isEnd) { p.isEnding = false; p.lastWords = answer } yield { kind: 'stop', stopReason: isEnd ? 'end_turn' : 'tool_use' }; return { toolUses: isEnd ? [] : [1], answer, stopReason: isEnd ? 'end_turn' : 'tool_use', usage: { model: x.model } } })
         let r = await gen.next(); while (!r.done) r = await gen.next()

@@ -64,7 +64,7 @@ import { hasHandedOff, hearPrompt, lastWordAt, ledgerNote, noteWords, sumLine, s
 import { isNotice, plain as forReader, plainStep, spoken, typedIn } from './plain'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.39'
+const VERSION = '0.12.40'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -239,7 +239,12 @@ let appSaid: { model?: string; effort?: string } = {}
 /** A message has entered the running reply since its last step, so a new effort level can reach it. */
 let hasInput = false
 const NUDGE = 'Keep going.'
-let nudge: { at: number; turnId?: string } | undefined
+/**
+ * A new effort level under way. A reply keeps the level it began with, and a message from a mod that reaches it in the
+ * middle carries none (read in real requests, 2027-01-01). So the reply ends between two actions, with no command cut,
+ * and goes on at once in a new one, which begins on the new level.
+ */
+let swap: { at: number; turnId?: string; isOver?: true } | undefined
 let fedAt = 0
 /** You asked for more since the list last changed: new steps are then new work. */
 let isAdding = false
@@ -1984,11 +1989,8 @@ async function takeOn($: any) {
       delete w.effort
     }
   }
-  // Newer models take the level with a message, so a reply under way gets a two-word one. It interrupts nothing.
-  if (w.effort && turnId !== undefined && isPerMessage(w.model ?? me.model) && w.effort !== me.effort && commandTurn === undefined && !(demands.get(me.id) ?? []).some(d => d.state === 'waiting' || d.state === 'sending')) {
-    nudge = { at: await $.clock.now() }
-    void $.prompt.submit({ text: NUDGE, asUser: true, wait: false }).then((r: any) => { if (r?.drop === undefined) hasInput = true }, (err: unknown) => log($, 'effort: ' + String(err)))
-  }
+  // Newer models take the level with the message that begins a reply, so the one under way is followed by a new one.
+  if (w.effort && turnId !== undefined && isPerMessage(w.model ?? me.model) && w.effort !== me.effort && commandTurn === undefined) swap = { at: await $.clock.now() }
   await save($)
   // With no reply under way nothing runs on the old one, so the new one is what it is on from now.
   if (turnId === undefined && (w.model || w.effort)) {
@@ -1996,6 +1998,18 @@ async function takeOn($: any) {
     me.effort = w.effort ?? me.effort
     await save($)
   }
+}
+/** Goes on in a new reply, on the new level. What you wrote meanwhile begins one by itself. */
+async function swapOn($: any) {
+  if (!swap?.isOver) return
+  if (turnId !== undefined || isHeld || !me) { swap = undefined; return }
+  const r = await $.prompt.submit({ text: NUDGE, asUser: true, wait: false }).catch((err: unknown) => ({ drop: String(err) }))
+  if (r?.drop === undefined || !swap) return
+  // Turned away: it goes on the ordinary way, as after any reply that ends with steps open.
+  swap = undefined
+  me.state = 'rest'
+  await turnEnds($, seatOf($), { reason: 'answer' }, countReply)
+  await save($)
 }
 /** The step as it should go out, with your change in it. */
 function wanted(e: any): any {
@@ -2159,7 +2173,6 @@ async function landed($: any, d: Demand, no: string | undefined) {
   flying.delete(d.id)
   const now = await $.clock.now()
   if (no === undefined) {
-    hasInput = true
     await editDemand($, d.id, asRead(d, x => ({ ...x, state: 'sent', since: now })))
     fedAt = 0
     return
@@ -2170,7 +2183,6 @@ async function landed($: any, d: Demand, no: string | undefined) {
   await editDemand($, d.id, asRead(d, x => (isStop ? { ...x, state: 'waiting', since: now, by: undefined, next: now + 10_000, why: 'you stopped that session, so it goes in with your next message there' } : again(x, now, no))))
 }
 async function arrive($: any, d: Demand, now: number) {
-  hasInput = true
   if (!takenIn.has(d.id)) takenIn.set(d.id, turnId)
   // Seen only once its reply was over already.
   await editDemand($, d.id, arrived(now, turnId === undefined && !isHeld && !me?.isCut && me?.state !== 'work' ? 'done' : 'taken'))
@@ -4264,9 +4276,13 @@ export const register: Register = (on: any) => {
     const now = await $.clock.now()
     turnedAt = now
     if (String(e.text ?? '').startsWith('<task-notification>')) await ended($, endedIn(String(e.text)))
-    // The two words for a new effort level came after the reply had ended: they start nothing.
-    if (nudge && now - nudge.at < 600_000 && String(e.text ?? '').trim() === NUDGE) {
-      nudge.turnId = e.turnId
+    if (swap?.isOver && String(e.text ?? '').trim() === NUDGE) {
+      // The same work in a new reply: its list, its clock and what you asked stay as they are.
+      swap = undefined
+      turnId = e.turnId
+      beganAt = now
+      hasInput = true
+      if (me) { me.moved = now; me.state = waits.size > 0 ? 'ask' : 'work'; dirty = true }
       return next(e)
     }
     const isYourWord = yourText !== '' && String(e.text ?? '').includes(yourText) && !/^\s*(?:<command-(?:message|name)>\s*\/?|\/)(?:handoff|alloff)\b/i.test(yourText)
@@ -4376,12 +4392,23 @@ export const register: Register = (on: any) => {
   on('turn.step', async function* ($: any, e: any, next: any) {
     care($)
     await setUp($)
-    if (!isIdle(keeper, e.turnId) && (nudge?.turnId === undefined || nudge.turnId !== e.turnId)) await enter($, deskOf($)).catch((err: unknown) => log($, 'queue: ' + String(err)))
+    if (!isIdle(keeper, e.turnId)) await enter($, deskOf($)).catch((err: unknown) => log($, 'queue: ' + String(err)))
     if (me && e.agentId !== undefined) for (const id of [...waits]) if (waiters.get(id)?.by === e.agentId) await go($, id)
     // The door: a paused session sends no request to the model, its helpers' included.
-    if ((isHeld && !isLet) || isCutAgent(crew, e.agentId) || isIdle(keeper, e.turnId) || (nudge?.turnId !== undefined && nudge.turnId === e.turnId)) {
+    if ((isHeld && !isLet) || isCutAgent(crew, e.agentId) || isIdle(keeper, e.turnId)) {
       yield { kind: 'stop', stopReason: 'end_turn', usage: null }
       return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
+    }
+    if (swap && main(e)) {
+      if (e.index === 0 || swap.turnId === e.turnId) swap = undefined
+      else {
+        swap.turnId = e.turnId
+        // The guard that lets no reply end with steps open lets this one: it goes on in a moment.
+        await $.fs.write(`${await rootOfConfig($)}/lanterns/stop/${me?.id}`, new Date(await $.clock.now()).toISOString()).catch(() => undefined)
+        stopFiled = undefined
+        yield { kind: 'stop', stopReason: 'end_turn', usage: null }
+        return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
+      }
     }
     if (me) {
       me.moved = turnedAt = await $.clock.now()
@@ -4637,7 +4664,8 @@ export const register: Register = (on: any) => {
       // replaced in the middle
     }
     if (e.turnId !== undefined) {
-      hasInput = true
+      // One from a mod goes in as a note of the system, which carries no level.
+      if (e.origin?.kind !== 'plugin') hasInput = true
       if (isYours) isAdding = true
     }
     return r
@@ -4688,10 +4716,13 @@ export const register: Register = (on: any) => {
       dirty = true
       return next(e)
     }
-    if (nudge?.turnId === e.turnId) {
-      nudge = undefined
+    if (swap?.turnId === e.turnId && !e.isAborted && e.reason === 'answer') {
+      swap.isOver = true
+      turnId = undefined
+      $.clock.after(20, () => void swapOn($).catch((err: unknown) => log($, 'effort: ' + String(err))))
       return next(e)
     }
+    swap = undefined
     if (idleOver(keeper, e.turnId)) return next(e)
     if (crew.toldIn !== undefined) { if (e.reason !== 'answer') await crewLost($, crewSeat($)).catch(() => undefined); crew.toldIn = undefined }
     if (e.turnId === turnId || turnId === HERE) turnId = undefined

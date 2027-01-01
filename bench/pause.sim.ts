@@ -491,11 +491,12 @@ test('one pick changes the model from the next step, without ending the reply or
   await panel.pick('model-a', 'fable'); w.models.push('fable'); await w.advance(500)
   await w.advance(12_000); expect(a.ranOn.at(-1).model).toBe('fable'); expect(a.turn).toBe(turn); expect(b.ranOn.at(-1).model).toBe('claude-opus-5-6'); expect(w.sets.every((s: any) => s[3] === 'self')).toBe(true)
 })
-test('a change shows as waiting until the session reports it, and effort reaches a running reply with a two-word message', async () => {
+test('a change shows as waiting until the session reports it, and effort reaches a running reply at its next action: it ends there and goes on at once in a new one', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await busy(w, 'a'); await w.advance(4500); const n = a.ranOn.length
   await panel.pick('effort-a', 'max'); await w.advance(600); expect(a.ranOn.length).toBe(n); expect((await shown(panel, 'a'))!.t).toContain('Max effort from its next step. Now on Medium')
-  await w.advance(14_000); expect(a.ranOn.at(-1).effort).toBe('max'); expect(a.entered).toEqual(['Keep going.']); expect((await panel.offers('effort-a')).value).toBe('Max'); expect((await shown(panel, 'a'))!.t).not.toContain('Now on')
-  a.set = { ...a.set, effort: 'low' }; await panel.type('a', 'And this'); await w.advance(14_000); expect(a.ranOn.at(-1).effort).toBe('low')
+  await w.advance(14_000); expect(a.ranOn.at(-1).effort).toBe('max'); expect(a.entered).toEqual([]); expect(a.prompts.filter((x: string) => x === 'Keep going.').length).toBe(1); expect(a.turn).toBeDefined(); expect(w.val('s:a').state).toBe('work'); expect((await panel.offers('effort-a')).value).toBe('Max'); expect((await shown(panel, 'a'))!.t).not.toContain('Now on')
+  // A demand goes into the running reply and changes nothing about its level, and the panel says what it really runs on.
+  await panel.type('a', 'And this'); await w.advance(14_000); expect(a.ranOn.at(-1).effort).toBe('max'); expect((await panel.offers('effort-a')).value).toBe('Max')
 })
 test('the two words that arrive after the reply has ended start nothing', async () => {
   const w = new World(); const panel = await w.boot('panel'); const a = await w.boot('a'); void a.say('Short', 1); await w.advance(4500); await panel.pick('effort-a', 'high'); await w.advance(30_000); const used = a.requests; expect(used).toBe(1); expect(a.turn).toBeUndefined()

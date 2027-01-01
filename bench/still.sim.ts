@@ -1,7 +1,8 @@
 // The panel never gets shorter for a moment and long again: that is what threw the view back to the top while scrolling.
-import { expect, test } from 'bun:test'
+import { expect, test, setDefaultTimeout } from 'bun:test'
 import { cardsIn, HOLD, still as steady } from '../hooks/still'
 import { World } from './world'
+setDefaultTimeout(60_000)
 const tree = (ids: string[]) => ({ type: 'Box', props: {}, children: ids.map(id => ({ type: 'Box', props: { key: 'box-' + id }, children: [] })) })
 
 test('a card that is gone for a moment stays drawn; one that is gone for good leaves after the hold', () => {

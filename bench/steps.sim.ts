@@ -1,5 +1,6 @@
 // A click on a session shows every step it has: done, under way and to do, with their counts, however many there are.
 import { expect, setDefaultTimeout, test } from 'bun:test'
+import { applyTool } from '../hooks/plan'
 import { World } from './world'
 setDefaultTimeout(60_000)
 const words = (x: any): string => (typeof x === 'string' ? x : (x?.children ?? []).map(words).join('\n'))
@@ -33,4 +34,10 @@ test('on a wide panel the steps of an opened card stand beside what the session 
   const wide = find(await panel.tree(260), 'two-a'), narrow = find(await panel.tree(60), 'two-a')
   if ((w.val('s:a').says ?? []).length > 0) { expect(wide).toBeTruthy(); expect(wide.props.flexDirection).toBe('row') }
   expect(narrow).toBeFalsy()
+})
+
+test('a step put back among the open ones begins anew when it is taken up again: the hours between are not its own', () => {
+  const list = (x: string) => ({ todos: [{ content: 'Look', status: x }, { content: 'Fix', status: 'pending' }] })
+  let s = applyTool([], 'TodoWrite', list('in_progress'), undefined, 0); s = applyTool(s, 'TodoWrite', list('pending'), undefined, 60_000)
+  s = applyTool(s, 'TodoWrite', list('in_progress'), undefined, 4_800_000); expect(s[0]!.a).toBe(4_800_000)
 })
