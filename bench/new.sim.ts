@@ -5,7 +5,7 @@ import { World } from './world'
 const card = (p: any, id: string) => p.has('card-' + id)
 
 test('opened beside a slow, crowded panel: its card is there within two seconds, and stays', async () => {
-  const w = new World()
+  const w = new World() as any; w.isNewlyOpened = true
   const a = await w.boot('a')
   // Five at work make every panel read the records seldom.
   for (const id of ['a', 'b', 'c', 'd', 'e']) void (id === 'a' ? a : await w.boot(id)).say('work')
@@ -18,7 +18,7 @@ test('opened beside a slow, crowded panel: its card is there within two seconds,
 }, 60_000)
 
 test('once it has replied and finished, it has no card', async () => {
-  const w = new World()
+  const w = new World() as any; w.isNewlyOpened = true
   const a = await w.boot('a')
   const b = await w.boot('b')
   await w.advance(2000)
@@ -29,7 +29,7 @@ test('once it has replied and finished, it has no card', async () => {
 }, 60_000)
 
 test('closed unused: its card goes', async () => {
-  const w = new World()
+  const w = new World() as any; w.isNewlyOpened = true
   const a = await w.boot('a')
   const b = await w.boot('b')
   await w.advance(2000)
