@@ -14,7 +14,7 @@ import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due, 
 import { again, byAge, demandText, fileSteps, FINE_ALL, MORE_STEPS, ruleSteps, typedSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
 import { moreExact } from './dial'
 import { heed, heldUp, newHeed, SPEED } from './speed'
-import { choicesIn, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
+import { choicesIn, fullId, isPerMessage, isSame, levelsOf, modelLabel, offer, type Choice, type Want } from './models'
 import { emptyLearned, estimate, jobLength, learnJob, statedTime, estimateTurn, kindOf, wordsOf, learnPlan, learnSteps, learnTurn, type Guess, type Learned, type Step } from './estimate'
 import { applyTool, fileItems, isPlanTool, wordSteps } from './plan'
 import { easel, faceKey, FRESH, hang, isOwn, LOOKED, touchKey, wishKey, type Face, type Touch, type Wish } from './relay'
@@ -1788,8 +1788,10 @@ async function takeOn($: any) {
   const w = me?.want
   if (!me || !w) return
   w.isTold = true
+  // A terminal has no app to ask: the name goes in with the request itself, so it has to be the full one.
+  if (isTerm && w.model) w.model = fullId(w.model)
   if (w.model) {
-    const no = await setByApp($, 'self', 'model', w.model)
+    const no = isTerm ? undefined : await setByApp($, 'self', 'model', w.model)
     w.isOk = no === undefined || used.some(m => isSame(m, w.model))
     // One the app refuses and nothing here has run on could break the reply, so it is not tried.
     if (!w.isOk) {
@@ -1799,7 +1801,7 @@ async function takeOn($: any) {
     }
   }
   if (w.effort) {
-    if (levelsOf(w.model ?? me.model, said).includes(w.effort)) await setByApp($, 'self', 'effort', w.effort)
+    if (levelsOf(w.model ?? me.model, said).includes(w.effort)) { if (!isTerm) await setByApp($, 'self', 'effort', w.effort) }
     else {
       w.no = `${modelLabel(w.model ?? me.model) || 'This model'} has no such effort level`
       delete w.effort
