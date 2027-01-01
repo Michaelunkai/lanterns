@@ -236,7 +236,7 @@ async function listKids($: any, seat: CrewSeat, now: number) {
   }
   k.isListed = true
   const all = [...k.rows.values()].sort((a, b) => Number(isLiveKid(b.kid)) - Number(isLiveKid(a.kid)) || (b.end ?? 0) - (a.end ?? 0))
-    .slice(0, MOST).map(r => r.kid).sort((a, b) => (a.since ?? 0) - (b.since ?? 0) || (a.id < b.id ? -1 : 1))
+    .slice(0, Math.max(MOST, [...k.rows.values()].filter(r => isLiveKid(r.kid)).length)).map(r => r.kid).sort((a, b) => (a.since ?? 0) - (b.since ?? 0) || (a.id < b.id ? -1 : 1))
   const next = all.length > 0 ? all : undefined
   if (JSON.stringify(next) === JSON.stringify(me.kids)) return
   // What each does changes all the time: on its own that is worth a write only now and then.

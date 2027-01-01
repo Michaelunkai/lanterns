@@ -174,7 +174,7 @@ export type KidPress = {
 export const MOST_KIDS = 14
 
 /** A sub-agent at work: its row is never folded away or left out. */
-const isRunning = (k: Kid) => k.kind === 'agent' && (k.state === 'work' || k.state === 'wait')
+export const isRunning = (k: Kid) => k.kind === 'agent' && (k.state === 'work' || k.state === 'wait')
 /** How large the letters of a sub-agent's row are, beside those of a session's line. */
 export const subSize = (letter: number) => Math.max(12, Math.round(letter * 0.66))
 /** "Sonnet 5.6 · medium". What is not known is left out. */

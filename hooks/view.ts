@@ -35,7 +35,7 @@ import { arrange, type Move, type Moves } from './moves'
 import { moreBox, news, toolRow, topRow } from './moveview'
 import { brief, clock, left, span, ticking } from './words'
 import type { Crew, CrewPress } from './agents'
-import { crewBar } from './agentsview'
+import { atWork, crewBar, crewCount, LIVE_RED, liveWords } from './agentsview'
 
 export type Model = {
   now: number
@@ -456,7 +456,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   // ---- who finishes when ----
   const sky = isMany && !isTerm ? undefined : (isTerm ? (l: any[], k: any) => termRace(l, columns, m.now, k) : race)(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T: N, c, look: m.look, columns, now: m.now })
 
-  const crew = (b?: Beat) => crewBar(m.crew, b, seen.map(s => s.b), acts.crew, { Box, Button, Svg: canSvg ? Svg : undefined, L, row: isTerm ? (l: any[], { borderStyle: _s, borderColor: _c, backgroundColor: _b, paddingX: _x, paddingY: _y, ...p }: any = {}) => row(l, p) : row, c, look: m.look, now: m.now, stale: STALE, isNarrow, letter: isDrawn ? letter : 18 })
+  /** In a terminal those at work stand right under the control, so the list further down leaves them out. */
+  const atTop = (s: Seen | undefined): Kid[] => (isTerm && s && m.crew && acts.crew ? atWork(s.b, s.kids, m.now - s.b.at > STALE) : [])
+  const crew = (b?: Beat) => crewBar(m.crew, b, seen.map(s => s.b), acts.crew, { Box, Button, Svg: canSvg ? Svg : undefined, L, row: isTerm ? (l: any[], { borderStyle: _s, borderColor: _c, backgroundColor: _b, paddingX: _x, paddingY: _y, ...p }: any = {}) => row(l, p) : row, c, look: m.look, now: m.now, stale: STALE, isNarrow, letter: isDrawn ? letter : 18, isTerm, T: N }, b && atTop(seen.find(s => s.b.id === b.id)))
 
   // ---- one session ----
   /** `cols`: the room it has, less where it stands under another. */
@@ -938,10 +940,11 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     }
   }
   function kidsUnder(s: Seen, cols: number, isBrief = false): any {
-    if (s.kids.length === 0) return undefined
+    const top = new Set(atTop(s).map(k => k.id)), kids = top.size > 0 ? s.kids.filter(k => !top.has(k.id)) : s.kids
+    if (kids.length === 0) return undefined
     const by = new Map(childrenOf(s.b.id).map(x => [x.b.id, x])), key = 'k:' + s.b.id
     const isOpen = nav.find !== '' || isUnfolded(nav, key, true)
-    return kidRows(s.b.id, s.kids, isOpen, {
+    return kidRows(s.b.id, kids, isOpen, {
       fold: () => acts.fold(key, !isOpen),
       open: k => (by.has(k.id) ? () => acts.toggle(k.id) : undefined),
       instead: k => (by.has(k.id) && nav.cards.has(k.id) ? card(by.get(k.id)!, cols - 8) : undefined),
@@ -960,7 +963,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const share = shareOf(seen.map(s => s.b.title), columns, letter)
   const one = (s: Seen) => {
     const isLow = isMany && !isTerm && !nav.cards.has(s.b.id)
-    return Box({ key: `fam-${s.b.id}`, flexDirection: 'column', rowGap: 'xs', children: [isLow ? roomy(`low-${s.b.id}`, card(s)) : card(s), isLow && roomy(`lowkids-${s.b.id}`, kidsUnder(s, columns, true), 2 * (letter + 12))].filter(Boolean) })
+    // A single line has no control for sub-agents: the figure stands under it.
+    const live = isLow ? crewCount(m.crew, s.b, m.now, STALE) : undefined
+    return Box({ key: `fam-${s.b.id}`, flexDirection: 'column', rowGap: 'xs', children: [isLow ? roomy(`low-${s.b.id}`, card(s)) : card(s), live !== undefined && Box({ key: `crew-live-${s.b.id}`, paddingLeft: isNarrow ? 'sm' : 'lg', children: [L(`● Sub-agents: ${liveWords(live)}`, { color: LIVE_RED[m.look], size: 'footnote', weight: 'bold', tabular: true })] }), isLow && roomy(`lowkids-${s.b.id}`, kidsUnder(s, columns, true), 2 * (letter + 12))].filter(Boolean) })
   }
 
   // ---- groups ----
