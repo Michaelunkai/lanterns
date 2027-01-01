@@ -4,7 +4,7 @@ import type { Beat } from './beat'
 /** What the person last asked of one session, in the store so a restart cannot lose it. */
 export type Order = { /** `stop`: end the present reply, and nothing else. */ want: 'pause' | 'run' | 'stop'; at: number; /** A run order one side has taken on: nobody else acts on it. */ isTaken?: boolean }
 
-export type Job = { kind: 'command' | 'watch' | 'helper' | 'workflow'; what: string; /** What it is for, in the session's own words. */ name?: string; /** When it began, and how long it is taken to last. */ at?: number; ms?: number }
+export type Job = { kind: 'command' | 'watch' | 'helper' | 'workflow'; what: string; /** What it is for, in the session's own words. */ name?: string; /** When it began, and how long it is taken to last. */ at?: number; ms?: number; /** Where a command's output goes: its last line says that it ended. */ file?: string }
 export type Hold = {
   at: number
   /** Held by the line at the top, not by you: it goes on by itself at its turn. */
