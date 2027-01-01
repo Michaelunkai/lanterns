@@ -1,0 +1,127 @@
+// The panel in a terminal. A terminal draws no pictures, and a frame around a button costs it two rows. So the
+// building blocks it is given here have no Svg, which turns on every wording in characters that view.ts has, and
+// each button is one row of colour. What only the terminal draws, bars and the finish chart, stands here too.
+// Nothing of this is used on the desktop. Plain functions.
+import { SPIRITS, TONE, type Look, type Mood } from './figures'
+import type { Runner } from './race'
+import { inWords } from './percent'
+import { cellsOf, type Mark } from './stepsview'
+import { clock, left } from './words'
+
+/** The face of a button: a framed row with its word in the middle, or one of the small ones at the end of a row. */
+const isFace = (p: Record<string, unknown>) => p.borderStyle !== undefined && p.flexDirection === 'row' && (p.justifyContent === 'center' || (p.paddingY === undefined && p.paddingX === 'sm'))
+
+/** The same elements, as a terminal can draw them. */
+export function terminalUi(ui: any): any {
+  const Box = (p: Record<string, unknown>) => {
+    if (!isFace(p)) return ui.Box(p)
+    const { borderStyle: _s, borderColor: _c, paddingY: _y, ...rest } = p
+    return ui.Box({ ...rest, paddingX: 1 })
+  }
+  return { Box, Text: ui.Text, Button: ui.Button, Input: ui.Input, Select: ui.Select, isTerminal: true }
+}
+
+const whole = (n: number, most: number) => Math.max(0, Math.min(most, Math.round(n)))
+/** A bar of `width` cells. What is begun shows at least one cell, and only what is over fills it. */
+export function bar(share: number, width: number): { on: string; off: string } {
+  const w = Math.max(4, Math.floor(width))
+  const n = share <= 0 ? 0 : share >= 1 ? w : Math.max(1, Math.min(w - 1, whole(share * w, w)))
+  return { on: '━'.repeat(n), off: '─'.repeat(w - n) }
+}
+type Kit = { Box: any; T: (text: string, p?: Record<string, unknown>) => any; c: Record<string, string>; look: Look }
+const line = (Box: any, children: any[], p: Record<string, unknown> = {}) => Box({ flexDirection: 'row', ...p, children: children.filter(Boolean) })
+const fixed = (Box: any, x: any) => Box({ flexShrink: 0, children: [x] })
+
+/** The same with the session's light standing where its work stands, and the finish at its end. */
+export function laneOf(share: number, color: string, width: number, { Box, T, c }: Pick<Kit, 'Box' | 'T' | 'c'>): any {
+  const { on, off } = bar(share, width - 4)
+  return fixed(Box, line(Box, [on !== '' && T(on, { color }), T('◉', { color, weight: 'bold' }), off !== '' && T(off, { color: c.line }), T(' ┤ ', { color: c.soft })]))
+}
+export function barOf(share: number, color: string, width: number, { Box, T, c }: Pick<Kit, 'Box' | 'T' | 'c'>): any {
+  const { on, off } = bar(share, width)
+  return fixed(Box, line(Box, [on !== '' && T(on, { color }), off !== '' && T(off, { color: c.line })]))
+}
+/** One cell a step while they fit, and always within `width`: done, under way, open. */
+export function stepBar(marks: Mark[], color: string, width: number, { Box, T, c }: Pick<Kit, 'Box' | 'T' | 'c'>): any {
+  const most = Math.max(4, Math.floor(width))
+  const cells = cellsOf(marks, most)
+  const each = Math.max(1, Math.min(6, Math.floor(most / Math.max(1, cells.length))))
+  const runs: { text: string; tone: string }[] = []
+  for (const x of cells) {
+    const tone = x.isNow ? c.text! : x.done >= 0.5 ? color : c.line!
+    const text = (x.isNow ? '◆' : x.done >= 0.5 ? '━' : '─').padEnd(each, x.isNow || x.done < 0.5 ? '─' : '━')
+    const last = runs[runs.length - 1]
+    if (last && last.tone === tone) last.text += text
+    else runs.push({ text, tone })
+  }
+  return fixed(Box, line(Box, runs.map(r => T(r.text, { color: r.tone }))))
+}
+
+/** Who finishes when, in characters: two rows a session, and one where there is room. */
+export function termRace(list: Runner[], columns: number, now: number, { Box, T, c, look }: Kit): any {
+  if (list.length < 2) return undefined
+  const isMoving = (r: Runner) => r.mood === 'work' || r.mood === 'plain'
+  const lanes = [...list].sort((x, y) => Number(isMoving(y)) - Number(isMoving(x)) || x.time.total - y.time.total)
+  const room = columns - 8, name = Math.max(10, Math.min(34, Math.floor(room * 0.34)))
+  const isLow = room >= 60
+  const grow = (x: any) => Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [x] })
+  const lane = (r: Runner) => {
+    const s = SPIRITS[r.kind % SPIRITS.length]!
+    const color = r.mood === 'ask' ? TONE.ask : r.mood === 'hold' ? TONE.hold : look === 'dark' ? s.b : s.c
+    const at = clock(now + r.time.total)
+    const when = r.mood === 'ask' ? 'needs you' : r.mood === 'hold' ? 'paused' : r.time.total <= 0 ? 'finishing' : r.time.isHeld ? `after ${at}` : at
+    const title = T(r.title, { color: c.text, weight: 'semibold', wrap: 'truncate-end' })
+    const end = fixed(Box, T(when.padStart(11), { color: r.mood === 'ask' ? c.ask : r.mood === 'hold' ? c.hold : c.text, weight: 'bold' }))
+    const pct = fixed(Box, T(inWords(r.pct).padStart(4), { color: c.text }))
+    if (isLow) return line(Box, [Box({ width: name, flexShrink: 0, children: [title] }), laneOf(r.pct, color, room - name - 20, { Box, T, c }), pct, end], { key: `lane-${r.id}`, columnGap: 1 })
+    return Box({ key: `lane-${r.id}`, flexDirection: 'column', children: [
+      line(Box, [grow(title), end], { columnGap: 1 }),
+      line(Box, [laneOf(r.pct, color, room - 5, { Box, T, c }), pct], { columnGap: 1 }),
+      r.shown > 0 && isMoving(r) && T(`${left(r.shown)} left`, { color: c.soft }),
+    ].filter(Boolean) })
+  }
+  return Box({ key: 'race', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 1, children: [T('Who finishes when', { weight: 'bold', color: c.text }), ...lanes.map(lane)] })
+}
+
+// ---------- the spirits, in half cells ----------
+
+// Nine by six points each: light, middle and dark of its own colour, and its eyes. Two points stand in one cell.
+const SPRITES = [
+  '....a....|...aab...|..aabbb..|.abkbkbb.|.abbbbbc.|..bbbcc..',
+  '..a...b..|.aaa.bbb.|.aabbbbb.|..bkbkb..|.bbbbbbc.|.bb.b.cc.',
+  '.....cc..|...ccc...|.aabbbb..|abkbbkbb.|abbbbbbc.|.bbbbcc..',
+  '...a.....|..aab..a.|..abbbab.|.abkbkbb.|.bbbbbbc.|..bbccc..',
+  '.a.....b.|.ab...bb.|.aabbbbb.|.abkbkbb.|.bbbbbbc.|.b.bb.cc.',
+  '.........|..aabb...|.aabbbbb.|abkbbkbb.|bbbbbbbcc|bb.bbb.cc',
+  '....a....|...aab...|..aabbb..|.abkbkbc.|..bbbcc..|....c....',
+  '.a.....c.|..aabbb..|.aabbbbb.|.abkbkbb.|.bbbbbbc.|..bbccc..',
+].map(s => s.split('|'))
+export const SPRITE = 9
+/** A session's own spirit, three rows high. It sleeps with its eyes shut while it is paused, and dims when it is over. */
+export function sprite(kind: number, mood: Mood, { Box, T }: Pick<Kit, 'Box' | 'T'>): any {
+  const k = kind % SPRITES.length, s = SPIRITS[k]!, map = SPRITES[k]!
+  const isOff = mood === 'rest' || mood === 'done'
+  const tone = (x: string | undefined): string | undefined => x === undefined || x === '.' ? undefined : x === 'k' ? (mood === 'hold' ? s.c : s.ink) : isOff ? s.c : x === 'a' ? s.a : x === 'b' ? s.b : s.c
+  const rows = [0, 2, 4].map(y => {
+    const runs: { text: string; color?: string; back?: string }[] = []
+    for (let x = 0; x < SPRITE; x++) {
+      const up = tone(map[y]![x]), low = tone(map[y + 1]![x])
+      const cell = up && low ? { text: '▀', color: up, back: low } : up ? { text: '▀', color: up, back: undefined } : low ? { text: '▄', color: low, back: undefined } : { text: ' ', color: undefined, back: undefined }
+      const last = runs[runs.length - 1]
+      if (last && last.color === cell.color && last.back === cell.back) last.text += cell.text
+      else runs.push(cell)
+    }
+    return line(Box, runs.map(r => T(r.text, { ...(r.color ? { color: r.color } : {}), ...(r.back ? { backgroundColor: r.back } : {}) })))
+  })
+  return Box({ flexDirection: 'column', flexShrink: 0, width: SPRITE, children: rows })
+}
+/** What is left of a session, in plain words: how many steps, and the next ones by name. */
+export function aheadOf(steps: { text: string; status: string }[], added = 0): string {
+  const todo = steps.filter(s => s.status === 'todo'), n = todo.length + added
+  if (steps.length + added === 0) return ''
+  if (n === 0) return steps.some(s => s.status === 'now') ? 'Left: only this step' : 'Nothing left'
+  const at = steps.findIndex(s => s.status === 'now'), next = [...todo.filter(s => steps.indexOf(s) > at), ...todo.filter(s => steps.indexOf(s) < at)]
+  return `Left: ${n} ${n === 1 ? 'step' : 'steps'}${next[0] ? ` · next: ${next[0].text}` : ''}${next[1] ? ` · then: ${next[1].text}` : ''}`
+}
+/** What stands before the word on a button. */
+export const SIGN: Record<string, string> = { pause: '║', run: '►', hand: '→', box: '▪', off: '×' }

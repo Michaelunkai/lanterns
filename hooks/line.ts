@@ -1,6 +1,7 @@
 // The queue: how many sessions run at once, and in what order. One record in a file of its own says who runs
 // and who waits (linefile.ts says why not in the store). It is changed only by compare-and-set, so no two sessions can take the same place. A session
 // without a place is held at its own door, before its first request, and costs nothing until its turn.
+import { take } from './store'
 import type { Beat } from './beat'
 import { decide, leftWork, openOf, type Facts } from './going'
 import { look, put as write, signOf, signPath, soon, type Look, type Sign } from './linefile'
@@ -457,7 +458,7 @@ async function lookAt($: any, d: Desk, p: Place, now: number) {
   const own = f.is === 'known' && f.value?.v === 1 ? f.value : undefined
   if (own && !own.ended && now - own.at <= SILENT) return void d.k.missing.delete(p.id)
   // Its own file is silent or was never written: the record in the store may know more, if it answers.
-  const held = await soon($, $.store.get('s:' + p.id) as Promise<Beat | undefined>, 2000)
+  const held = await soon($, take($, 's:' + p.id) as Promise<Beat | undefined>, 2000)
   const s = held?.v
   const b: Sign | undefined = own && s ? (own.at >= s.at ? own : s) : own ?? s
   if (!b) {

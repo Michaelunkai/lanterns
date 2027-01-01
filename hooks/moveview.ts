@@ -51,7 +51,7 @@ export function topRow(k: Kit, m: Moves, list: { b: Beat; mood: Mood }[], hidden
     m.box === 'start' && boxed(k, [
       T('Start a new session', { size: 'footnote', weight: 'semibold', color: c.text }),
       field(k, `mv-new-${m.n}`, 'What should it do?', 'Prepare', text => act({ do: 'start', text }), { rows: 3 }),
-      T('The app starts a session only from a message you send. This puts your task into the message box of this session, and you press Enter there.', { size: 'caption', color: c.faint }),
+      T(k.ui.isTerminal ? 'It opens in a new terminal tab, in this folder, and begins at once.' : 'The app starts a session only from a message you send. This puts your task into the message box of this session, and you press Enter there.', { size: 'caption', color: c.faint }),
       m.saved.length > 0 && row([T('From a handoff of:', { size: 'caption' }), ...m.saved.map((name, i) => pill(`mv-saved-${i}`, name.slice(0, 40), () => act({ do: 'saved', text: name })))], wrap),
       field(k, `mv-name-${m.n}`, 'Or the name of a saved handoff', 'Prepare', text => act({ do: 'saved', text })),
     ], 'mv-box-start'),
@@ -99,7 +99,7 @@ export function moreBox(k: Kit, m: Moves, b: Beat, ids: string[], act: Act): any
       ids.length > 1 && pill(`mv-up-${b.id}`, 'Move up', () => act({ do: 'shift', b, by: -1, ids })), ids.length > 1 && pill(`mv-down-${b.id}`, 'Move down', () => act({ do: 'shift', b, by: 1, ids })),
     ], wrap),
     field(k, `mv-name-${b.id}-${m.n}`, `New name for "${b.title.slice(0, 50)}"`, 'Rename', text => act({ do: 'rename', b, text })),
-    field(k, `mv-section-${b.id}-${m.n}`, "Put it under a section of the app's sidebar", 'Move', text => act({ do: 'section', b, text })),
+    !b.term && field(k, `mv-section-${b.id}-${m.n}`, "Put it under a section of the app's sidebar", 'Move', text => act({ do: 'section', b, text })),
     T('A stopped reply and a handoff cannot be undone. Everything else here has Undo for a minute. The app may ask you before it renames, pins or moves a session.', { size: 'caption', color: c.faint }),
   ], `mv-box-${b.id}`)
 }
