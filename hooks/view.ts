@@ -12,6 +12,7 @@ import type { Line, LinePress } from './line'
 import { lineBox, waitWords } from './lineview'
 import { sumLine } from './ledger'
 import { percentOf } from './percent'
+import { quickBox } from './quick'
 import { race } from './race'
 import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
@@ -1018,6 +1019,23 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     ]),
     row([Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T('Copies which parts have worked on this computer, with no names or chat text.', { size: 'caption', color: c.faint })] }), Box({ flexShrink: 0, children: [pill('check', 'Copy check', acts.check)] })]),
   ]
+  // ---- send to one session ----
+  /** Opens its card and brings it into view, out of whatever hides it: a folded group, the search, the choice of cards. */
+  const showCard = (b: Beat) => {
+    const root = roots.get(b.id), top = seen.find(s => s.b.id === (root ?? b.id))
+    if (top && isMany) acts.fold('g:' + spots.get(spotId(top))!.group, true)
+    if (root) acts.fold('k:' + root, true)
+    if (top && !isFound(top)) acts.unfind()
+    if (top && !placed.cards.includes(top)) acts.move({ do: 'show', show: 'every' })
+    if (!nav.cards.has(b.id)) acts.toggle(b.id)
+    acts.show('box-' + b.id)
+  }
+  const quick = quickBox(
+    { Box, Button, Input, T, row, col, pill, c, ink: m.look === 'dark' ? '#2B1A00' : '#FFFFFF' }, nav,
+    everyone.map(s => { const w = whereOf(s.b.steps, addedOf(s.b, s.due, s.time).length); return { b: s.b, mood: s.mood, color: tint(s.kind, m.look), step: w.n, of: w.of } }),
+    m.self, m.now, columns, m.unsaved,
+    { choose: acts.choose, send: (b, spot, text) => { acts.sent(spot, m.now); acts.add(b, text) }, card: showCard, open: b => (b.id !== m.self && m.canOpen ? () => acts.jump(b) : undefined) },
+  )
   // Each part has a name that stays. So a note that comes or goes moves nothing but itself, and the app keeps your place in the panel.
   return Box({
     flexDirection: 'column', backgroundColor: c.page, paddingX: isNarrow ? 'sm' : 'md', paddingY: 'md', rowGap: 'sm',
@@ -1025,6 +1043,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       sec('demo', [m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' })]),
       sec('news', [m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] })]),
       sec('top', [top, total, spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
+      sec('quick', [quick]),
       sec('said', [said]),
       sec('lost', [lost]),
       sec('race', [sky]),
