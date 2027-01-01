@@ -15,6 +15,22 @@ export function fresher(held: Beat[], files: Beat[], now: number): Beat[] {
   return [...out, ...[...by.values()].filter(b => now - b.at < 75_000)]
 }
 
+/**
+ * A reading of all records, against the one held. A record that is missing from it, or older than the one held, is a
+ * read that met a write, a refused store or a folder that gave no list: what is held stands while it shows life. One
+ * whose id in the app another record now has was taken over by that one.
+ */
+export function heldOn(held: Beat[], got: Beat[], now: number): Beat[] {
+  const live = new Map(held.filter(b => now - b.at <= 75_000).map(b => [b.id, b]))
+  const out = got.map(b => {
+    const h = live.get(b.id)
+    live.delete(b.id)
+    return h && h.at > b.at ? h : b
+  })
+  const lids = new Set(out.map(b => b.lid).filter(Boolean))
+  return [...out, ...[...live.values()].filter(b => !b.lid || !lids.has(b.lid))]
+}
+
 /** Demands as the store has them, with what your last presses made of some of them. Undefined: taken off. */
 export function overlaid(stored: Map<string, Demand[]>, pressed: Map<string, Demand | undefined>): Map<string, Demand[]> {
   if (pressed.size === 0) return stored

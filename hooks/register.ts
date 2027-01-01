@@ -7,7 +7,8 @@
 import type { Register } from 'claude-code'
 import { copied, filedBeats, filesUnder, isPoked, poke } from './beatfile'
 import { drop, isInTerminal, jam, keysIn, put, putOwn, take } from './store'
-import { fresher, overlaid } from './fresh'
+import { isWritten } from './beatfile'
+import { fresher, heldOn, overlaid } from './fresh'
 import { reading, working, type Act, type Beat } from './beat'
 import { leftOf, nextList, shifted, startReply, withDemands, withJob, type Due, floored } from './due'
 import { again, byAge, demandText, fileSteps, FINE_ALL, ruleSteps, firstFigure, longStep, isDue, isKept, isKey, isOpenDemand, isReady, keyOf, markOf, MOST, planIn, planRequest, timePlan, type Demand } from './demand'
@@ -340,7 +341,8 @@ let keptText = ''
 /** Whether a newer copy has taken over. From then on this one changes no record but the demands it was sending. */
 async function isOld($: any): Promise<boolean> {
   if (isRetired) return true
-  const held = (await take($, 'v:' + me!.id)) as Live | undefined
+  // A store that refuses or does not answer must not stop this session's sign of life.
+  const held = (await soon($, take($, 'v:' + me!.id).catch(() => undefined), 800))?.v as Live | undefined
   if (held && held.proc === proc && loadedAt > 0 && held.run !== RUN) isRetired = true
   return isRetired
 }
@@ -2860,15 +2862,17 @@ async function readAll($: any): Promise<void> {
     if (now - wokeAt < 90_000 && b.at > wokeAt - slept - STALE && b.at < wokeAt) b.at = now
     // No sign of life and no session in the app behind it: nothing can run or resume it. Its record goes, paused or
     // not, with its order, so no card, no count and no place in the queue is left of it.
-    if (isDead(b, now, me?.id ?? '')) { await drop($, keys[i]); await drop($, 'p:' + b.id); await drop($, 'c:' + b.id); continue }
+    if (isDead(b, now, me?.id ?? '') && !(await isWritten($, keys[i]!, 2 * STALE))) { await drop($, keys[i]); await drop($, 'p:' + b.id); await drop($, 'c:' + b.id); continue }
     // A run inside a living session is that session's, and is not listed.
     if (b.id !== me?.id && isUnder(b, all.filter((x): x is Beat => x?.v === 1), now)) continue
     // One that is over leaves its record for two hours, any other for a day: a smaller store is written faster by all.
     if (now - b.at > (b.state === 'done' || (b.state === 'rest' && !b.isCut && !b.isMid) ? 2 * HOUR : KEEP) && !b.hold) await drop($, keys[i])
     else out.push(b)
   }
-  beats = out
-  allBeats = out
+  // Never this session's own: that one is in hand.
+  beats = heldOn(beats.filter(b => b.id !== me?.id), out, now)
+  allBeats = beats
+  out.splice(0, out.length, ...beats)
   runs = []
   for (const k of ((await keysIn($)) as string[]).filter(k => k.startsWith('u:'))) {
     const r = (await take($, k)) as Run | undefined
@@ -2962,11 +2966,20 @@ async function readApp($: any) {
     const now = await $.clock.now()
     lastAnswer = got ? `${got.length} open` : text.slice(0, 80)
     if (!got) return
+    // A session at work that has no record here is on the panel only through this list: one that is left out of it
+    // is asked about by itself before its card goes.
+    for (const r of rows ?? []) {
+      if (!isAtWork(r) || got.some(x => x.lid === r.lid) || beats.some(b => b.lid === r.lid) || now - rowsAt > 60_000) continue
+      const said = await askApp($, 'get_session', { session_id: r.lid })
+      const one = verdictOf(said) === 'open' ? rowsOf('[' + said.slice(said.indexOf('{'), said.lastIndexOf('}') + 1) + ']')?.[0] : undefined
+      if (one) got.push(one)
+    }
     rows = got
     rowsAt = now
     for (const r of got) notePin(moves, r.lid, r.isPinned, now)
     for (const r of got) {
-      verdicts.delete(r.lid)
+      // In the list: open. Asked again the moment it is left out.
+      verdicts.set(r.lid, { word: 'open', at: 0 })
       if (r.isRunning || r.state === 'working' || r.state === 'needs_input') {
         idle.delete(r.lid)
         if (!busy.has(r.lid)) busy.set(r.lid, now)
@@ -2978,7 +2991,7 @@ async function readApp($: any) {
     for (const lid of roster(world(now)).ask) {
       if ((reviving.get(lid) ?? 0) > now) continue
       const old = verdicts.get(lid)
-      if (old && old.word !== 'unknown' && now - old.at < 60_000) continue
+      if (old && old.word !== 'unknown' && now - old.at < (old.word === 'open' ? 8000 : 60_000)) continue
       const word = verdictOf(await appCall($, { tool: APP + 'get_session', session_id: lid }).then((r: any) => String(r?.deny ?? textOf(r)), (err: unknown) => String(err)))
       verdicts.set(lid, { word, at: now })
       if (word === 'gone') await forget($, lid)
@@ -3161,9 +3174,10 @@ async function adopt($: any) {
     if (turnId === undefined && !me.go?.end) reopened(keeper, old, me, await $.clock.now())
     await bringOver($, old.id, me.id, me.lid, me.title)
     await moveCrew($, crew, old.id, me.id).catch((err: unknown) => log($, 'agents: ' + String(err)))
+    // The new record first: no panel finds neither.
+    await save($)
     await drop($, 'p:' + old.id)
     await drop($, k)
-    await save($)
   }
 }
 
