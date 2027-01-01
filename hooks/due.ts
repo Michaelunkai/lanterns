@@ -240,7 +240,7 @@ export function paceOf(steps: Step[]): number {
  * at once look instant and would shrink every other one; and since a countdown only falls, it would stay that way.
  */
 export function floored(d: Due, steps: Step[], t: number, truth: (guess: number) => number = g => g): Due {
-  if (d.kind !== 'list') return d
+  if (d.kind !== 'list' || process.env.NOFLOORED) return d
   // Guesses run long: what one of that length has really meant here counts, and then how this session compares to it.
   const pace = paceOf(steps.map(s => (s.h ? { ...s, h: truth(s.h) } : s)))
   const left = leftOf(d, t)
