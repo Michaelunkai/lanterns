@@ -271,10 +271,10 @@ export class World {
     p.asks = async (tool: string, args: any, suggestions?: any[]) => {
       const uid = 'ask' + ++n
       const r = await fire('tool.call', { tool, tool_use_id: uid, ...args }, async () => {
-        await fire('tool.check', { tool, input: args, tool_use_id: uid }, async () => ({ decision: 'ask' }))
+        await fire('tool.check', { tool, input: args, tool_use_id: uid, approver: 'host' }, async () => ({ decision: 'ask' }))
         const app = new Promise<any>(done => { p.inApp = (behavior: string, more: any = {}) => done({ by: 'app', behavior, ...more }) })
-        const hook = fire('classic.PermissionRequest', { tool_name: tool, tool_input: args, permission_suggestions: suggestions }, async () => ({})).then((x: any) => (x?.decision && !w.isStubborn ? { by: 'panel', ...x.decision } : new Promise(() => 0)))
-        const d: any = await Promise.race([app, hook])
+        const hook = fire('classic.PermissionRequest', { tool_name: tool, tool_input: args, permission_suggestions: suggestions }, async () => (p.hookSays ? { decision: p.hookSays } : {})).then((x: any) => (x?.decision && !w.isStubborn ? { by: 'panel', ...x.decision } : new Promise(() => 0)))
+        const d: any = p.hookSays ?? await Promise.race([app, hook])
         p.decided.push(d)
         if (d.behavior !== 'allow') return { deny: d.message ?? 'no' }
         return fire('tool.run', { tool, tool_use_id: uid, ...args, ...(d.updatedInput ?? {}) }, async () => ({ result: 'ok' }))

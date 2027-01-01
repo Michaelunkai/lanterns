@@ -127,7 +127,7 @@ const SUPERSEDED = 'a later start has taken over'
 type Live = {
   /** The process it ran in, by a mark in that process's own environment. */
   proc: string; run: string; turnId?: string; commandTurn?: string; isLet: boolean; isShown: boolean; isSummed: boolean; open: string; /** All open cards; `open` is one of them. */ opens?: string[]; carry: string; handingAt: number
-  jobs: [string, Job][]; theirs?: string[]; helpers: string[]; waits: string[]; counted: number[]; takenIn: [string, string | null][]; unsaved: typeof unsaved
+  jobs: [string, Job][]; theirs?: string[]; helpers: string[]; waits: string[]; waiters?: [string, { why: string; by: string }][]; uses?: [string, { tool: string; text: string }][]; counted: number[]; takenIn: [string, string | null][]; unsaved: typeof unsaved
   /** What you had opened: More on a card, and a box above them. */
   boxes?: { more: string; box: typeof moves.box }
 }
@@ -330,7 +330,7 @@ async function keep($: any) {
   if (isRetired || !me || loadedAt === 0) return
   const live: Live = {
     proc, run: RUN, turnId, commandTurn, isLet, isShown, isSummed, open, opens: [...nav.cards], carry, handingAt,
-    jobs: [...jobs], theirs: [...theirs].slice(-100), helpers: [...helpers], waits: [...waits], counted: [...counted], takenIn: [...takenIn].slice(-40).map(([id, t]) => [id, t ?? null]), unsaved, boxes: { more: moves.more, box: moves.box },
+    jobs: [...jobs], theirs: [...theirs].slice(-100), helpers: [...helpers], waits: [...waits], waiters: [...waiters], uses: [...uses], counted: [...counted], takenIn: [...takenIn].slice(-40).map(([id, t]) => [id, t ?? null]), unsaved, boxes: { more: moves.more, box: moves.box },
   }
   // Written only when it has changed: every write rewrites the whole store, which all sessions share.
   const text = JSON.stringify(live)
@@ -355,24 +355,21 @@ function clockOff(now: number) {
   me.ms += Math.max(0, now - me.since)
   me.since = undefined
 }
-/** A permission check is often answered by the app itself within seconds: it counts as waiting for you only once it really waits. */
-const pendingAsks = new Map<string, string>()
-/** The waits that a permission check began: the only ones a new request to the model proves over. */
-const permits = new Set<string>()
-function waitSoon($: any, id: string, why: string, tool = '', input: unknown = undefined) {
-  pendingAsks.set(id, why)
-  permits.add(id)
-  uses.set(id, { tool, text: sameText(input) })
-  $.clock.after(8000, () => {
-    const w = pendingAsks.get(id)
-    if (w === undefined) return
-    pendingAsks.delete(id)
-    void wait($, id, w, tool, input).catch((err: unknown) => log($, String(err)))
-  })
+/** Calls under way, of this session ('') and of its helpers: which one a permission question is about. */
+const calls = new Map<string, { tool: string; text: string; by: string }>()
+/** What each wait wants, and who waits. */
+const waiters = new Map<string, { why: string; by: string }>()
+/** A permission question was heard since the last request to the model: a notice about one says nothing new. */
+let heardAsk = false
+const lastWhy = () => waiters.get([...waits].pop() ?? '')?.why
+/** Takes off the waits of those who can no longer be waiting. Their cards are for the caller to settle. */
+function dropAsks(which: (by: string, id: string) => boolean) {
+  for (const id of [...waits]) if (which(waiters.get(id)?.by ?? '', id)) { waits.delete(id); waiters.delete(id); uses.delete(id) }
 }
-async function wait($: any, id: string, why: string, tool = '', input: unknown = undefined) {
+async function wait($: any, id: string, why: string, tool = '', input: unknown = undefined, by = '') {
   if (!me || isHeld) return
   waits.add(id)
+  waiters.set(id, { why, by })
   if (!uses.has(id)) uses.set(id, { tool, text: sameText(input) })
   clockOff(await $.clock.now())
   me.state = 'ask'
@@ -380,9 +377,11 @@ async function wait($: any, id: string, why: string, tool = '', input: unknown =
   await save($)
 }
 async function go($: any, id: string) {
-  pendingAsks.delete(id)
+  waiters.delete(id)
   if (uses.delete(id)) await settleNeeds($, n => n.use === id)
-  if (!me || !waits.delete(id) || waits.size > 0 || isHeld) return
+  if (!me || !waits.delete(id) || isHeld) return
+  // Another one still waits: the card says what that one wants.
+  if (waits.size > 0) { me.ask = lastWhy() ?? me.ask; return void (await save($)) }
   const now = await $.clock.now()
   me.state = 'work'
   me.ask = undefined
@@ -988,6 +987,7 @@ async function closeUnseen($: any, now: number) {
   turnId = undefined
   clockOff(now)
   waits.clear()
+  waiters.clear()
   helpers.clear()
   me.helpers = 0
   me.doing = undefined
@@ -3596,6 +3596,8 @@ async function begin($: any, g: number) {
       tasksDir = live.jobs.map(([, j]) => j.file?.replace(/[^\\/]+$/, '')).find(x => x) ?? ''
       for (const h of live.helpers) helpers.add(h)
       for (const w of live.waits) waits.add(w)
+      for (const [k, v] of live.waiters ?? []) waiters.set(k, v)
+      for (const [k, v] of live.uses ?? []) uses.set(k, v)
       for (const [d, t] of live.takenIn) takenIn.set(d, t ?? undefined)
     }
     await bringOver($, id, id, old!.lid, old!.title)
@@ -3615,6 +3617,8 @@ async function begin($: any, g: number) {
     const on = await $.session.model().catch(() => undefined)
     if (me.model === undefined && parseable(on)) me.model = on
   }
+  // Loaded again while something waits for you: it still does.
+  if (waits.size > 0 && turnId !== undefined && !me.hold) { me.state = 'ask'; me.ask = lastWhy() ?? me.ask }
   // A run started from inside another session (its command ran `claude -p`, or a plugin's helper did) carries that
   // session's mark in its environment. It is part of that session: it gets no card and is never paused or sent on.
   const host = String((await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => '')) ?? '')
@@ -3965,9 +3969,9 @@ export const register: Register = (on: any) => {
     if (me) {
       me.isCut = undefined
       carry = ''
-      waits.clear()
-      me.state = 'work'
-      me.ask = undefined
+      dropAsks(by => by === '')
+      me.state = waits.size > 0 ? 'ask' : 'work'
+      me.ask = lastWhy()
       me.doing = undefined
       me.moved = now
       clockOff(now)
@@ -4006,6 +4010,7 @@ export const register: Register = (on: any) => {
     care($)
     await setUp($)
     if (!isIdle(keeper, e.turnId) && (nudge?.turnId === undefined || nudge.turnId !== e.turnId)) await enter($, deskOf($)).catch((err: unknown) => log($, 'queue: ' + String(err)))
+    if (me && e.agentId !== undefined) for (const id of [...waits]) if (waiters.get(id)?.by === e.agentId) await go($, id)
     // The door: a paused session sends no request to the model, its helpers' included.
     if ((isHeld && !isLet) || isCutAgent(crew, e.agentId) || isIdle(keeper, e.turnId) || (nudge?.turnId !== undefined && nudge.turnId === e.turnId)) {
       yield { kind: 'stop', stopReason: 'end_turn', usage: null }
@@ -4019,16 +4024,17 @@ export const register: Register = (on: any) => {
         turnId = e.turnId
         // A request to the model can only go out once every tool call has its answer: nothing asks for permission any more,
         // also where a hook refused the tool and nothing ever said that the question was over.
-        pendingAsks.clear()
-        if (permits.size > 0) {
-          for (const id of permits) { waits.delete(id); uses.delete(id) }
-          permits.clear()
-          await settleNeeds($, n => n.kind === 'permit').catch(() => undefined)
+        heardAsk = false
+        const over = [...waits].filter(id => id !== 'form' && id !== 'note' && (waiters.get(id)?.by ?? '') === '')
+        if (over.length > 0) {
+          dropAsks((_by, id) => over.includes(id))
+          await settleNeeds($, n => n.use !== undefined && over.includes(n.use)).catch(() => undefined)
           if (waits.size === 0 && me.state === 'ask' && !isHeld) { me.ask = undefined; me.state = 'work'; clockOn(me.moved) }
         }
         // A step means that no question is open any more, whoever saw its answer.
         if ((me.isCut || isTakenOver) && me.state !== 'work' && !me.handoff) {
           waits.clear()
+          waiters.clear()
           me.ask = undefined
           me.isCut = undefined
           me.state = 'work'
@@ -4113,13 +4119,6 @@ export const register: Register = (on: any) => {
     return next(e)
   })
 
-  // A permission question: the clock stops from the question until the tool runs or is refused.
-  on('tool.check', async ($: any, e: any, next: any) => {
-    const r = await next(e)
-    // A question or a plan has said what it wants already, in its own words.
-    if (r?.decision === 'ask' && e.approver !== 'host' && isSessionCall(e) && !HUMAN.has(e.tool)) try { waitSoon($, e.tool_use_id, `Asks permission: ${doing(e.tool, e.input ?? {})}`, e.tool, e.input) } catch { /* replaced in the middle */ }
-    return r
-  })
   on('tool.run', async ($: any, e: any, next: any) => {
     if (isSessionCall(e)) await setUp($)
     if (isHeld && !isLet && isSessionCall(e)) return { deny: 'Paused by the user.' }
@@ -4139,7 +4138,8 @@ export const register: Register = (on: any) => {
     if (no !== undefined) return { deny: no }
     if (!isMain) heardFrom(crew, e, await $.clock.now())
     if (isMain) await seen($, e)
-    if (HUMAN.has(e.tool)) await wait($, id, e.tool === 'ExitPlanMode' ? 'Has a plan for you to approve' : `Asks: ${String(e.questions?.[0]?.question ?? 'a question')}`, e.tool, e)
+    calls.set(id, { tool: e.tool, text: sameText(e), by: String(e.agentId ?? '') })
+    if (HUMAN.has(e.tool)) await wait($, id, e.tool === 'ExitPlanMode' ? 'Has a plan for you to approve' : `Asks: ${String(e.questions?.[0]?.question ?? 'a question')}`, e.tool, e, String(e.agentId ?? ''))
     else if (isMain && !isPlanTool(e.tool)) {
       const now = await $.clock.now()
       me.doing = { what: doing(e.tool, e), since: now }
@@ -4222,8 +4222,11 @@ export const register: Register = (on: any) => {
       return r
     } finally {
       try {
+        calls.delete(id)
         if (act) act.ms = (await $.clock.now()) - began
         await go($, id)
+        // What only a notice told of is over once no call is left that it could be about.
+        if (calls.size === 0) for (const w of ['note', 'form']) if (waits.has(w)) await go($, w)
         if (isMain) await ownFile($).catch(() => undefined)
         me.moved = await $.clock.now()
         dirty = true
@@ -4298,6 +4301,7 @@ export const register: Register = (on: any) => {
     await setUp($)
     if (main(e) && isTakenOver) await lookAgain($)
     if (!main(e)) {
+      for (const id of [...waits]) if (waiters.get(id)?.by === e.agentId) await go($, id)
       helpers.delete(e.agentId)
       if (me) me.helpers = helpers.size
       dirty = true
@@ -4331,12 +4335,14 @@ export const register: Register = (on: any) => {
     if (me && isHeld) {
       me.moved = await $.clock.now()
       waits.clear()
+      waiters.clear()
       dirty = true
       return next(e)
     }
     if (me) {
       const now = await $.clock.now()
-      waits.clear()
+      // A helper that goes on in the background may still wait for you; a Stop ends that too.
+      dropAsks(by => by === '' || e.isAborted === true)
       clockOff(now)
       me.moved = now
       me.doing = undefined
@@ -4367,8 +4373,9 @@ export const register: Register = (on: any) => {
       }
       // The next message has a clock of its own: saving, limits and the queue's ticks do not hold it back.
       $.clock.after(PAUSE + 20, () => void sendOn($, seatOf($)).catch((err: unknown) => log($, 'going on: ' + String(err))))
-      await settleNeeds($, () => true)
-      uses.clear()
+      await settleNeeds($, n => n.use === undefined || !waits.has(n.use))
+      for (const k of [...uses.keys()]) if (!waits.has(k)) uses.delete(k)
+      if (waits.size > 0) { me.state = 'ask'; me.ask = lastWhy() ?? me.ask }
       if (isAsk) await put($, needKey(me.id + '-reply'), { v: 1, id: me.id + '-reply', sid: me.id, kind: 'reply', tool: '', head: 'Asks you', body: held ?? closingOf(String(e.answer ?? '')), at: now } satisfies Need)
       // The reply is over, but the list is not: a background job is the step under way, so the clock runs on with it.
       const isAway = me.state === 'rest' && jobs.size > 0 && me.steps.some(isOpen)
@@ -4407,26 +4414,34 @@ export const register: Register = (on: any) => {
     await setUp($)
     const r = await next(e)
     if (r?.decision || !me || (isHeld && !isLet)) return r
+    heardAsk = true
+    const now = await $.clock.now()
+    const text = sameText(e.tool_input), by = String(e.agent_id ?? '')
+    // Which call it is about: the same tool of the same asker, with the same words first, one not yet waiting first.
+    const open = [...calls].filter(([, c]) => c.tool === e.tool_name && c.by === by).reverse()
+    const same = open.filter(([, c]) => c.text === text)
+    const use = (same.find(([id]) => !waits.has(id)) ?? same[0] ?? open[0])?.[0] ?? [...uses].reverse().find(([, u]) => u.tool === e.tool_name && u.text === text)?.[0]
+    const held = use ?? `perm-${now}-${++needCount}`
+    // The session says at once that it waits, and for what, also where no card can be pressed.
+    if (!waits.has(held)) await wait($, held, `Asks permission: ${doing(e.tool_name, e.tool_input ?? {})}`, e.tool_name, e.tool_input, by)
     // On your phone, or in a run without a card, nobody can press here: the app's own question shows at once.
     if (isRemote || isAside || me.under !== undefined) return r
-    const now = await $.clock.now()
-    const text = sameText(e.tool_input)
-    const use = [...uses].reverse().find(([, u]) => u.tool === e.tool_name && u.text === text)?.[0] ?? [...uses].reverse().find(([, u]) => u.tool === e.tool_name)?.[0]
-    // The app really asks you now: the wait counts from this moment, not after the pause that filters out its own quick answers.
-    for (const [id, why] of [...pendingAsks]) if (use === undefined || id === use) { pendingAsks.delete(id); await wait($, id, why) }
     if (e.tool_name === QUESTION_TOOL) {
       const d = await heldFor($, use, e.tool_input, ASK_HERE, () => lull($, false)).catch((err: unknown) => { log($, 'question: ' + String(err)); return undefined })
       return d ? { ...(r ?? {}), decision: d } : r
     }
     const need = { ...needOf(e, me.id, `${me.id}-${now}-${++needCount}`, now), ...(use !== undefined ? { use } : {}) }
     const decision = await askHere($, need, e).catch((err: unknown) => { log($, 'ask: ' + String(err)); return undefined })
+    // Answered on the card, and no call of its own to see it run: the wait is over here.
+    if (decision && use === undefined) await go($, held)
     return decision ? { ...(r ?? {}), decision } : r
   })
   // Asks that only the app can answer are shown all the same.
   on('classic.Notification', async ($: any, e: any, next: any) => {
     await setUp($)
-    if (me && me.under === undefined && !isHeld && turnId !== undefined && e.notification_type === 'permission_prompt') $.clock.after(1500, () => void (async () => {
-      if (!me || isRetired || waits.size > 0 || turnId === undefined) return
+    if (me && me.under === undefined && !isHeld && turnId !== undefined && e.notification_type === 'permission_prompt' && !heardAsk) $.clock.after(1500, () => void (async () => {
+      // Said late about a question that is answered already, it must not call you back.
+      if (!me || isRetired || heardAsk || waits.size > 0 || turnId === undefined || calls.size === 0) return
       const at = await $.clock.now()
       await wait($, 'note', String(e.message))
       const id = `${me.id}-${at}-${++needCount}`
@@ -4436,13 +4451,15 @@ export const register: Register = (on: any) => {
   })
   on('classic.Elicitation', async ($: any, e: any, next: any) => {
     await setUp($)
-    if (me && !isHeld) {
+    const r = await next(e)
+    // One a hook has answered already asks nobody.
+    if (me && !isHeld && !r?.action) {
       const at = await $.clock.now()
       await wait($, 'form', `Asks: ${String(e.message)}`)
       const id = `${me.id}-${at}-${++needCount}`
       await put($, needKey(id), { v: 1, id, sid: me.id, kind: 'other', tool: '', head: `${String(e.mcp_server_name)} asks you`, body: String(e.message ?? ''), at, use: 'form' } satisfies Need)
     }
-    return next(e)
+    return r
   })
   on('classic.ElicitationResult', async ($: any, e: any, next: any) => {
     await go($, 'form')
