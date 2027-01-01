@@ -36,6 +36,8 @@ export type Beat = {
   hold?: Hold
   /** Your own /handoff command, run in this session from the panel. */
   handoff?: { at: number; state: 'waiting' | 'running' | 'done' | 'missing' | 'failed'; /** What its save's check found. */ sum?: Sum }
+  /** Just opened, with nothing asked of it yet: it has a card all the same. */
+  isNew?: boolean
   /** A turn was open when this was written. */
   isMid?: boolean
   /** How it goes on by itself until its steps are done. */

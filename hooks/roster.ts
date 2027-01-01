@@ -111,7 +111,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     const isGone = !isSelf && w.now - b.at > STALE
     const app = row !== undefined && isAtWork(row)
     // Where the app gave a list and this session is not in it, only the app's word on it counts.
-    const word: Verdict | 'asking' = isSelf || row ? 'open' : !w.rows || !b.lid ? 'unknown' : w.verdicts.get(b.lid) ?? 'asking'
+    const word: Verdict | 'asking' = isSelf || row || (b.isNew && !isGone && w.now - b.startedAt < 60_000) ? 'open' : !w.rows || !b.lid ? 'unknown' : w.verdicts.get(b.lid) ?? 'asking'
     const order = w.orders.get(b.id)
     const held = b.lid && b.ver === undefined ? w.holds.get(b.lid) : undefined
     if (held) b = { ...b, state: 'hold', hold: { at: held.at, isStopped: !app, isMidway: true, jobs: [], held: 0 } }
@@ -119,7 +119,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
     else if (order?.want === 'pause' && !b.hold && row && !app && w.now - order.at > 8000 && w.now - (w.idle.get(row.lid) ?? w.now) > 1000) b = { ...b, state: 'hold', helpers: 0, doing: undefined, since: undefined, hold: { at: order.at, isStopped: true, isMidway: true, jobs: [], held: 0 } }
     const isCut = b.isCut === true || (isGone && (b.isMid === true || w.stuck?.has(b.id) === true))
     const isAwaited = w.wants?.has(b.id) === true
-    const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b, w.now)) || (!isGone && isNews(b, w.now)) || app || (!isGone && isAwaited)
+    const isWanted = b.hold !== undefined || isCut || (!isGone && isBusy(b, w.now)) || (!isGone && isNews(b, w.now)) || app || (!isGone && (isAwaited || b.isNew === true))
     if (!isWanted) continue
     if (b.lid && word !== 'open' && !isSelf && w.rows) ask.push(b.lid)
     if (word === 'gone' || word === 'asking') continue
@@ -135,7 +135,7 @@ export function roster(w: World): { show: Beat[]; ask: string[] } {
       // The app has called it idle for a while and nothing in it moves: it has finished.
       const isOver = row && !app && b.state === 'work' && b.helpers === 0 && !b.jobs?.length && w.now - b.moved > 12_000 && w.now - (w.idle.get(row.lid) ?? w.now) > 4_000
       if (!isOver || isAwaited) show.push(b)
-    } else if (!isGone && isNews(b, w.now)) show.push(b)
+    } else if (!isGone && (b.isNew || isNews(b, w.now))) show.push(b)
     else if (app && (isGone || w.now - b.moved > 8000)) show.push({ ...b, at: w.now, moved: Math.max(b.moved, row!.at), state: row!.state === 'needs_input' ? 'ask' : 'work', ask: row!.state === 'needs_input' ? 'It asked you something. Open it to answer.' : undefined, handoff: undefined, isCut: undefined, ...(isGone ? { ver: undefined } : {}) })
     // Its reply ended just as you added something: that starts the next one.
     else if (isAwaited && !isGone) show.push({ ...b, state: 'work', moved: w.now, doing: { what: 'Starting on what you added', since: w.now } })
