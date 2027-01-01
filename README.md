@@ -18,7 +18,7 @@ You need Claude Code 2.1.335 or newer (type `/status` in the Code tab to see it)
 
 It runs [`install.ps1.txt`](install.ps1.txt), which downloads the panel into that folder, checks every file, replaces an older copy, and removes what it downloaded. What the panel learned about your pace stays.
 
-0.12.45 came without a signature, so a copy you already have takes it by running the line once more.
+0.12.46 came without a signature, so a copy you already have takes it by running the line once more.
 
 **From 0.7.0 on, new versions install themselves.** Once a minute one of your sessions looks at this repository, and at nothing else. It takes a release only if that is newer, signed with the release key and complete, and swaps it in while your sessions go on. One that does not load is taken back. This uses no tokens. Turn it off at the bottom of the panel or with `/lanterns update off`.
 

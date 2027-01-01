@@ -1023,7 +1023,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
         !isTerm && Box({ flexDirection: 'row', columnGap: 'sm', children: toolRow({ ...kitT, row: (l: any[]) => l.filter(Boolean) }, m.moves, b, visit, acts.move).map((x: any) => cellOf(x, '30%')) }),
         !isTerm && extra,
         !isTerm && crew(b),
-        ...(isDrawn && isSplit && inner >= 1800 ? [Box({ key: `foot-${b.id}`, flexDirection: 'row', columnGap: 'lg', alignItems: 'flex-end', children: [engine(), demands()].map((x, i) => Box({ width: i ? '45%' : '55%', flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: 'column', children: [x] })) })] : isTerm ? [demands()] : [engine(), demands()]),
+        // A row of its own, so its buttons stand under the others at every width.
+        ...(isTerm ? [demands()] : [engine(), demands()]),
         isOpen && roomy(`tail-${b.id}`, col([trustBox({ T, col, c }, b, due, m.limits, m.now), spentCard({ T, c }, b), trailBox({ T, col, c }, b.id, b.trail, s.isGone)], { rowGap: 'sm' }), 2 * (letter + 10)),
         isSelf ? isOpen && row([T('You are in this session.', { room: inner - 10 * letter, size: 'caption', color: c.faint }), (isMany || under) && pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]) : isOpen && (isMany || under) && row([pill(`shut-${b.id}`, 'Close', () => acts.toggle(b.id))]),
       ].filter(Boolean),
