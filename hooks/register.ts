@@ -36,7 +36,7 @@ import { newPane, tabsForAll, toFront, wish2Key, type Wish2 } from './terminal'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
 import { runOf, topsOf, type Run } from './groups'
 import { bareCmd, kidName } from './kids'
-import { beatOf, listedIn, missingIn, type Listed } from './listed'
+import { beatOf, listedIn, missingIn, withShells, type Listed } from './listed'
 import { heardRequest, isFromHere, isShort, nameWith, newNaming, owedName, tickName, type NameSeat, type Whose } from './naming'
 import { CLOSED, endedIn, outputOf } from './bg'
 import { newest, soon } from './linefile'
@@ -63,7 +63,7 @@ import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf, wordsOf as typedWord
 import { isNotice, plain as forReader, plainStep } from './plain'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
-const VERSION = '0.12.33'
+const VERSION = '0.12.34'
 /** Sessions from this record version on take their added demands themselves. */
 const TAKES = 3
 const PANE = 'lanterns'
@@ -1553,7 +1553,7 @@ async function wishOf($: any, b: Beat, w: Omit<Wish2, 'at'>): Promise<string | u
 }
 /** Archive on a terminal session: what runs in it is stopped and its card goes. It comes back with your next message there. */
 /** The terminal sessions in which nothing runs, as the all button takes them: none that is paused, asks or has been put away. */
-const idleTerms = (now: number): Beat[] => [...beats.filter(b => b.id !== me?.id), ...(me ? [me] : [])].filter(b => now - b.at <= staleOf(b) && b.away === undefined && !isAwayHere(b) && !isLive(b, now) && !b.hold && !b.isCut && b.state !== 'ask' && b.under === undefined && !needs.has(b.id) && orders.get(b.id)?.want !== 'pause' && !(demands.get(b.id) ?? []).some(d => isDue(d, now)))
+const idleTerms = (now: number): Beat[] => [...beats.filter(b => b.id !== me?.id), ...(me ? [me] : [])].filter(b => withShells([b], shells)[0] === b && !b.jobs?.includes('A command in the background') && now - b.at <= staleOf(b) && b.away === undefined && !isAwayHere(b) && !isLive(b, now) && !b.hold && !b.isCut && b.state !== 'ask' && b.under === undefined && !needs.has(b.id) && orders.get(b.id)?.want !== 'pause' && !(demands.get(b.id) ?? []).some(d => isDue(d, now)))
 /** Put away from this panel: gone from it with the press, before the session itself has answered. */
 const awayHere = new Map<string, number>()
 const isAwayHere = (b: Beat) => { const at = awayHere.get(b.id); return at !== undefined && b.moved <= at + 1500 && !(b.state === 'work' && b.startedAt > at) }
@@ -2980,6 +2980,8 @@ async function readBeats($: any): Promise<void> {
 }
 let listedAt = 0
 let unlisted: Listed[] = []
+/** Those with a command of their own still running in the background, by Claude Code's word. */
+let shells: Listed[] = []
 /** Whether a process still runs: a file of one that crashed can lie there for long. */
 const pids = new Map<number, { at: number; is: boolean }>()
 async function isAliveHere($: any, pid: number, now: number): Promise<boolean> {
@@ -2997,12 +2999,15 @@ async function readListed($: any, now: number) {
   const dir = (await rootOfConfig($)) + '/sessions'
   const files = ((await $.fs.list(dir).catch(() => [])) as { name: string; kind: string }[]).filter(f => f.kind === 'file' && /^\d+\.json$/.test(f.name))
   const list = (await Promise.all(files.map(async f => listedIn(String(await $.fs.read(`${dir}/${f.name}`).catch(() => '')))))).filter((x): x is Listed => x !== undefined)
+  const on: Listed[] = []
+  for (const l of list) if (l.status === 'shell' && (await isAliveHere($, l.pid, now))) on.push(l)
+  shells = on
   const out: Listed[] = []
   for (const l of missingIn(list, [...(me ? [{ ...me, at: now }] : []), ...beats], now, STALE)) if (await isAliveHere($, l.pid, now)) out.push(l)
   unlisted = out
 }
 const withListed = (l: Beat[], now: number): Beat[] => {
-  const own = l.filter(b => !b.isListed), missing = missingIn(unlisted, [...(me ? [{ ...me, at: now }] : []), ...own], now, STALE)
+  const own = withShells(l.filter(b => !b.isListed), shells), missing = missingIn(unlisted, [...(me ? [{ ...me, at: now }] : []), ...own], now, STALE)
   return missing.length === 0 ? own : [...own.filter(b => !missing.some(x => x.sessionId === b.id)), ...missing.map(x => beatOf(x, now, runs.find(r => r.id === x.sessionId)))]
 }
 /** What the sessions wrote in their own files, on the panel without a word from the store. */
@@ -3212,7 +3217,7 @@ async function readSelf($: any) {
   }
 }
 const world = (now: number) => ({
-  now, self: me?.id ?? '', beats: me ? [me, ...beats.filter(b => b.id !== me!.id)] : beats, rows: rows && now - rowsAt < 60_000 ? rows : undefined,
+  now, self: me?.id ?? '', beats: me ? [...withShells([me], shells), ...beats.filter(b => b.id !== me!.id)] : beats, rows: rows && now - rowsAt < 60_000 ? rows : undefined,
   idle, busy, verdicts: new Map([...verdicts].map(([k, v]) => [k, v.word] as [string, Verdict])), orders, holds,
   stuck: new Set([...revivals].filter(([, r]) => r.no).map(([id]) => id)),
   wants: new Set([...demands].filter(([, l]) => l.some(d => isDue(d, now))).map(([id]) => id)),
