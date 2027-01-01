@@ -14,7 +14,8 @@ export const heldUp = (tool: string, input: Shell, ms: number) =>
 type Shell = { command?: unknown; cmds?: unknown; run_in_background?: unknown }
 // Shell calls may come through a server of the user's own, one command or several at once.
 const SHELL = /^(Bash|PowerShell)$/
-const commandOf = (i: Shell) => (typeof i.command === 'string' ? i.command : Array.isArray(i.cmds) ? i.cmds.join('\n') : '')
+// What is written to a file (a here-document) is text, not something that runs now.
+const commandOf = (i: Shell) => (typeof i.command === 'string' ? i.command : Array.isArray(i.cmds) ? i.cmds.join('\n') : '').replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, '$3')
 // Also a sleep on its own line or in a loop, and a loop that looks for an end between short sleeps ("for ...; do sleep 30").
 export const WAITS = /(^|[;&|\n]\s*|\b(?:do|then)\s+)(sleep\s+\d{2,}|Start-Sleep\s+(-s(econds)?\s+)?\d{2,})|\buntil\b[\s\S]*\bsleep\b|\bwhile\b[\s\S]*\bsleep\b|\bfor\b(?=[\s\S]*\bbreak\b)[\s\S]*\bsleep\b/i
 const EDITS = /^(Write|Edit|NotebookEdit)$/

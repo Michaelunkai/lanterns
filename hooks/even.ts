@@ -8,7 +8,7 @@ const MIN = 60_000
 /** What stood there, and when by the session's own clock. The session keeps it in its record, so every panel walks the same way. */
 export type Shown = { total: number; t: number; adds: string; why: string; target: number; /** What is left of the figures of the coming steps. */ k: number }
 const shown = new Map<string, Shown>()
-export const forgetShown = () => shown.clear()
+export const forgetShown = (id?: string) => (id === undefined ? shown.clear() : void shown.delete(id))
 export const shownOf = (id: string) => shown.get(id)
 /**
  * How fast a surplus is walked off: a minute or two within half a minute, a quarter of an hour over three. Over 109

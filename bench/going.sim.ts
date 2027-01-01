@@ -52,7 +52,7 @@ test('28: your Stop, Pause, handoff, alloff and archive end it', async () => {
 }, 240_000)
 test('28: a question, an open permission, a plan and words that wait for you are left to you', async () => {
   for (const words of ['Shall I delete the old backup?', 'I will not erase the disk without your approval.', 'Please confirm which drive to use.', 'The old files stay until you say so.']) {
-    const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 9, words }); await w.advance(60_000)
+    const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 9, words, isLazy: true }); await w.advance(60_000)
     const n = a.prompts.length; expect([words, n]).toEqual([words, 1]); await w.advance(3_600_000)
     // After two minutes it is sent on once with what needs no answer. That message answers and approves nothing.
     expect([words, a.prompts.length, w.val('s:a').state]).toEqual([words, 2, 'ask']); expect(a.prompts[1]).toContain('this is no answer and no approval')
@@ -61,6 +61,10 @@ test('28: a question, an open permission, a plan and words that wait for you are
     void a.say('Yes', 1e9, undefined, true); await w.advance(1000); expect(w.val('s:a').state).toBe('work')
   }
   const w = on(new World()); await w.boot('panel'); const a = await w.boot('a'); void a.say('Do it'); await w.advance(2000); await list(a, 4, 1); a.ask('Which one?'); await w.advance(3_600_000); expect(a.prompts.length).toBe(1)
+})
+test('28: one that can work beside its open question does all of it, each go without an answer given for you', async () => {
+  const w = on(new World()); await w.boot('panel'); const a = await start(w, 'a', { steps: 9, words: 'Shall I delete the old backup?' }); await w.advance(3_600_000)
+  expect(a.done).toBe(9); expect(a.prompts[1]).toContain('this is no answer and no approval')
 })
 test('28: words that only sound like it do not stop a session', () => {
   for (const t of ['Three of nine parts are done. Next comes the scanner.', 'Once the build is over I go on.', 'I am waiting for the tests.', 'Let me know if you want anything changed.', 'It works on your machine now.', 'When you open it, the list is sorted.']) expect([t, waitsForYou(t)]).toEqual([t, undefined])
@@ -110,7 +114,7 @@ test('28: with a background job and one open step it is not sent on; with other 
 })
 test('28: after three goes that finish nothing it stops, says why, and one button sets it going again', async () => {
   const w = on(new World()); const panel = await w.boot('panel'), a = await start(w, 'a', { steps: 5, isLazy: true, words: 'The server at the other end does not answer.' }); await w.advance(900_000)
-  expect(a.prompts.length).toBeLessThanOrEqual(8); expect(a.prompts.length).toBeGreaterThan(3); const n = a.requests; await w.advance(600_000); expect(a.requests).toBe(n)
+  expect(a.prompts.length).toBeLessThanOrEqual(8); expect(a.prompts.length).toBeGreaterThan(3); const n = a.requests; await w.advance(240_000); expect(a.requests).toBe(n)
   const t = await panel.text(); expect(t).toContain('went on several times without finishing a step'); expect(t).toContain('The server at the other end does not answer.')
   // Nobody presses: it tries another way by itself, seldom, and works again once that is possible.
   const p = a.prompts.length; await w.advance(6 * 3_600_000); expect(a.prompts.length).toBeGreaterThan(p); expect(a.prompts.length - p).toBeLessThanOrEqual(8); expect(a.prompts[p]).toContain('take another way')

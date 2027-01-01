@@ -26,7 +26,7 @@ import { isBroken, noted, PARTS, plain, wordFor, type Proof } from './proof'
 import { clock, doing } from './words'
 import { newStream, streamed } from './stream'
 import { sigOf } from './sig'
-import { even, shownOf, truthOf } from './even'
+import { even, forgetShown, shownOf, truthOf } from './even'
 import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { band, ROOMY } from './band'
@@ -2712,7 +2712,13 @@ async function planTool($: any, tool: string, args: Record<string, unknown>, res
   if (!isFromFile && me.filed !== undefined && (me.fileN ?? me.steps.length) > (me.toolN ?? 0) && me.steps.some(isOpen)) return
   const t = working(me, await $.clock.now())
   // The list taken from your own words gives way, whole, to the one the session writes.
-  if (me.steps.length > 0 && me.steps.every(s => s.isGuess) && (Array.isArray(args.items) || Array.isArray(args.todos) || tool === 'TaskCreate')) me.steps = []
+  if (me.steps.length > 0 && me.steps.every(s => s.isGuess) && (Array.isArray(args.items) || Array.isArray(args.todos) || tool === 'TaskCreate')) {
+    me.steps = []
+    // Its figures go with it: they were for your words, not for these steps, and nothing was added to them.
+    if (me.due) me.due = { ...me.due, kind: 'reply', now: undefined, todo: {}, close: me.due.close || 1, plus: undefined }
+    me.shown = undefined
+    forgetShown(me.id)
+  }
   const before = me.steps
   me.steps = applyTool(before, tool, args, result, t, sinceTick)
   if (me.steps === before) return

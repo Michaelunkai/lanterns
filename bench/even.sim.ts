@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { even, forgetShown, truthOf, walked } from '../hooks/even'
 import { floored, leftOf, type Due } from '../hooks/due'
 import type { Step } from '../hooks/estimate'
+import { World } from './world'
 const MIN = 60_000
 /** Draws every five seconds and keeps what stood there. */
 function play(target: (t: number) => number, minutes: number, n = (_: number) => 5) {
@@ -29,3 +30,13 @@ test('a guess counts as what such guesses have really meant', () => {
   expect(leftOf(floored(d, steps, 0, f), 0).total / MIN).toBeCloseTo(6, 0)
 })
 test('it only ever walks', () => { expect(walked(20 * MIN, 5 * MIN, 5000)).toBeGreaterThan(18.5 * MIN); expect(walked(10 * MIN, 10 * MIN, 0)).toBe(10 * MIN) })
+test('a list made from your words gives way to the real one: its figures go too, and nothing counts as added', async () => {
+  const w = new World(); await w.boot('panel'); const a = await w.boot('a')
+  void a.say('Make the title blue and check that it is', 1e9, undefined, true); await w.advance(1500)
+  expect(w.val('s:a').steps.every((s: any) => s.isGuess)).toBe(true)
+  const todos = Array.from({ length: 8 }, (_, i) => ({ content: `Part ${i + 1} (~1 min)`, status: i === 0 ? 'in_progress' : 'pending' }))
+  await a.tool('TodoWrite', { todos }); await w.advance(1500)
+  const b = w.val('s:a'); expect(b.steps.length).toBe(8); expect(b.due.plus?.why).not.toBe('steps'); expect(b.shown.total).toBeLessThan(15.5 * MIN)
+  await a.tool('TodoWrite', { todos: todos.map((x, i) => ({ ...x, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' })) }); await w.advance(1500)
+  expect(w.val('s:a').shown.total).toBeLessThan(15.5 * MIN)
+})

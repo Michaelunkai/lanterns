@@ -7,6 +7,9 @@ test('a sleep inside a loop or on its own line is a wait', () => {
   for (const command of ['for i in 1 2 3; do sleep 30; done', 'make &\nsleep 90\ncat log', 'if true; then sleep 45; fi', 'for i in $(seq 90); do grep -q done log && break; sleep 2; done'])
     expect(heed(newHeed(), 'Bash', { command }, 2)).toContain('only waited')
   expect(heed(newHeed(), 'Bash', { command: 'for f in a b; do cat $f; sleep 1; done' }, 2)).toBeUndefined()
+  // A script that is only written to a file does not wait now.
+  expect(heed(newHeed(), 'Bash', { command: "cat > t.sh <<'E'\nsleep 900\nE\nbash -n t.sh" }, 2)).toBeUndefined()
+  expect(heed(newHeed(), 'Bash', { command: "cat > t.sh <<'E'\necho\nE\nsleep 90" }, 2)).toContain('only waited')
 })
 test('a command of over a minute is told', () => {
   expect(heed(newHeed(), 'Bash', { command: 'bun test' }, 2, 90_000)).toContain('held this session')
