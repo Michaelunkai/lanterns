@@ -64,12 +64,14 @@ function short(text: string): string {
 }
 const big = (t: string) => (t ? t[0]!.toUpperCase() + t.slice(1) : t)
 
+/** A command without the way to its folder: `cd "C:/x y" && bun test` is about `bun test`. */
+export const bareCmd = (cmd: string) => cmd.replace(/^\s*(?:(?:cd|pushd|Set-Location)[ \t]+(?:\/d[ \t]+|-(?:Literal)?Path[ \t]+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|]+)[ \t\r]*(?:&&|;|\n)\s*)+/i, '')
 /** A few clear words from a description, a prompt or a command. Never a cut prompt, never an id. */
 export function kidName(raw: string | undefined, kind: KidKind = 'agent'): string {
   const text = String(raw ?? '')
   if (kind === 'job') {
     // The command itself, without the folder it goes to first and what it does with its output.
-    const line = readable(text.split('\n').find(l => l.trim() !== '') ?? '', true).replace(/^(?:cd\s+\S*\s*(?:&&|;)\s*)+/i, '').replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)+/, '').split(/\s*(?:&&|\|\|?|;|\d?>)\s*/)[0]!.trim()
+    const line = readable(bareCmd(text).split('\n').find(l => l.trim() !== '') ?? '', true).replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)+/, '').split(/\s*(?:&&|\|\|?|;|\d?>)\s*/)[0]!.trim()
     return short(line) || PLAIN.job
   }
   const line = text.split('\n').map(l => readable(l, false)).find(l => /\p{L}{2}/u.test(l) && !HEADING.test(l)) ?? ''

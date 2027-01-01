@@ -30,7 +30,8 @@ import { draw, type Acts, type Model } from './view'
 import { isQuick } from './race'
 import { fromSaved, navActs, newNav, toggleCard, toSave, type Nav } from './nav'
 import { runOf, topsOf, type Run } from './groups'
-import { kidName } from './kids'
+import { bareCmd, kidName } from './kids'
+import { CLOSED, endedIn, outputOf } from './bg'
 import { newest, soon } from './linefile'
 import { handAll, handedWords, retire } from './handall'
 import { enter, hasPlace, isRunning, leaves, newState as newLine, press as pressLine, pressed as pressedLine, empty as emptyLine, takes, tick as tickLine, type Desk, type Line, type LinePress } from './line'
@@ -114,7 +115,7 @@ const SUPERSEDED = 'a later start has taken over'
 type Live = {
   /** The process it ran in, by a mark in that process's own environment. */
   proc: string; run: string; turnId?: string; commandTurn?: string; isLet: boolean; isShown: boolean; isSummed: boolean; open: string; /** All open cards; `open` is one of them. */ opens?: string[]; carry: string; handingAt: number
-  jobs: [string, Job][]; helpers: string[]; waits: string[]; counted: number[]; takenIn: [string, string | null][]; unsaved: typeof unsaved
+  jobs: [string, Job][]; theirs?: string[]; helpers: string[]; waits: string[]; counted: number[]; takenIn: [string, string | null][]; unsaved: typeof unsaved
   /** What you had opened: More on a card, and a box above them. */
   boxes?: { more: string; box: typeof moves.box }
 }
@@ -200,6 +201,11 @@ let asked = ''
 let carryTries = 0
 let orders = new Map<string, Order>()
 const jobs = new Map<string, Job>()
+/** Work its sub-agents started: it ends with them, and this session never waits for it. */
+const theirs = new Set<string>()
+/** The size of an output file that looked closed at the last look. */
+const closed = new Map<string, number>()
+let tasksDir = '', isCaughtUp = false
 // Your own commands: `isLet` opens the door of a paused session for that one turn.
 let isLet = false
 let isExpected = false
@@ -287,7 +293,7 @@ async function save($: any, isUrgent = true) {
   me.at = now
   me.isMid = turnId !== undefined
   me.app = `${VERSION}@${loadedAt}`
-  me.jobs = jobs.size > 0 ? [...jobs.values()].slice(0, 3).map(j => (j.name ?? j.what).replace(/\s+/g, ' ').slice(0, 60)) : undefined
+  me.jobs = jobs.size > 0 ? [...jobs.values()].slice(0, 3).map(j => (j.name ?? bareCmd(j.what)).replace(/\s+/g, ' ').slice(0, 60)) : undefined
   me.trail = trackJobs(me.trail, jobs, now)
   const timed = withDemands(me.due, demands.get(me.id) ?? [], reading(me, now))
   if (timed) { evenFor(me, timed, now); me.shown = shownOf(me.id) } else me.shown = undefined
@@ -312,7 +318,7 @@ async function keep($: any) {
   if (isRetired || !me || loadedAt === 0) return
   const live: Live = {
     proc, run: RUN, turnId, commandTurn, isLet, isShown, isSummed, open, opens: [...nav.cards], carry, handingAt,
-    jobs: [...jobs], helpers: [...helpers], waits: [...waits], counted: [...counted], takenIn: [...takenIn].slice(-40).map(([id, t]) => [id, t ?? null]), unsaved, boxes: { more: moves.more, box: moves.box },
+    jobs: [...jobs], theirs: [...theirs].slice(-100), helpers: [...helpers], waits: [...waits], counted: [...counted], takenIn: [...takenIn].slice(-40).map(([id, t]) => [id, t ?? null]), unsaved, boxes: { more: moves.more, box: moves.box },
   }
   // Written only when it has changed: every write rewrites the whole store, which all sessions share.
   const text = JSON.stringify(live)
@@ -2466,14 +2472,51 @@ async function change($: any, fn: (l: Learned) => Learned) {
 }
 
 /** Remembers what a tool left running, so a pause can end it and a resume can name it. */
-function noteJob(e: any, result: any) {
+function noteJob(e: any, result: any, said?: unknown) {
   const id = result?.backgroundTaskId ?? result?.taskId
   const at = beatAt || loadedAt
   if (e.tool === 'TaskStop') jobs.delete(String(e.task_id ?? e.shell_id))
+  else if (e.tool === 'TaskOutput' && /complete|fail|stop|kill/i.test(String(result?.task?.status))) return void jobs.delete(String(result.task.task_id ?? e.task_id))
   else if (typeof id !== 'string') return
-  else if (e.tool === 'Bash' || e.tool === 'PowerShell') jobs.set(id, { kind: 'command', what: String(e.command ?? e.description).slice(0, 160), ...(e.description ? { name: String(e.description).slice(0, 80) } : {}), at })
+  else if (e.agentId !== undefined) theirs.add(id)
+  else if (e.tool === 'Bash' || e.tool === 'PowerShell') jobs.set(id, { kind: 'command', what: String(e.command ?? e.description).slice(0, 160), ...(e.description ? { name: String(e.description).slice(0, 80) } : {}), ...fileFor(outputOf(result, said)), at })
   else if (e.tool === 'Monitor') jobs.set(id, { kind: 'watch', what: String(e.description ?? e.command ?? 'a watch').slice(0, 160), at })
   else if (e.tool === 'Workflow') jobs.set(id, { kind: 'workflow', what: String(result.workflowName ?? result.summary ?? 'a workflow').slice(0, 160), at })
+}
+
+const fileFor = (file: string | undefined): { file?: string } => {
+  if (file) tasksDir = file.replace(/[^\\/]+$/, '')
+  return file ? { file } : {}
+}
+/** Takes off the jobs that have ended, and shows it. */
+async function ended($: any, ids: string[]) {
+  const over = ids.filter(id => jobs.has(id))
+  if (over.length === 0) return
+  for (const id of over) await jobOver($, id)
+  await save($)
+}
+/** Looks at each job's output file. Two looks must find it closed, so a command that only prints such a line stays. */
+async function lookJobs($: any) {
+  if (!me || jobs.size === 0) { isCaughtUp = true; return }
+  const over: string[] = []
+  // Once after a load: notices that came while no copy of this code was listening.
+  if (!isCaughtUp) {
+    isCaughtUp = true
+    const path = String((await $.session.info().catch(() => undefined))?.transcriptPath ?? '')
+    const size = Number((await $.fs.stat(path).catch(() => undefined))?.size ?? 0)
+    if (size > 0) over.push(...endedIn(String(await $.fs.read(path, { offset: Math.max(0, size - 2_000_000), length: 2_000_000 }).catch(() => ''))))
+  }
+  for (const [id, j] of jobs) {
+    const file = j.file ?? (j.kind === 'command' && tasksDir ? tasksDir + id + '.output' : undefined)
+    if (!file) continue
+    const size = Number((await $.fs.stat(file).catch(() => undefined))?.size ?? 0)
+    if (size === 0) continue
+    const end = String(await $.fs.read(file, { offset: Math.max(0, size - 80), length: 80 }).catch(() => ''))
+    if (!CLOSED.test(end)) closed.delete(id)
+    else if (closed.get(id) === size) { closed.delete(id); over.push(id) }
+    else closed.set(id, size)
+  }
+  await ended($, over)
 }
 
 /** What the background work of this session still needs, by what the session says of it, by the same work before, or by a common length. */
@@ -3326,6 +3369,7 @@ async function guard($: any, isClock = false) {
 async function begin($: any, g: number) {
   const mine = () => { if (g !== startGen) throw new Error(SUPERSEDED) }
   const every = (ms: number, f: () => unknown) => $.clock.every(ms, () => (g === startGen ? f() : undefined))
+  every(2000, () => lookJobs($).catch((err: unknown) => log($, 'jobs: ' + String(err))))
   try {
     await $.command.register({ name: 'lanterns', description: 'Show every session and its time left', argumentHint: '[demo | check | auto on | auto off | detail on | detail off | update on | update off | forget]', immediate: true })
   } catch (err) {
@@ -3368,6 +3412,8 @@ async function begin($: any, g: number) {
       unsaved = live.unsaved
       Object.assign(moves, live.boxes)
       for (const [k, j] of live.jobs) jobs.set(k, j)
+      for (const k of live.theirs ?? []) theirs.add(k)
+      tasksDir = live.jobs.map(([, j]) => j.file?.replace(/[^\\/]+$/, '')).find(x => x) ?? ''
       for (const h of live.helpers) helpers.add(h)
       for (const w of live.waits) waits.add(w)
       for (const [d, t] of live.takenIn) takenIn.set(d, t ?? undefined)
@@ -3657,6 +3703,7 @@ export const register: Register = (on: any) => {
     }
     const now = await $.clock.now()
     turnedAt = now
+    if (String(e.text ?? '').startsWith('<task-notification>')) await ended($, endedIn(String(e.text)))
     // The two words for a new effort level came after the reply had ended: they start nothing.
     if (nudge && now - nudge.at < 600_000 && String(e.text ?? '').trim() === NUDGE) {
       nudge.turnId = e.turnId
@@ -3848,6 +3895,15 @@ export const register: Register = (on: any) => {
     return next(e)
   })
 
+  // Every row as it is kept: a notice that comes in the middle of a reply shows only here.
+  on('session.append', async ($: any, e: any, next: any) => {
+    if (jobs.size > 0 && (e.origin?.kind === 'task-notification' || e.door === 'delivery')) {
+      const text = (e.message?.content ?? []).map((c: any) => String(c?.text ?? '')).join('\n')
+      await ended($, endedIn(text)).catch((err: unknown) => log($, 'notice: ' + String(err)))
+    }
+    return next(e)
+  })
+
   // A permission question: the clock stops from the question until the tool runs or is refused.
   on('tool.check', async ($: any, e: any, next: any) => {
     const r = await next(e)
@@ -3938,8 +3994,10 @@ export const register: Register = (on: any) => {
           r = { ...r, context: [...(r.context ?? []), longStep(long.text, Math.round(ran / 60_000))] }
         }
       }
+      // Stopping one that is already over fails, and it is gone all the same.
+      if (e.tool === 'TaskStop' && r?.isError && /no task found|not running|already/i.test(String(r.text))) jobs.delete(String(e.task_id ?? e.shell_id))
       if (!r?.deny && !r?.isError) {
-        noteJob(e, r?.result)
+        noteJob(e, r?.result, r?.text)
         didWork = true
       }
       if (isMain && isPlanTool(e.tool) && !r?.deny && !r?.isError) await planTool($, e.tool, e, r?.result).catch(() => undefined)
@@ -4186,7 +4244,7 @@ export const register: Register = (on: any) => {
       for (const t of e.background_tasks) {
         if (/complete|fail|stop|kill/i.test(String(t.status))) continue
         live.add(t.id)
-        if (!jobs.has(t.id)) jobs.set(t.id, { kind: t.type === 'shell' ? 'command' : t.type === 'subagent' ? 'helper' : t.type === 'workflow' ? 'workflow' : 'watch', what: String(t.command ?? t.description ?? t.name ?? t.type).slice(0, 160), at: beatAt })
+        if (!jobs.has(t.id) && !theirs.has(t.id)) jobs.set(t.id, { kind: t.type === 'shell' ? 'command' : t.type === 'subagent' ? 'helper' : t.type === 'workflow' ? 'workflow' : 'watch', what: String(t.command ?? t.description ?? t.name ?? t.type).slice(0, 160), ...(t.command && t.description && t.description !== t.command ? { name: String(t.description).slice(0, 80) } : {}), at: beatAt })
       }
       for (const id of [...jobs.keys()]) if (!live.has(id)) await jobOver($, id)
     }
