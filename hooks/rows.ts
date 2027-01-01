@@ -60,7 +60,7 @@ export function lineOf(r: Brief, buttons: any[], { ui, T, L, c, look, columns, l
   const { side, end, size: broad, middle } = middleOf(columns, letter)
   const size = isBroad ? broad : isNarrow ? 36 : 44
   // Too little room for two texts side by side: each gets a row of its own, so both can be read.
-  const isStacked = middle < letter * 29
+  const isStacked = middle < letter * 40
   const lantern = canSvg ? Box({ flexShrink: 0, children: [Svg({ source: runner(r.kind, r.mood, look, size), alt: `${r.title}: ${inWords(r.pct)} done`, width: size, height: size })] }) : ui.isTerminal && columns >= 56 ? sprite(r.kind, r.mood, { Box, T }) : T('◉', { color })
   const done = r.marks.filter(x => x === 'done').length
   const marksIn = (width: number, height: number, isFixed: boolean) => {
