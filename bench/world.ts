@@ -93,6 +93,7 @@ export class World {
         const say = (text: string, isError = false) => ({ result: [{ type: 'text', text }], ...(isError ? { isError: true, text } : {}) })
         const row = (x: any) => ({ sessionId: x.lid, title: x.title ?? 'Session ' + x.id, label: `"Session ${x.id}"`, cwd: 'C:\\x\\' + x.id, isArchived: !!x.isArchived, isRunning: !!x.turn, state: x.turn ? 'working' : x.isAsking ? 'needs_input' : 'idle', live: x.alive, ...(w.remote ? { remoteControlActive: true, remoteControlState: 'on' } : {}), ...(x.set ?? {}), lastActivityAt: new Date(x.last ?? w.now).toISOString(), link: '' })
         if (w.isMute && a.tool.includes('ccd_session_mgmt')) return { deny: 'the app is busy' }
+        if (w.askMs && /get_session$|unarchive_session$|send_message$/.test(a.tool) && a.session_id !== 'self') await new Promise<void>(r => timer(w.askMs, r))
         if (a.tool.endsWith('get_session')) { if (a.session_id === 'self') return p.noSelf ? say('nothing yet', true) : say(JSON.stringify(row(p))); w.reads++; w.onRead(a.session_id); if (w.unread.has(a.session_id)) return say('internal error', true); const x = [...w.procs.values(), ...w.oldOnes].find(x => x.lid === a.session_id && !x.isDeleted); return x ? say(JSON.stringify(row(x))) : say('Session not found: ' + a.session_id, true) }
         if (a.tool.endsWith('stop_session')) { const x = [...w.procs.values()].find(x => x.lid === a.session_id); if (w.refuse) return { deny: 'not allowed' }; if (!x?.turn) return say('Session is not running', true); w.stops.push(x.id); x.turn.isAborted = true; x.turn.stop?.(); return say('Stopped') }
         const set = /set_session_(model|effort)$/.exec(a.tool)?.[1]
@@ -101,7 +102,7 @@ export class World {
         if (arch) {
           const x = [...w.procs.values(), ...w.oldOnes].find(x => x.lid === a.session_id && !x.isDeleted)
           if (!x) return say('Session not found: ' + a.session_id, true)
-          if (arch[1]) { x.isArchived = false; w.back.push(x.id); return say('Unarchived') }
+          if (arch[1]) { if (w.noUnarchive) return say(w.noUnarchive, true); x.isArchived = false; w.back.push(x.id); return say('Unarchived') }
           w.onArchive(x)
           if (w.noArchive) return say(w.noArchive, true)
           if (x.turn || x.bg?.size || x.agents?.size) { w.refusals++; return say('Session has live work and was not archived', true) }
@@ -111,10 +112,11 @@ export class World {
         if (a.tool.endsWith('get_usage')) { w.usageBy.push(id); const u = w.usage; if (w.usageMs) await new Promise<void>(r => timer(w.usageMs, r)); return u === undefined ? say('Tool not found', true) : typeof u === 'string' ? { deny: u } : say(JSON.stringify({ plan: { status: 'ok', plan: 'Max', windows: u() }, context: { session: 'self', percentUsed: 17 } }, null, 2)) }
         if (a.tool.endsWith('list_sessions')) {
           if (w.listsLeft-- <= 0) return { deny: 'the app is busy' }
+          if (w.listMs) await new Promise<void>(r => timer(w.listMs, r))
           const all = [...w.procs.values(), ...w.oldOnes].filter(x => x !== p && !x.isDeleted && (a.include_archived || !x.isArchived)).sort((x, y) => (y.last ?? w.now) - (x.last ?? w.now)).slice(0, Math.min(w.page, a.limit ?? 20))
           return say(all.length ? JSON.stringify(all.map(row), null, 2) : 'No other sessions found.')
         }
-        if (a.tool.endsWith('send_message')) { if (w.refuse) return { deny: 'not allowed' }; const t = [...w.procs.values()].find(x => x.lid === a.session_id); w.revived.push(t.id); const q = t.alive ? t : await w.boot(t.id); q.heard = a.message; void q.say(a.message); return { result: { text: 'sent' } } }
+        if (a.tool.endsWith('send_message')) { if (w.refuse) return { deny: 'not allowed' }; const t = [...w.procs.values()].find(x => x.lid === a.session_id); if (t.isArchived) return say('Session is archived', true); w.revived.push(t.id); const q = t.alive ? t : await w.boot(t.id); q.heard = a.message; void q.say(a.message); return { result: { text: 'sent' } } }
         return { result: 'ok' }
       } },
     }
@@ -301,7 +303,7 @@ export class World {
   inMod(f: string) { return f.slice(this.root.length + 1) }
   modList(f: string) { const at = this.inMod(f) + '/'; const out = new Map<string, any>(); for (const k of this.mod!.keys()) if (k.startsWith(at)) { const [name, ...rest] = k.slice(at.length).split('/'); out.set(name!, { name, kind: rest.length ? 'dir' : 'file' }) } return [...out.values()] }
   reloads = 0; onReload = (_p: any) => {}; isStubborn = false; noArchive = ''; copied: string[] = []; archived: string[] = []; back: string[] = []; refusals = 0; reads = 0; page = 500; listsLeft = Infinity; unread = new Set<string>(); onRead = (_lid: string) => {}; onArchive = (_x: any) => {}
-  revived: string[] = []; stops: string[] = []; oldOnes: any[] = []; isMute = false
+  noUnarchive = ''; listMs = 0; askMs = 0; revived: string[] = []; stops: string[] = []; oldOnes: any[] = []; isMute = false
   /** A session the app runs in which this mod is not loaded. */
   plain(id: string) {
     const w = this
