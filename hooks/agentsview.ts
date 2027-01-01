@@ -1,4 +1,5 @@
 // The control for sub-agents: "Sub-agents  - N +" and Stop agents, on every card and once on top for all sessions.
+import { LANE } from './term'
 import { ALL, orderFor, wordDue, type Crew, type CrewPress } from './agents'
 import type { Beat } from './beat'
 import { distinct, engineWords, isRunning, type Kid } from './kids'
@@ -52,7 +53,7 @@ export function crewBar(m: Model | undefined, b: Beat | undefined, list: Beat[],
   const isOn = s.isOn
   const hot = LIVE_RED[look as 'dark' | 'light']
   const bar = row([
-    row([Svg && Svg({ source: icon(isOn ? tone : c.faint, letter), alt: '', width: letter, height: letter }), L(b ? 'Sub-agents' : 'Sub-agents, all sessions', { color: c.text, size: 'footnote', weight: 'semibold' })], { flexShrink: 0 }),
+    isTerm ? Box({ width: LANE, flexShrink: 0, children: [T('Sub-agents', { color: c.soft })] }) : row([Svg && Svg({ source: icon(isOn ? tone : c.faint, letter), alt: '', width: letter, height: letter }), L(b ? 'Sub-agents' : 'Sub-agents, all sessions', { color: c.text, size: 'footnote', weight: 'semibold' })], { flexShrink: 0 }),
     row([
       key('less', `One sub-agent fewer ${who}`, '−', s.n > 0 ? () => press(b, list, { by: -1 }) : undefined),
       L(String(s.n), { color: s.n > 0 ? tone : c.soft, size: 'heading', weight: 'bold', tabular: true }),
@@ -61,8 +62,9 @@ export function crewBar(m: Model | undefined, b: Beat | undefined, list: Beat[],
     ], { flexShrink: 0 }),
     isOn && key('stop', `Stop all sub-agents ${who}`, 'Stop agents', () => press(b, list, { isStop: true }), red, red),
     isOn && Box({ key: `crew-live-${id}`, flexShrink: 0, children: [L(`● ${liveWords(s.live)}`, { color: hot, size: 'footnote', weight: 'bold', tabular: true })] }),
-    s.words !== '' && L(s.words, { color: s.isStopping ? c.ask : c.soft, size: 'caption', tabular: true }),
-  ], { key: `crew-${id}`, columnGap: 'md', rowGap: 'xs', flexWrap: 'wrap', ...(b ? {} : { backgroundColor: c.card, borderStyle: 'round', borderColor: isOn ? tone : c.line, paddingX: isNarrow ? 'sm' : 'md', paddingY: 'sm' }) })
+    // In a terminal the number and the red count say it already.
+    s.words !== '' && (!isTerm || !isOn || s.isStopping) && L(s.words, { color: s.isStopping ? c.ask : c.soft, size: 'caption', tabular: true }),
+  ], { key: `crew-${id}`, columnGap: isTerm ? 1 : 'md', rowGap: 'xs', flexWrap: 'wrap', ...(b || isTerm ? {} : { backgroundColor: c.card, borderStyle: 'round', borderColor: isOn ? tone : c.line, paddingX: isNarrow ? 'sm' : 'md', paddingY: 'sm' }) })
   if (!isTerm || kids.length === 0) return bar
   // In a terminal the list of steps can be hundreds of rows long: what each sub-agent does stands above it, right here.
   const cut = (text: string, p: Record<string, unknown>) => Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(text, { wrap: 'truncate-end', ...p })] })

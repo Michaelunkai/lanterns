@@ -65,7 +65,8 @@ const keysOf = (x: any, start: string) => every(x, n => String(n.props?.key ?? '
 /** A panel on a desk: it draws, and a press changes what the next drawing shows. */
 function desk(beats: Beat[], more: Partial<Model> = {}) {
   const nav: Nav = newNav(), scrolled: string[] = [], done: [string, any][] = []
-  const m = model(beats, { nav, ...more })
+  // Seen from a session that is none of these, unless a test says otherwise: the own one stands above the groups.
+  const m = model(beats, { nav, self: 'nobody', ...more })
   const acts: any = new Proxy({ ...navActs(nav, { redraw: () => {}, save: () => {}, scroll: k => scrolled.push(k) }), toggle: (id: string) => toggleCard(nav, id) }, { get: (t: any, k: string) => t[k] ?? ((...a: any[]) => void done.push([k, a])) })
   const tree = (cols = 255) => draw(kit, m, cols, 'dock', acts)
   return { m, nav, scrolled, done, tree, press: (key: string, cols = 255) => { const b = find(tree(cols), key); if (!b) throw new Error('no ' + key); nav.pressedAt = m.now; b.props.onPress() } }
@@ -319,5 +320,12 @@ test('steps done and steps left stand beside the time of every session, on a car
   for (const cols of [60, 120, 255]) for (const n of [2, 8]) {
     const beats = [...lines(n - 1), made(20, 5)], t = desk(beats).tree(cols)
     for (const b of beats) { const live = b.steps.filter((s: any) => s.status !== 'skip'), done = live.filter((s: any) => s.status === 'done').length; expect([cols, n, JSON.stringify(find(t, 'card-' + b.id))]).toEqual([cols, n, expect.stringContaining(`${done}/${live.length} · ${live.length - done || 'none'} left`)]) }
+  }
+})
+test('the session a panel stands in comes first, with its own steps, on its card and among the lines on top', () => {
+  for (const n of [3, 12]) for (const cols of [85, 255]) {
+    const d = desk(lines(n), { self: 's2' }), t = d.tree(cols), keys = keysOf(t, 'box-')
+    expect(keys[0]).toBe('s2'); expect(keys.filter(k => k === 's2')).toHaveLength(1); expect(keys).toHaveLength(n)
+    expect(keysOf(t, 'run-').filter(k => /^s\d/.test(k))[0]).toBe('s2')
   }
 })

@@ -16,5 +16,7 @@ export function plain(text: unknown): string {
   return String(text ?? '').replace(BLOCKS, ' ').replace(/\[(?:Image|Pasted text|Attachment)\s*#?\d*[^\]\n]*\]/gi, ' ').replace(TAGS, ' ')
     .replace(PATHS, p => last(p).replace(IDS, '')).replace(IDS, ' ').replace(/[ \t]{2,}/g, ' ').replace(/ +([,.;:!?])/g, '$1').trim()
 }
+/** What a session wrote, as it wrote it: only what the app put in and the ids are taken out. */
+export const spoken = (text: unknown): string => String(text ?? '').replace(BLOCKS, ' ').replace(IDS, ' ').replace(/[ \t]{2,}/g, ' ').trim()
 /** For one step: its words, or what can be said of it when it was nothing but codes. */
 export const plainStep = (text: string, n: number): string => plain(text) || `Step ${n}`

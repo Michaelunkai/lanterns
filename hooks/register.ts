@@ -60,7 +60,7 @@ import { still, type Held } from './still'
 import { handoffNote, handoffText, intoReplyText, isHandoffFile, realTitle, unsaid } from './handed'
 import { crewForgets, crewGate, crewLost, crewUnsaid, crewWord, heardAnswer, heardChunk, heardFrom, heardStep, isCrewAtWork, isCutAgent, moveCrew, newCrew, pressCrew, pressIn, readCrews, tickCrew, type Crew, type CrewPress, type CrewSeat } from './agents'
 import { hearPrompt, ledgerNote, noteWords, sumLine, sumOf, wordsOf as typedWords } from './ledger'
-import { isNotice, plain as forReader, plainStep } from './plain'
+import { isNotice, plain as forReader, plainStep, spoken } from './plain'
 import { findCommand, isNamed, isOver, needsWord, resumeText, type Ask, type Job, type Order } from './pause'
 
 const VERSION = '0.12.33'
@@ -3634,7 +3634,7 @@ function readable(b: Beat): Beat {
     steps = b.steps.some(s => forReader(s.text) !== s.text) ? b.steps.map((s, i) => ({ ...s, text: plainStep(s.text, i + 1) })) : b.steps
     readSteps.set(b.steps, steps)
   }
-  const says = b.says?.map(x => ({ ...x, text: forReader(x.text) })).filter(x => x.text !== '')
+  const says = b.says?.map(x => ({ ...x, text: spoken(x.text) })).filter(x => x.text !== '')
   const title = forReader(b.title) || b.folder || 'Session'
   return { ...b, steps, title, ...(says ? { says } : {}), ...(b.doing ? { doing: { ...b.doing, what: forReader(b.doing.what) || 'Working' } } : {}) }
 }

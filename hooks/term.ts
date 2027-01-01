@@ -217,6 +217,19 @@ export function stepList(id: string, list: StepLine[], color: string, isWhole: b
   return [gone > 0 && T(`${gone} earlier steps done`, { color: c.ok }), ...rows, late > 0 && T(`and ${late} more`, { color: c.faint })].filter(Boolean)
 }
 
+/** The room of the names before the rows of buttons: one for all of them, so that every row begins in the same place. */
+export const LANE = 11
+/** A row of buttons with its name before it, the buttons under each other from row to row. */
+export function lane({ Box, T, c, columns }: { Box: any; T: any; c: Record<string, string>; columns: number }, name: string, buttons: any[], cell = 0): any {
+  const list = buttons.filter(Boolean), room = columns - LANE - 1
+  // As many equal columns as fit. Where not even two do, the buttons stand as they come.
+  const wide = cell > 0 && room >= cell * 2 ? cell : 0
+  return list.length > 0 && Box({ flexDirection: 'row', children: [
+    Box({ width: LANE, flexShrink: 0, children: [T(name, { color: c.soft })] }),
+    Box({ flexDirection: 'row', flexWrap: 'wrap', flexGrow: 1, flexShrink: 1, minWidth: 0, columnGap: wide ? 0 : 1, children: list.map(x => Box({ flexShrink: 0, ...(wide ? { width: wide } : {}), children: [x] })) }),
+  ] })
+}
+
 /** The orange of the box that takes new demands: nothing else on the panel has it. */
 export const ORANGE = { dark: { line: '#FF8A1F', back: '#3B220C', text: '#FFB066' }, light: { line: '#D96500', back: '#FFE8D1', text: '#9A4700' } }
 /** A field in an orange box, the same on every card, line and strip. */

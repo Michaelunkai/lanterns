@@ -45,9 +45,10 @@ export function runLines(list: RunLine[], { Box, Button, T, c, look, columns, no
   const timeOf = (r: RunLine) => (STATES[r.mood] ?? (r.shown === undefined ? 'timing it' : `${r.isLeast && r.shown > 0 ? '≥ ' : ''}${countdown(r.exact ?? r.shown, isTiny)}`))
   const endOf = (r: RunLine) => (r.shown === undefined || r.shown <= 0 || STATES[r.mood] !== undefined ? '' : clockBy(now + (r.exact ?? r.shown), now))
   const wide = (f: (r: RunLine) => string, least: number, most: number) => Math.max(least, Math.min(most, Math.max(...list.map(r => f(r).length))))
-  const agentsOf = (r: RunLine) => (isNarrow ? `● ${r.agents ?? 0}` : `● ${r.agents ?? 0} ${r.agents === 1 ? 'agent' : 'agents'}`)
+  // Only where some work now: the number in red is then all there is to see.
+  const agentsOf = (r: RunLine) => (!r.agents ? '' : isNarrow ? `● ${r.agents}` : `● ${r.agents} ${r.agents === 1 ? 'agent' : 'agents'}`)
   const stepsOf = (r: RunLine) => (r.of > 0 ? `${r.done}/${r.of}` : 'no list')
-  const named = wide(r => (r.isChild ? '└ ' : '') + r.title, 6, isNarrow ? 14 : isBroad ? 24 : 16), time = wide(timeOf, 4, 20), agents = wide(agentsOf, 3, 10), steps = wide(stepsOf, 3, 9), end = wide(endOf, 0, 14)
+  const named = wide(r => (r.isChild ? '└ ' : '') + r.title, 6, isNarrow ? 14 : isBroad ? 24 : 16), time = wide(timeOf, 4, 20), agents = wide(agentsOf, 0, 10), steps = wide(stepsOf, 3, 9), end = wide(endOf, 0, 14)
   // What the figures leave belongs to the name.
   const name = Math.max(5, Math.min(named, columns - 1 - time - agents - steps - (isTiny ? 0 : 5) - 4 - (isNarrow ? 0 : end + 1)))
   const model = wide(r => r.model, 0, 22)
@@ -58,7 +59,7 @@ export function runLines(list: RunLine[], { Box, Button, T, c, look, columns, no
       fixed(T(SIGNS[r.mood] ?? '●', { color: r.mood === 'ask' ? c.ask : hue, weight: 'bold' })),
       fixed(T((r.isChild ? '└ ' : '') + r.title, { color: hue, weight: 'bold', wrap: 'truncate-end' }), name),
       fixed(T(timeOf(r), { color: r.mood === 'ask' ? c.ask : STATES[r.mood] ? c.soft : gold, weight: 'bold', tabular: true }), time, true),
-      fixed(T(agentsOf(r), { color: r.agents === undefined ? c.faint : red, weight: r.agents === undefined ? 'regular' : 'bold', tabular: true }), agents),
+      agents > 0 && fixed(T(agentsOf(r) || ' ', { color: red, weight: 'bold', tabular: true }), agents),
       fixed(T(stepsOf(r), { color: r.of > 0 ? c.ok : c.faint, weight: 'semibold', tabular: true }), steps, true),
       !isTiny && (r.of > 0 || isBroad) ? fixed(T(r.of > 0 ? inWords(r.pct) : '', { color: c.text, tabular: true }), 4, true) : undefined,
       !isNarrow && grow(T(r.doing || ' ', { color: r.mood === 'ask' ? c.ask : c.soft, wrap: 'truncate-end' })),

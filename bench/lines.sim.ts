@@ -41,10 +41,11 @@ for (const isTerm of [true, false]) for (const look of ['dark', 'light'] as cons
     for (const b of list) {
       const row = at(tree, `run-${b.id}`), text = says(row), live = b.steps.filter((s: any) => s.status !== 'skip')
       expect(text).toContain(b.title)
-      expect(text).toContain(cols < 70 ? `● ${b.kids.length}` : `● ${b.kids.length} agent${b.kids.length === 1 ? '' : 's'}`)
+      // The number in red where sub-agents work, and nothing where none does.
+      if (b.kids.length > 0) expect(text).toContain(cols < 70 ? `● ${b.kids.length}` : `● ${b.kids.length} agent${b.kids.length === 1 ? '' : 's'}`); else expect(text).not.toContain('●')
       expect(text).toContain(live.length === 0 ? "no list" : `${live.filter((s: any) => s.status === 'done').length}/${live.length}`)
       const colors = JSON.stringify(row)
-      for (const x of [LIVE_RED[look], ...(moodOf(b, NOW).mood === 'ask' ? [] : [GOLD[look]])]) expect(colors).toContain(x)
+      for (const x of [...(b.kids.length > 0 ? [LIVE_RED[look]] : []), ...(moodOf(b, NOW).mood === 'ask' ? [] : [GOLD[look]])]) expect(colors).toContain(x)
       const hue = SPIRITS.map(s => (look === 'dark' ? s.b : s.c)).find(x => row.c[1].c[0].p.color === x); expect(hue).toBeDefined(); hues.add(hue!)
       if (isTerm) expect(room(row)).toBeLessThanOrEqual(cols - 6)
     }

@@ -15,7 +15,7 @@ import { sumLine } from './ledger'
 import { percentOf } from './percent'
 import type { Pic } from './pictures'
 import { race } from './race'
-import { aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar } from './term'
+import { lane, aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar } from './term'
 import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
 import { lineOf, MANY, shareOf } from './rows'
@@ -409,7 +409,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   }
   const commands = Box({ flexDirection: 'row', columnGap: 'sm', children: [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')] })
   // ---- model and effort ----
-  const pick = (key: string, label: string, options: { value: string; label: string }[], value: string, onSelect: (v: string) => void) => dial(ui, pill, key, label, { options, value }, onSelect, t => T(t, { size: 'caption', color: c.text }))
+  /** Rows of buttons with a name before each, in a terminal: the same places on the panel and on every card. */
+  const laneIn = (width: number) => (name: string, buttons: any[], cell = 0) => lane({ Box, T: N, c, columns: width }, name, buttons, cell)
+  const pick = (key: string, label: string, options: { value: string; label: string }[], value: string, onSelect: (v: string) => void) => isTerm ? laneIn(columns - 6)(label, options.map(o => (o.value === '' ? N(o.label, { color: c.faint }) : pill(`${key}=${o.value}`, o.label, () => { if (o.value !== value) onSelect(o.value) }, o.value === value))), 13) : dial(ui, pill, key, label, { options, value }, onSelect, t => T(t, { size: 'caption', color: c.text }))
   const alive = everyone.map(s => s.b)
   const wants = (b: Beat, what: 'model' | 'effort') => (b.want?.no ? undefined : b.want?.[what]) ?? b[what]
   const shared = (what: 'model' | 'effort') => {
@@ -468,7 +470,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   }
   /** All of them in one pile, started ones under the one that started them. A press leads to its card, where its orange box is. */
   const pile = (go: (b: Beat) => void) => runLines(
-    seen.flatMap(s => [s, ...childrenOf(s.b.id)]).map((s): RunLine => ({ ...lineFor(s, roots.has(s.b.id)), spot: spotId(s), press: () => go(s.b) })),
+    [...seen].sort((x, y) => Number(y.b.id === m.self) - Number(x.b.id === m.self)).flatMap(s => [s, ...childrenOf(s.b.id)]).map((s): RunLine => ({ ...lineFor(s, roots.has(s.b.id)), spot: spotId(s), press: () => go(s.b) })),
     { Box, Button, T: N, c, look: m.look, columns: columns - 6, now: m.now, red: LIVE_RED[m.look], gold: GOLD[m.look] })
 
   // ---- all steps of all sessions ----
@@ -922,8 +924,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     const under = roots.has(b.id)
     /** In a terminal: everything you can do with this session, in three or four rows that stand in the same place on every card. */
     const buttons = () => col([
-      row([toggle, handoff, archive, ...toolRow({ ...kitT, row: (l: any[]) => l }, m.moves, b, visit, acts.move).filter(Boolean)].map(x => Box({ flexShrink: 0, children: [x] })), { flexWrap: 'wrap', columnGap: 1 }),
-      crew(b), engine(),
+      laneIn(cols - 6)('Run', [toggle, handoff, archive], 18),
+      laneIn(cols - 6)('Open', toolRow({ ...kitT, row: (l: any[]) => l }, m.moves, b, visit, acts.move), 18),
+      engine(), crew(b),
     ], { key: `do-${b.id}` })
     // In a terminal every session keeps its whole card, however many there are: no button of one is ever folded away.
     if (isMany && !isOpen && !under && !isTerm) {
@@ -1029,7 +1032,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const turn = (isOpen: boolean, color: string) => (canSvg ? Svg({ source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12"><path d="${isOpen ? 'M2 4L6 8.4L10 4' : 'M4 2L8.4 6L4 10'}" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`, alt: '', width: mark, height: mark }) : T(isOpen ? '▾' : '▸', { color }))
   const INKS: Record<Group, string> = { ask: c.ask, work: m.look === 'dark' ? SPIRITS[0]!.b : SPIRITS[0]!.c, wait: m.look === 'dark' ? '#6FE3E1' : '#0C7C80', hold: c.hold, rest: c.soft }
   const groupBox = (g: Group) => {
-    const list = found.filter(s => spots.get(spotId(s))!.group === g)
+    const list = found.filter(s => s.b.id !== m.self && spots.get(spotId(s))!.group === g)
     if (list.length === 0) return undefined
     const isOpen = nav.find !== '' || isUnfolded(nav, 'g:' + g, true)
     const about = isOpen ? '' : list.map(s => s.b.title).join(', ')
@@ -1120,7 +1123,11 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   /** Nothing to act on right now: the button keeps its place, without its colour. */
   const idleKey = (key: string, kind: 'pause' | 'run', text: string) => Button({ key, label: `${text}: nothing to do right now`, plain: true, onPress: () => {}, children: [Box({ flexDirection: 'row', justifyContent: 'center', columnGap: 'sm', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', children: [N(SIGN[kind]!, { color: c.faint }), N(text, { color: c.faint })] })] })
   const forAll = isTerm
-    ? [row([holdAll ?? idleKey('pause-none', 'pause', 'Pause all'), runAll ?? idleKey('resume-none', 'run', 'Resume all'), wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F'), clearing, cleaning].filter(Boolean).map(x => Box({ flexShrink: 0, children: [x] })), { columnGap: 1, flexWrap: 'wrap' })]
+    ? [
+        laneIn(columns - 6)('Run', [holdAll ?? idleKey('pause-none', 'pause', 'Pause all'), runAll ?? idleKey('resume-none', 'run', 'Resume all')], 27),
+        laneIn(columns - 6)('Hand off', [wide('handall', 'hand', m.look === 'dark' ? '#6FE3E1' : '#0C7C80'), wide('alloff', 'off', m.look === 'dark' ? '#FF9E9E' : '#B3353F')], 27),
+        laneIn(columns - 6)('Tidy up', [clearing, cleaning], 27),
+      ]
     : isDrawn
     ? [Box({ flexDirection: 'row', columnGap: 'sm', children: [allButton && Box({ flexGrow: 3, flexShrink: 1, width: '40%', minWidth: 0, flexDirection: 'column', children: [allButton] }), Box({ flexGrow: 2, flexShrink: 1, width: '25%', minWidth: 0, flexDirection: 'column', children: [commands] }), Box({ flexGrow: 2, flexShrink: 1, width: '30%', minWidth: 0, flexDirection: 'column', children: pairs([clearing, cleaning], 2) })].filter(Boolean) })]
     : isWide ? [allButton, Box({ flexDirection: 'row', columnGap: 'sm', children: [cellOf(commands, '40%'), cellOf(pairs([clearing, cleaning], 2)[0], '60%')] })]
@@ -1154,6 +1161,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     if (!nav.cards.has(b.id)) acts.toggle(b.id)
     acts.show('box-' + b.id)
   }
+  const ownCard = placed.cards.find(s => s.b.id === m.self && (!isMany || isFound(s)))
   const quick = seen.length > 0 && Box({ key: 'quick', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: isTerm ? 1 : 'md', ...(isTerm ? {} : { paddingY: 'sm' }), children: [pile(showCard)] })
   // Each part has a name that stays. So a note that comes or goes moves nothing but itself, and the app keeps your place in the panel.
   return Box({
@@ -1163,14 +1171,16 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       sec('news', [m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] })]),
       sec('top', isTerm ? [top, total] : [top, total, spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
       sec('quick', [roomy('quick', quick)]),
-      isTerm && sec('all', [Box({ key: 'all-box', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.hold, paddingX: 1, children: [N('For all sessions', { color: c.hold, weight: 'bold' }), ...forAll, seen.length > 0 && crew(), engines && col([allPick('model'), allPick('effort'), changed() && N(changed()!, { color: c.faint })])].filter(Boolean) })]),
+      isTerm && sec('all', [Box({ key: 'all-box', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.hold, paddingX: 1, children: [N('For all sessions', { color: c.hold, weight: 'bold' }), ...forAll, engines && col([allPick('model'), allPick('effort'), changed() && N(changed()!, { color: c.faint })]), seen.length > 0 && crew(), seen.length > 0 && topRow({ ...kit, lane: laneIn(columns - 6) }, m.moves, seen, placed.hidden, acts.move)].filter(Boolean) })]),
       sec('said', [roomy('said', said)]),
       sec('lost', [roomy('lost', lost)]),
       sec('race', [roomy('race', sky)]),
       sec('find', [finder]),
-      sec('moves', [seen.length > 0 && topRow(kit, m.moves, seen, placed.hidden, acts.move)]),
+      sec('moves', [!isTerm && seen.length > 0 && topRow(kit, m.moves, seen, placed.hidden, acts.move)]),
       seen.length === 0 && col([canSvg && Svg({ source: unlit(m.look), alt: 'An unlit lantern', width: 120, height: 120 }), T('Sessions show here by themselves while they run.', { size: 'footnote' })], { key: 'sec-empty', alignItems: 'center', rowGap: 'sm', paddingY: 'lg' }),
-      sec('list', isMany ? GROUPS.map(groupBox) : placed.cards.map(one), { rowGap: isMany && isDrawn ? 'xs' : 'sm' }),
+      // The session this panel stands in comes first, with its own steps, whatever the others do.
+      sec('own', [ownCard && one(ownCard)]),
+      sec('list', isMany ? GROUPS.map(groupBox) : placed.cards.filter(s => s !== ownCard).map(one), { rowGap: isMany && isDrawn ? 'xs' : 'sm' }),
       sec('day', [dayBox({ T, col, pill, c }, m.day, m.open, acts.toggle)]),
       isMany && seen.length >= 8 && Box({ key: 'sec-up', flexDirection: 'row', justifyContent: 'center', children: [pill('to-top', 'Back to the top', () => acts.show('sec-top'))] }),
       isTerm && sec('spent', [spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now)]),
