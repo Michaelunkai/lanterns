@@ -15,7 +15,7 @@ import { sumLine } from './ledger'
 import { percentOf } from './percent'
 import { quickBox } from './quick'
 import { race } from './race'
-import { aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar, termRace } from './term'
+import { aheadOf, barOf, GOLD, MOST_ROWS, orangeBox, SIGN, stepList, sprite, stepBar } from './term'
 import { cardText } from './cardtext'
 import { isUnfolded, newNav, type Nav, type NavActs } from './nav'
 import { lineOf, MANY, shareOf } from './rows'
@@ -453,7 +453,6 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     : wideBox('sweep', 'Archive every session that is not running', m.idle > 0 ? `Archive idle ${m.idle}` : 'Archive idle', acts.sweep)
 
   // ---- a line for every session that runs ----
-  const isOut = (s: Seen) => !s.isGone && (s.mood === 'work' || s.mood === 'plain' || s.mood === 'ask' || runningOf(s.b) > 0)
   const lineFor = (s: Seen, isChild = false): RunLine => {
     const { b } = s, more = addedOf(b, s.due, s.time).length, w = whereOf(b.steps)
     return {
@@ -463,8 +462,14 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       model: engineWords(b), ctx: b.ctx, jobs: b.jobs?.length ?? 0, ...(isChild ? { isChild } : {}),
     }
   }
-  const outs = seen.flatMap(s => [...(isOut(s) ? [lineFor(s)] : []), ...childrenOf(s.b.id).filter(isOut).map(x => lineFor(x, true))])
-  const lines = runLines(outs, { Box, T: N, c, look: m.look, columns: isTerm ? columns - 2 : columns, now: m.now, red: LIVE_RED[m.look], gold: GOLD[m.look] })
+  /** All of them in one pile, started ones under the one that started them. A press picks the one the field below sends to. */
+  const pile = (list: Beat[], isPicked: (b: Beat) => boolean, choose: (b: Beat) => void) => {
+    const at = new Map(everyone.map(s => [s.b.id, s])), have = list.flatMap(b => at.get(b.id) ?? [])
+    const tops = have.filter(s => !roots.has(s.b.id)), kids = have.filter(s => roots.has(s.b.id))
+    const order = tops.flatMap(s => [s, ...kids.filter(k => roots.get(k.b.id) === s.b.id)])
+    const all = [...order, ...kids.filter(k => !order.includes(k))].map((s): RunLine => ({ ...lineFor(s, roots.has(s.b.id)), isPicked: isPicked(s.b), spot: spotId(s), press: () => choose(s.b) }))
+    return runLines(all, { Box, Button, T: N, c, look: m.look, columns: columns - 6, now: m.now, red: LIVE_RED[m.look], gold: GOLD[m.look] })
+  }
 
   // ---- all steps of all sessions ----
   const sum = totalsOf(seen.map(s => ({ steps: s.b.steps, added: addedOf(s.b, s.due, s.time).length })))
@@ -478,7 +483,8 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
   const kit = { ui: { ...ui, Box }, T, row, col, pill, c }
 
   // ---- who finishes when ----
-  const sky = isMany && !isTerm ? undefined : (isTerm ? (l: any[], k: any) => termRace(l, columns, m.now, k) : race)(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T: N, c, look: m.look, columns, now: m.now })
+  // In a terminal each session's line at the top says all of it already.
+  const sky = isMany || isTerm ? undefined : race(seen.flatMap(s => (s.time ? [{ id: s.b.id, title: s.b.title, kind: s.kind, mood: s.mood, pct: s.pct, time: s.time, shown: agree(s.time, s.b.steps, addedOf(s.b, s.due, s.time)).total, done: s.done, total: s.total + Object.values(s.time.adds).reduce((n, a) => n + Math.max(1, a.steps.length), 0) }] : [])), { Box, Svg: canSvg ? Svg : undefined, T: N, c, look: m.look, columns, now: m.now })
 
   /** In a terminal those at work stand right under the control, so the list further down leaves them out. */
   const atTop = (s: Seen | undefined): Kid[] => (isTerm && s && m.crew && acts.crew ? atWork(s.b, s.kids, m.now - s.b.at > STALE) : [])
@@ -556,7 +562,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       : b.dropped?.length ? droppedLine(b.dropped.length)
       : b.next && b.state === 'rest' ? `${s.total - s.done} of ${s.total} steps left`
       : mood === 'plain' && now ? `${aside}. It goes on by itself when that ends.`
-      : isBusy && now ? [time && nowLeft !== undefined ? (time.isStepOver ? `${ticking(working(b, m.now) - (now.a ?? 0))} on this step so far` : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step, ${nowLeft < 60_000 ? '' : 'about '}${left(nowLeft)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk ? b.doing.what : ''].filter(Boolean).join(' · ')
+      : isBusy && now ? [time && nowLeft !== undefined ? (time.isStepOver ? `${ticking(working(b, m.now) - (now.a ?? 0))} on this step so far` : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step, ${nowLeft < 60_000 ? '' : 'about '}${left(nowLeft)} more`) : `${ticking(working(b, m.now) - (now.a ?? 0))} on this step`, b.doing && !isAsk && !isTerm ? b.doing.what : ''].filter(Boolean).join(' · ')
       : isBusy && b.steps.length > 0 && added.length === 0 && !b.steps.some(x => x.status === 'todo') ? 'Every step is ticked; finishing the reply'
       : isBusy && b.steps.length === 0 && added.length === 0 && time ? 'No step list, so this is for the whole reply'
       : ''
@@ -601,7 +607,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
           ], { columnGap: 'md' }),
           // Few steps carry their minutes. Many are marks alone, as many as fit one line. Opened, the marks stand under this button, where each can say its step.
           marks.length > 0 && canSvg && !isOpen && Svg({ source: marks.length <= Math.floor((cols * 8 - 40) / 60) ? segments(marks, part, color, m.look, cols * 8 - 60, times) : strip(marks, color, m.look, cols * 8 - 60, isDrawn ? 18 : 12), alt: `${s.done} of ${s.total + added.length} steps done` }),
-          marks.length > 0 && isTerm && row([stepBar(marks, color, Math.min(80, cols - 18), { Box, T: N, c }), N(`${s.done}/${s.total + added.length}`, { color: c.text })]),
+          marks.length > 0 && isTerm && row([stepBar(marks, color, Math.min(80, cols - 18), { Box, T: N, c }), tallied === '' && N(`${s.done}/${s.total + added.length}`, { color: c.text })]),
           marks.length > 0 && !canSvg && !isTerm && T(`${'━'.repeat(s.done)}${'─'.repeat(s.total + added.length - s.done)} ${s.done}/${s.total + added.length}`, { color }),
         ], { rowGap: 'sm' }),
       ],
@@ -684,7 +690,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
       if (all.length + more.length === 0) return view === 'open' && b.steps.length > 0 ? [N('Every step is done.', { color: c.ok })] : []
       const todo = b.steps.filter(x => x.status === 'todo').length + added.length
       return [
-        row([N('Steps', { color: c.text, weight: 'bold' }), N(`${s.done} done`, { color: c.ok }), b.steps.some(x => x.status === 'now') && N('1 under way', { color: tint(s.kind, m.look) }), N(todo ? `${todo} left` : 'none left', { color: c.soft })], { columnGap: 2 }),
+        row([N('Steps', { color: c.text, weight: 'bold' }), tally(s.done, s.total + added.length) === '' && N('none yet', { color: c.soft })], { columnGap: 2 }),
         ...stepList(b.id, [...all, ...more], tint(s.kind, m.look), isOpen, Math.max(40, Math.floor(MOST_ROWS / Math.max(1, everyone.length))), { Box, T: N, c }),
       ]
     }
@@ -1131,7 +1137,7 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     { Box, Button, Input, T, row, col, pill, c, ink: m.look === 'dark' ? '#2B1A00' : '#FFFFFF' }, nav,
     everyone.map(s => { const w = whereOf(s.b.steps, addedOf(s.b, s.due, s.time).length); return { b: s.b, mood: s.mood, color: tint(s.kind, m.look), step: w.n, of: w.of } }),
     m.self, m.now, columns, m.unsaved,
-    { choose: acts.choose, send: (b, spot, text) => { acts.sent(spot, m.now); acts.add(b, text) }, card: showCard, open: b => (b.id !== m.self && m.canOpen ? () => acts.jump(b) : undefined) },
+    { choose: acts.choose, send: (b, spot, text) => { acts.sent(spot, m.now); acts.add(b, text) }, card: showCard, open: b => (b.id !== m.self && m.canOpen ? () => acts.jump(b) : undefined), lines: pile },
   )
   // Each part has a name that stays. So a note that comes or goes moves nothing but itself, and the app keeps your place in the panel.
   return Box({
@@ -1139,8 +1145,9 @@ export function draw(ui: any, m: Model, columns: number, placement: string, acts
     children: [
       sec('demo', [m.isDemo && row([T('Sample data', { color: c.ask, size: 'footnote', weight: 'semibold' }), pill('leave-demo', 'Show my sessions', acts.leaveDemo)], { justifyContent: 'space-between' })]),
       sec('news', [m.news !== '' && Box({ flexDirection: 'row', columnGap: 'sm', alignItems: 'center', backgroundColor: c.lift, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'xs', children: [Box({ flexGrow: 1, flexShrink: 1, minWidth: 0, children: [T(`New in ${m.version}: ${m.news}`, { size: 'footnote', color: c.text })] }), Box({ flexShrink: 0, children: [pill('news', 'OK', acts.seen)] })] })]),
-      sec('top', isTerm ? [top, total, lines, Box({ key: 'all-box', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.hold, paddingX: 1, children: [N('For all sessions', { color: c.hold, weight: 'bold' }), ...forAll, seen.length > 0 && crew(), engines && col([allPick('model'), allPick('effort'), changed() && N(changed()!, { color: c.faint })])].filter(Boolean) })] : [top, total, lines, !isTerm && spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
+      sec('top', isTerm ? [top, total] : [top, total, spentTop({ T, c }, seen.map(s => s.b), m.limits, m.now), ...forAll, seen.length > 0 && crew()]),
       sec('quick', [roomy('quick', quick)]),
+      isTerm && sec('all', [Box({ key: 'all-box', flexDirection: 'column', backgroundColor: c.card, borderStyle: 'round', borderColor: c.hold, paddingX: 1, children: [N('For all sessions', { color: c.hold, weight: 'bold' }), ...forAll, seen.length > 0 && crew(), engines && col([allPick('model'), allPick('effort'), changed() && N(changed()!, { color: c.faint })])].filter(Boolean) })]),
       sec('said', [roomy('said', said)]),
       sec('lost', [roomy('lost', lost)]),
       sec('race', [roomy('race', sky)]),

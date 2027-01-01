@@ -10,7 +10,7 @@ const cut = (s: string, n: number) => { const l = [...s]; return l.length > n ? 
 
 export type QuickItem = { b: Beat; mood: Mood; color: string; step: number; of: number }
 type Kit = { Box: (p: any) => any; Button: any; Input: any; T: (text: string, p?: Record<string, unknown>) => any; row: (c: any[], p?: any) => any; col: (c: any[], p?: any) => any; pill: (key: string, label: string, onPress: () => void) => any; c: Record<string, string>; ink: string }
-export type QuickHands = { choose: (spot: string) => void; send: (b: Beat, spot: string, text: string) => void; card: (b: Beat) => void; /** Absent where that session cannot be opened. */ open: (b: Beat) => (() => void) | undefined }
+export type QuickHands = { choose: (spot: string) => void; send: (b: Beat, spot: string, text: string) => void; card: (b: Beat) => void; /** Absent where that session cannot be opened. */ open: (b: Beat) => (() => void) | undefined; /** Every session as a line of its own, which picks it when pressed. */ lines?: (list: Beat[], pick: (b: Beat) => boolean, choose: (b: Beat) => void) => any }
 
 export function quickBox(k: Kit, nav: Nav, items: QuickItem[], self: string, now: number, columns: number, unsaved: { sid: string }[], hands: QuickHands): any {
   if (items.length === 0) return undefined
@@ -69,9 +69,11 @@ export function quickBox(k: Kit, nav: Nav, items: QuickItem[], self: string, now
       ], { flexWrap: 'wrap', rowGap: 'xs' }),
     ]
   }
+  const spotBy = new Map(list.map(x => [x.b.id, spotOf(x)]))
+  const lines = hands.lines?.(list.map(x => x.b), b => spotBy.get(b.id) === pick, b => hands.choose(spotBy.get(b.id) ?? b.id))
   return col([
-    T('Send to a session:  ▶ working  ◔ waiting  ! needs you', { size: 'caption', color: c.faint }),
-    Box({ flexDirection: 'row', flexWrap: 'wrap', columnGap: 'xs', rowGap: 'xs', children: list.map(button) }),
+    ...(lines ? [lines] : [T('Send to a session:  ▶ working  ◔ waiting  ! needs you', { size: 'caption', color: c.faint }),
+      Box({ flexDirection: 'row', flexWrap: 'wrap', columnGap: 'xs', rowGap: 'xs', children: list.map(button) })]),
     ...under(),
   ], { key: 'quick', rowGap: 'xs', backgroundColor: c.card, borderStyle: 'round', borderColor: c.line, paddingX: 'md', paddingY: 'sm' })
 }
